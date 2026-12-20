@@ -3,15 +3,11 @@ title = "Kiorly backend components gitleaks configuration"
 [extend]
 useDefault = true
 
-# Narrow, justified entries only (each one is reviewed in the pull request that adds it).
+# Narrow, justified path entries only (each reviewed in the pull request that adds it).
 [[allowlists]]
 description = "Unit-test fixtures: synthetic values in *.unit.spec.ts (same policy as the services these specs came from)."
-condition = "AND"
 paths = ['''\.unit\.spec\.ts$''']
-rules = ['generic-api-key', 'aws-access-token']
 
 [[allowlists]]
-description = "Dev-only defaults and a metric label that match the generic key rule: the published local-development field key (replaced by the secret store outside local), and a dashboard figure named key."
-condition = "AND"
+description = "Published local-development default key (replaced by the secret store outside local) and a dashboard figure named key."
 paths = ['''(^|/)src/common/(config|security)\.ts$''', '''(^|/)src/ops/internal-dashboards\.service\.ts$''']
-rules = ['generic-api-key']
