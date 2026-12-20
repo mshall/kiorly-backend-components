@@ -115,7 +115,7 @@ describe('field policy and projection', () => {
   });
 });
 
-describe('kiorexPatientRef (pseudonym per provider)', () => {
+describe('kiorlyPatientRef (pseudonym per provider)', () => {
   it('is stable for one provider and different across providers, products and dependants', () => {
     const a = kiorlyPatientRef('sub_1', null, 'org_a', 'CLINIC');
     expect(a).toBe(kiorlyPatientRef('sub_1', null, 'org_a', 'CLINIC'));

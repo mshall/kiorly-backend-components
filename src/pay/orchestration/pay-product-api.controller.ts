@@ -35,7 +35,7 @@ class PayOrgBody { @IsString() @Matches(ID) orgId!: string; @IsOptional() @IsInt
 class PayRefundBody { @IsString() @Matches(ID) orgId!: string; @IsOptional() @IsInt() @Min(1) @Max(2_147_483_647) amountMinor?: number; @IsString() @MinLength(3) @MaxLength(200) reason!: string }
 
 /** The payer, by the per-provider Passport pseudonym the product already holds (never a person's identity). Absent = the organisation's own saved methods. */
-class PayCustomer { @IsOptional() @IsString() @Matches(/^kxpr_[A-Za-z0-9_-]{8,64}$/) kiorexPatientRef?: string; /** SaaS billing (model C): the organisation billed by this merchant. */ @IsOptional() @IsString() @Matches(ID) orgRef?: string }
+class PayCustomer { @IsOptional() @IsString() @Matches(/^kxpr_[A-Za-z0-9_-]{8,64}$/) kiorlyPatientRef?: string; /** SaaS billing (model C): the organisation billed by this merchant. */ @IsOptional() @IsString() @Matches(ID) orgRef?: string }
 class PayTokenChargeBody { @IsString() @Matches(ID) orgId!: string; @IsOptional() @ValidateNested() @Type(() => PayCustomer) customer?: PayCustomer; @ValidateNested() @Type(() => PayAmount) amount!: PayAmount; @IsIn(['CIT', 'MIT']) initiator!: 'CIT' | 'MIT'; @ValidateNested() @Type(() => PaySubject) subject!: PaySubject }
 class PayTokenRevokeBody { @IsString() @Matches(ID) orgId!: string; @IsOptional() @ValidateNested() @Type(() => PayCustomer) customer?: PayCustomer }
 class PayProductLinkBody {
@@ -142,10 +142,10 @@ export class PayProductApiController {
     return { id: r.id, paymentId: r.paymentId, amountMinor: r.amountMinor, status: r.status, settledAt: r.settledAt };
   }
   // ───────────── saved methods (G4; owner = Passport subject) ─────────────
-  @ApiOkResponse(OBJ) @Get('saved-methods') @ApiOperation({ summary: 'Saved methods of a payer (by Passport pseudonym kiorexPatientRef, active Passport grant required) or of the organisation (no kiorexPatientRef); brand, last4, expiry only' })
-  async savedMethods(@Req() req: { product: string }, @Query('orgId') orgId: string, @Query('kiorexPatientRef') ref?: string, @Query('payerOrgRef') payerOrg?: string) {
-    this.on(); if (!orgId || (ref !== undefined && !/^kxpr_[A-Za-z0-9_-]{8,64}$/.test(ref)) || (payerOrg !== undefined && !/^[A-Za-z0-9_.:-]{1,120}$/.test(payerOrg))) throw badRequest('INVALID_QUERY', 'orgId is required; kiorexPatientRef is a Passport pseudonym (kxpr_...); payerOrgRef is an organisation id');
-    return { savedMethods: await this.orch.listTokens({ product: req.product, tenantRef: orgId }, ref ? { kiorexPatientRef: ref } : payerOrg ? { orgRef: payerOrg } : undefined) };
+  @ApiOkResponse(OBJ) @Get('saved-methods') @ApiOperation({ summary: 'Saved methods of a payer (by Passport pseudonym kiorlyPatientRef, active Passport grant required) or of the organisation (no kiorlyPatientRef); brand, last4, expiry only' })
+  async savedMethods(@Req() req: { product: string }, @Query('orgId') orgId: string, @Query('kiorlyPatientRef') ref?: string, @Query('payerOrgRef') payerOrg?: string) {
+    this.on(); if (!orgId || (ref !== undefined && !/^kxpr_[A-Za-z0-9_-]{8,64}$/.test(ref)) || (payerOrg !== undefined && !/^[A-Za-z0-9_.:-]{1,120}$/.test(payerOrg))) throw badRequest('INVALID_QUERY', 'orgId is required; kiorlyPatientRef is a Passport pseudonym (kxpr_...); payerOrgRef is an organisation id');
+    return { savedMethods: await this.orch.listTokens({ product: req.product, tenantRef: orgId }, ref ? { kiorlyPatientRef: ref } : payerOrg ? { orgRef: payerOrg } : undefined) };
   }
 
   @ApiOkResponse(OBJ) @Post('saved-methods/:id/revoke') @HttpCode(200)

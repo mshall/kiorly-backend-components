@@ -1,4 +1,3 @@
-import { toWire } from '../common/engine-contract';
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { REFERENCE_CATALOGUE_KINDS, REFERENCE_LICENCE_CODES, type ReferenceCatalogueKind } from '@kiorly/contracts';
@@ -15,7 +14,7 @@ export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 const LICENCES: Record<ReferenceCatalogueKind, string[]> = {
   DRUG_EG: ['EDA_WRITTEN_PERMISSION', 'TEST_FIXTURE'], LAB_LOINC: ['LOINC_LICENCE', 'TEST_FIXTURE'],
   // contracts 1.70.0: the Playbook needs both the LOINC licence and the RSNA RadLex licence on record; the dental list is the platform's own curation
-  RAD_LOINC_PLAYBOOK: ['LOINC_RADLEX_LICENCE', 'TEST_FIXTURE'], DENTAL_PROCEDURE_CURATED: [toWire('KIORLY_CURATED'), 'TEST_FIXTURE'],
+  RAD_LOINC_PLAYBOOK: ['LOINC_RADLEX_LICENCE', 'TEST_FIXTURE'], DENTAL_PROCEDURE_CURATED: ['KIORLY_CURATED', 'TEST_FIXTURE'],
 };
 const LARGE_REMOVAL_RATIO = 0.1;
 const SAMPLE = 25;
@@ -61,7 +60,7 @@ export class ReferenceImportService {
     const cat = await this.catalogueOf(kind);
     const k = cat.kind as ReferenceCatalogueKind;
     const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-    const sourceName = str(b.sourceName, 300), evidence = str(b.licenceEvidenceRef, 500), licence = toWire(str(b.licenceCode, 60)), version = str(b.sourceVersion, 100) || null, note = str(b.note, 1000) || null;
+    const sourceName = str(b.sourceName, 300), evidence = str(b.licenceEvidenceRef, 500), licence = str(b.licenceCode, 60), version = str(b.sourceVersion, 100) || null, note = str(b.note, 1000) || null;
     if (sourceName.length < 3) throw badRequest('SOURCE_NAME_REQUIRED', 'Name the source of the file (organisation and file name)');
     if (evidence.length < 5) throw badRequest('LICENCE_EVIDENCE_REQUIRED', 'A reference to the licence or written permission is required (letter reference, e-mail reference or licence URL)');
     if (!LICENCES[k].includes(licence) || !(REFERENCE_LICENCE_CODES as readonly string[]).includes(licence)) throw badRequest('LICENCE_NOT_ALLOWED', `Licence ${licence || '(none)'} is not allowed for this catalogue`);

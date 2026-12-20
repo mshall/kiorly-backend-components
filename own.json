@@ -1,0 +1,18 @@
+{
+ "_doc": "Package-owned files: edited directly in this repository and never overwritten by tools/extract.mjs (the re-extract keeps the package copy and still lists the path in moved.json so consumers delete their copy). skip: files derived from a consumer's own schema or module tree; they stay in the consumer and are not extracted (the package reads them as JSON, see docs/EXTENDING.md).",
+ "files": [
+  "common/consumer-inputs.ts",
+  "service-profile/service-profile.ts",
+  "service-profile/service-profile-public.ts",
+  "prisma/data-split/cross-db-events.ts",
+  "prisma/data-split/data-clients.ts",
+  "prisma/data-split/data-split-config.ts",
+  "prisma/data-split/replica.ts",
+  "prisma/data-split/data-split-runtime.unit.spec.ts"
+ ],
+ "skip": [
+  "prisma/data-split/model-databases.generated.ts",
+  "service-profile/module-zones.generated.ts",
+  "service-profile/service-dependencies.generated.ts"
+ ]
+}

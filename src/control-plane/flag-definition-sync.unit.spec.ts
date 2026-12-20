@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FLAG_KEYS } from '@kiorly/contracts';
-import { FLAG_CATALOGUE, canonicalFlagKey } from './flag-catalogue';
+import { FLAG_CATALOGUE } from './flag-catalogue';
 import { DefinitionRow, driftOf, fieldsOf, planSync, syncableCatalogue } from './flag-definition-sync.core';
 import { FlagDefinitionSyncService } from './flag-definition-sync.service';
 
@@ -46,14 +46,14 @@ describe('catalogue-to-database definition sync (drift guard)', () => {
 
   it('every @kiorly/contracts flag key (canonical name) has a catalogue entry, so a new contracts key is synced with no manual step', () => {
     const have = new Set(syncableCatalogue(FLAG_CATALOGUE).map((d) => d.key));
-    const missing = (FLAG_KEYS as readonly string[]).filter((k) => !k.includes('<')).map(canonicalFlagKey).filter((k) => !have.has(k));
+    const missing = (FLAG_KEYS as readonly string[]).filter((k) => !k.includes('<')).filter((k) => !have.has(k));
     expect(missing).toEqual([]);
   });
 
   it('every flag of the rename baseline has a catalogue entry under its canonical name; legacy names are never catalogue keys', () => {
     const base = JSON.parse(readFileSync(join(__dirname, 'flag-rename.baseline.json'), 'utf8')) as Array<{ flag: string }>;
     const have = new Set(syncableCatalogue(FLAG_CATALOGUE).map((d) => d.key));
-    expect(base.map((b) => canonicalFlagKey(b.flag)).filter((k) => !have.has(k))).toEqual([]);
+    expect(base.map((b) => b.flag.replace(/kiorex/g, 'kiorly')).filter((k) => !have.has(k))).toEqual([]);
     for (const k of have) expect(k).not.toMatch(/kiorex/i);
   });
 

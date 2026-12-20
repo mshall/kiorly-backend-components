@@ -1,6 +1,5 @@
 import { DEFAULT_MARKET } from '../market/market-core-public';
 import { FLAGS } from '@kiorly/contracts';
-import { canonicalFlagKey } from '../control-plane/control-plane-public';
 
 /**
  * Growth capability switches (ADR-023/024/025). The catalogue itself lives in control-plane/flag-catalogue.ts (and in @kiorly/contracts 1.10.0);
@@ -19,7 +18,7 @@ export const GROWTH_FLAG = {
   CAMPAIGNS: FLAGS.GROWTH_CAMPAIGNS,
   PATIENT_REFERRAL: FLAGS.GROWTH_PATIENT_REFERRAL,
   REWARDS: FLAGS.GROWTH_REWARDS,
-  WHATSAPP_AI_ASSISTANT: canonicalFlagKey(FLAGS.KIOREX_WHATSAPP_AI_ASSISTANT), // the contracts constant still carries the legacy kiorex.* name
+  WHATSAPP_AI_ASSISTANT: FLAGS.KIORLY_WHATSAPP_AI_ASSISTANT,
   EXPERIMENTS: FLAGS.GROWTH_EXPERIMENTS,
   // contracts 1.12.0 (GRW-P2-X1)
   CAMPAIGN_APPROVAL_REQUIRED: FLAGS.GROWTH_CAMPAIGN_APPROVAL_REQUIRED,

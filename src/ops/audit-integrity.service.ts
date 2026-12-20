@@ -7,7 +7,7 @@ export const AUDIT_ORG = 'kiorly'; // the whole-log chain label; the one-shot re
 const PAGE = 500;
 
 /**
- * G-P1-04 / E48: the Kiorex AuditLog becomes tamper-evident through the shared @kiorly/engines auditChain (the same seal and verify the Pharmacy and Lab
+ * G-P1-04 / E48: the Kiorly AuditLog becomes tamper-evident through the shared @kiorly/engines auditChain (the same seal and verify the Pharmacy and Lab
  * use), instead of a local copy. This file is only the storage port. Seal writes a checkpoint over rows older than the margin; verify recomputes every
  * sealed segment and names the failing one. An edit, a delete or a back-dated insert inside a sealed range is detected.
  */

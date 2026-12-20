@@ -1,7 +1,7 @@
 {
  "source": {
   "repo": "https://github.com/mshall/kiorly-marketplace.git",
-  "sha": "527b454c2e21fc173a3aafb42bad40c2eff56f2a"
+  "sha": "6d2ac0ade56e81edcf240d2a930f8de1531549f8"
  },
  "dirs": [
   "address",
@@ -174,7 +174,6 @@
   "common/district.ts",
   "common/dto.ts",
   "common/eligibility.ts",
-  "common/engine-contract.ts",
   "common/errors.ts",
   "common/errors.unit.spec.ts",
   "common/erx-flags.ts",

@@ -1,5 +1,5 @@
 import { FLAG_KEYS, SAFETY_NEVER_FLAGS, FLAG_CATALOGUE as CONTRACT_CATALOGUE } from '@kiorly/contracts';
-import { FLAG_CATALOGUE, canonicalFlagKey } from './flag-catalogue';
+import { FLAG_CATALOGUE } from './flag-catalogue';
 import { FlagsService } from './flags.service';
 import { isSafetyControlKey, SAFETY_CONTROL_TOKENS } from './safety-controls';
 
@@ -21,7 +21,7 @@ describe('ADR-025: safety controls can never be registered as flags', () => {
     const mine = new Map(FLAG_CATALOGUE.map((f) => [f.key, f]));
     for (const c of CONTRACT_CATALOGUE as readonly any[]) {
       if (String(c.key).includes('<')) continue; // patterns
-      const m = mine.get(canonicalFlagKey(c.key)); // contracts still publish the legacy kiorex.* names
+      const m = mine.get(c.key); // contracts still publish the legacy kiorex.* names
       expect(m ? 'present' : `missing ${c.key}`).toBe('present');
       expect(m!.product).toBe(c.product === 'kiorex' ? 'kiorly' : c.product === 'kiorex-account' ? 'kiorly-account' : c.product); // contracts still publish the old product names
     }

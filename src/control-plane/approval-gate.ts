@@ -1,6 +1,5 @@
 import type { PrismaService } from '../prisma/prisma.service';
 import { badRequest, notFound } from '../common/errors';
-import { canonicalFlagKey } from './flag-catalogue';
 
 /** Single source of the approval-ticket vocabulary (the Control Center mirrors these lists; keep them in step). */
 export const APPROVAL_KINDS = ['LAUNCH_GATE', 'FLAG_CHANGE', 'OTHER'] as const;
@@ -22,7 +21,7 @@ export async function verifyGateTicket(prisma: Pick<PrismaService, 'approvalReco
   if (st === 'REVOKED') throw badRequest('APPROVAL_TICKET_REVOKED', `Approval ticket ${t.ticketNo} was revoked`);
   if (st === 'EXPIRED') throw badRequest('APPROVAL_TICKET_EXPIRED', `Approval ticket ${t.ticketNo} has expired`);
   if (t.kind !== 'LAUNCH_GATE') throw badRequest('APPROVAL_TICKET_MISMATCH', `Approval ticket ${t.ticketNo} is not a launch-gate approval`);
-  if (canonicalFlagKey(t.subjectKey) !== flag.key) throw badRequest('APPROVAL_TICKET_MISMATCH', `Approval ticket ${t.ticketNo} was issued for ${t.subjectKey}, not ${flag.key}`);
+  if (t.subjectKey !== flag.key) throw badRequest('APPROVAL_TICKET_MISMATCH', `Approval ticket ${t.ticketNo} was issued for ${t.subjectKey}, not ${flag.key}`);
   if (!flag.scopes.includes(t.scope)) throw badRequest('APPROVAL_TICKET_MISMATCH', `Approval ticket ${t.ticketNo} has scope ${t.scope}, which ${flag.key} does not support`);
   return { id: t.id, ticketNo: t.ticketNo, approverName: t.approverName, approvedOn: t.approvedOn };
 }

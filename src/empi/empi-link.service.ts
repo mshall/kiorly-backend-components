@@ -82,7 +82,7 @@ export class EmpiLinkService implements OnModuleInit {
     const m = await this.providerMapping(a, localPatientRef);
     if (m.status !== 'ACTIVE') throw conflict(m.status === 'SUSPENDED' ? 'MAPPING_SUSPENDED' : 'MAPPING_REVOKED', 'the mapping is not active');
     const resolved = await this.empi.resolve(`partner:${a.clientKey}`, orgOf(a), localPatientRef);
-    return { status: 'ACTIVE', localPatientRef, kiorexPatientRef: await this.scopedRef(a, m.kupid), identityMerged: resolved.kupid !== m.kupid, assuranceAtLink: m.assuranceAtLink, linkedAt: m.linkedAt };
+    return { status: 'ACTIVE', localPatientRef, kiorlyPatientRef: await this.scopedRef(a, m.kupid), identityMerged: resolved.kupid !== m.kupid, assuranceAtLink: m.assuranceAtLink, linkedAt: m.linkedAt };
   }
 
   /** Reconciliation: this provider's own mappings with their current state, so revocations and suspensions reach it. */

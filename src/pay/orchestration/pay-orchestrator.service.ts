@@ -27,7 +27,7 @@ import { route, type RouteDecision } from './routing';
 import { lifecycleAllows, CURRENCY_DIGITS, type WalletBrand, type Merchant, type MethodFamily, type PayEnvironment, type PaymentContext, type ProviderOperation } from './types';
 
 /** Who pays for a saved-method operation: a patient by Passport pseudonym, or an organisation (SaaS billing). Neither = the merchant's own organisation. */
-export interface PayerRef { kiorexPatientRef?: string; orgRef?: string }
+export interface PayerRef { kiorlyPatientRef?: string; orgRef?: string }
 export interface SubjectEvent { paymentId: string; subjectType: string; subjectId: string; state: string; previousState?: string; amountMinor: number; refundedMinor: number; currency: string; purpose: string; bookingId: string | null; orderRef: string | null; occurredAt: string; disputeState?: string }
 export const payOrchestrationOn = (env: NodeJS.ProcessEnv = process.env) => env.KX_PAY_ORCHESTRATION === 'true';
 export const payEnvironment = (env: NodeJS.ProcessEnv = process.env): PayEnvironment => (env.KX_PAY_ENVIRONMENT === 'LIVE' || env.KX_PAY_ENVIRONMENT === 'SANDBOX' ? env.KX_PAY_ENVIRONMENT : 'SIMULATED');
@@ -270,7 +270,7 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     return out;
   }
 
-  // ───────────── Kiorex marketplace payments that keep their legacy purpose (close-platform, WS5) ─────────────
+  // ───────────── Kiorly marketplace payments that keep their legacy purpose (close-platform, WS5) ─────────────
 
   /**
    * A booking deposit, nurse home deposit, pharmacy or lab order created by the EXISTING PayService code (rewards, sponsored and corporate reservations, purpose, booking and order
@@ -355,7 +355,7 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
   }
   /**
    * Who pays (mandate section 21 + Passport): a PATIENT token belongs to the Passport subject (`sub`). A product never sends a person's identity; it sends the per-provider Passport
-   * pseudonym it already holds (`kiorexPatientRef`, issued when the patient shared their Passport with that provider). A token is visible to the product only when that pseudonym
+   * pseudonym it already holds (`kiorlyPatientRef`, issued when the patient shared their Passport with that provider). A token is visible to the product only when that pseudonym
    * matches AND the patient's Passport share grant with this provider is still active (revoking the grant hides the token at once). No customer = the organisation's own tokens.
    */
   async payerTokens(scope: { product: string; tenantRef: string }, customer?: PayerRef, onlyActive = true) {
@@ -366,13 +366,13 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
       // the merchants' own tokens, or (SaaS) tokens another organisation enrolled WITH ONE OF THESE MERCHANTS: never another organisation's merchant's, even on a shared provider account
       return this.prisma.paymentMethodToken.findMany({ where: { ownerKind: 'ORGANISATION', ownerRef: customer?.orgRef ?? scope.tenantRef, providerAccountId: { in: ms.flatMap((m) => m.accounts.map((a) => a.providerAccountId)) }, ...(customer?.orgRef ? { merchantId: { in: ms.map((m) => m.id) } } : {}), ...(onlyActive ? { status: 'ACTIVE' } : { status: { not: 'REVOKED' } }) } });
     }
-    if (!customer.kiorexPatientRef) return [];
+    if (!customer.kiorlyPatientRef) return [];
     const code = CONTRACT_PRODUCT[scope.product]; if (!code) return [];
     const { doc } = await this.cp.inForce();
     const ms = doc.merchants.filter((x) => x.tenantRef === scope.tenantRef && x.product === scope.product); if (!ms.length) return [];
     const accounts = ms.flatMap((m) => m.accounts.map((a) => a.providerAccountId));
     const cands = await this.prisma.paymentMethodToken.findMany({ where: { ownerKind: 'PATIENT', providerAccountId: { in: accounts }, ...(onlyActive ? { status: 'ACTIVE' } : { status: { not: 'REVOKED' } }) } });
-    const mine = cands.filter((t) => kiorlyPatientRef(t.ownerRef, t.dependantId, scope.tenantRef, code) === customer.kiorexPatientRef);
+    const mine = cands.filter((t) => kiorlyPatientRef(t.ownerRef, t.dependantId, scope.tenantRef, code) === customer.kiorlyPatientRef);
     if (!mine.length) return [];
     const now = new Date();
     const grant = await this.prisma.passportShareGrant.findFirst({ where: { subjectSub: mine[0].ownerRef, providerOrgId: scope.tenantRef, providerProduct: code, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } });
@@ -387,7 +387,7 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.paymentMethodToken.updateMany({ where: { id, status: { not: 'REVOKED' } }, data: { status: 'REVOKED', revokedAt: new Date(), revokedBy: actor } });
     return { id, status: 'REVOKED' };
   }
-  /** The patient's own saved methods (Kiorex app, Passport session): every provider, revocable by the patient. */
+  /** The patient's own saved methods (Kiorly app, Passport session): every provider, revocable by the patient. */
   async myTokens(sub: string) { return (await this.prisma.paymentMethodToken.findMany({ where: { ownerKind: 'PATIENT', ownerRef: sub, status: { not: 'REVOKED' } }, orderBy: { createdAt: 'desc' } })).map((t) => this.present(t)); }
   async revokeMyToken(sub: string, id: string) {
     const r = await this.prisma.paymentMethodToken.updateMany({ where: { id, ownerKind: 'PATIENT', ownerRef: sub, status: { not: 'REVOKED' } }, data: { status: 'REVOKED', revokedAt: new Date(), revokedBy: `patient:${sub}` } });

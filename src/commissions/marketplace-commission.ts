@@ -19,7 +19,7 @@ export const MX_SERVICES = [
 ] as const;
 export type MxService = (typeof MX_SERVICES)[number];
 
-export const MX_BOOKING_SOURCES = ['KIOREX_MARKETPLACE', 'KIORLY_DIRECT'] as const;
+export const MX_BOOKING_SOURCES = ['KIORLY_MARKETPLACE', 'KIORLY_DIRECT'] as const;
 export type MxBookingSource = (typeof MX_BOOKING_SOURCES)[number];
 
 /** FIRST_AT_FACILITY = patient not previously known to this facility (server attribution). REPEAT = known. ANY = ignore visit. */
@@ -108,7 +108,7 @@ export function mxRuleProblems(raw: unknown): string[] {
   const o = raw as Record<string, unknown>;
   if (typeof o.market !== 'string' || !/^[A-Z]{2}$/.test(o.market)) out.push('market must be a 2-letter code');
   if (!(MX_SERVICES as readonly string[]).includes(o.service as string)) out.push('service is not a marketplace service');
-  if (o.bookingSource !== 'ANY' && !(MX_BOOKING_SOURCES as readonly string[]).includes(o.bookingSource as string)) out.push('bookingSource must be KIOREX_MARKETPLACE, KIORLY_DIRECT or ANY');
+  if (o.bookingSource !== 'ANY' && !(MX_BOOKING_SOURCES as readonly string[]).includes(o.bookingSource as string)) out.push('bookingSource must be KIORLY_MARKETPLACE, KIORLY_DIRECT or ANY');
   if (!(MX_VISIT_KINDS as readonly string[]).includes(o.visitKind as string)) out.push('visitKind must be FIRST_AT_FACILITY, REPEAT_AT_FACILITY or ANY');
   if (!isInt(o.percentBps, 0, 10_000)) out.push('percentBps must be an integer 0..10000');
   // D-62: a direct provider-generated booking never carries marketplace acquisition commission; a nonzero direct rule is refused at configuration time.
@@ -269,52 +269,52 @@ export const EGP = (pounds: number) => pounds * 100;
 
 export const EG_MARKETPLACE_DRAFTS: Array<MxRuleSpec & { ruleKey: string }> = [
   {
-    market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIOREX_MARKETPLACE', visitKind: 'FIRST_AT_FACILITY',
+    market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'FIRST_AT_FACILITY',
     percentBps: 1500, capMinor: EGP(150), requiresPackageCap: false,
     eligibilityNote: 'First completed, paid Kiorly booking for a patient new to the facility. Consultation fee only. Repeat visits 0%.',
-    ruleKey: 'EG:CLINIC_IN_PERSON:KIOREX_MARKETPLACE:FIRST_AT_FACILITY',
+    ruleKey: 'EG:CLINIC_IN_PERSON:KIORLY_MARKETPLACE:FIRST_AT_FACILITY',
   },
   {
-    market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIOREX_MARKETPLACE', visitKind: 'REPEAT_AT_FACILITY',
+    market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'REPEAT_AT_FACILITY',
     percentBps: 0, capMinor: null, requiresPackageCap: false,
     eligibilityNote: 'Repeat visits to the same facility are 0%.',
-    ruleKey: 'EG:CLINIC_IN_PERSON:KIOREX_MARKETPLACE:REPEAT_AT_FACILITY',
+    ruleKey: 'EG:CLINIC_IN_PERSON:KIORLY_MARKETPLACE:REPEAT_AT_FACILITY',
   },
   {
-    market: 'EG', service: 'DENTAL_IN_PERSON', bookingSource: 'KIOREX_MARKETPLACE', visitKind: 'FIRST_AT_FACILITY',
+    market: 'EG', service: 'DENTAL_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'FIRST_AT_FACILITY',
     percentBps: 1500, capMinor: EGP(150), requiresPackageCap: false,
     eligibilityNote: 'First completed, paid Kiorly booking for a patient new to the dental facility. Consultation fee only.',
-    ruleKey: 'EG:DENTAL_IN_PERSON:KIOREX_MARKETPLACE:FIRST_AT_FACILITY',
+    ruleKey: 'EG:DENTAL_IN_PERSON:KIORLY_MARKETPLACE:FIRST_AT_FACILITY',
   },
   {
-    market: 'EG', service: 'DENTAL_IN_PERSON', bookingSource: 'KIOREX_MARKETPLACE', visitKind: 'REPEAT_AT_FACILITY',
+    market: 'EG', service: 'DENTAL_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'REPEAT_AT_FACILITY',
     percentBps: 0, capMinor: null, requiresPackageCap: false,
     eligibilityNote: 'Repeat dental visits to the same facility are 0%.',
-    ruleKey: 'EG:DENTAL_IN_PERSON:KIOREX_MARKETPLACE:REPEAT_AT_FACILITY',
+    ruleKey: 'EG:DENTAL_IN_PERSON:KIORLY_MARKETPLACE:REPEAT_AT_FACILITY',
   },
   {
-    market: 'EG', service: 'ONLINE_CONSULTATION', bookingSource: 'KIOREX_MARKETPLACE', visitKind: 'ANY',
+    market: 'EG', service: 'ONLINE_CONSULTATION', bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'ANY',
     percentBps: 1500, capMinor: null, requiresPackageCap: false,
     eligibilityNote: 'Each completed, paid consultation when Kiorly operates booking, payment, and the session.',
-    ruleKey: 'EG:ONLINE_CONSULTATION:KIOREX_MARKETPLACE:ANY',
+    ruleKey: 'EG:ONLINE_CONSULTATION:KIORLY_MARKETPLACE:ANY',
   },
   {
-    market: 'EG', service: 'LAB_RADIOLOGY', bookingSource: 'KIOREX_MARKETPLACE', visitKind: 'ANY',
+    market: 'EG', service: 'LAB_RADIOLOGY', bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'ANY',
     percentBps: 800, capMinor: null, requiresPackageCap: true,
     eligibilityNote: 'Completed, paid eligible packages only. Require an agreed EGP cap per package before activating its rule.',
-    ruleKey: 'EG:LAB_RADIOLOGY:KIOREX_MARKETPLACE:ANY',
+    ruleKey: 'EG:LAB_RADIOLOGY:KIORLY_MARKETPLACE:ANY',
   },
   {
-    market: 'EG', service: 'HOME_NURSING', bookingSource: 'KIOREX_MARKETPLACE', visitKind: 'ANY',
+    market: 'EG', service: 'HOME_NURSING', bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'ANY',
     percentBps: 1200, capMinor: null, requiresPackageCap: false,
     eligibilityNote: 'Completed, paid visit coordinated through Kiorly.',
-    ruleKey: 'EG:HOME_NURSING:KIOREX_MARKETPLACE:ANY',
+    ruleKey: 'EG:HOME_NURSING:KIORLY_MARKETPLACE:ANY',
   },
   {
-    market: 'EG', service: 'PHARMACY_MEDICATION', bookingSource: 'KIOREX_MARKETPLACE', visitKind: 'ANY',
+    market: 'EG', service: 'PHARMACY_MEDICATION', bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'ANY',
     percentBps: 0, capMinor: null, requiresPackageCap: false,
     eligibilityNote: '0% on medication value. Delivery fees are separate when delivery is requested.',
-    ruleKey: 'EG:PHARMACY_MEDICATION:KIOREX_MARKETPLACE:ANY',
+    ruleKey: 'EG:PHARMACY_MEDICATION:KIORLY_MARKETPLACE:ANY',
   },
   // Explicit zero for direct Kiorly across services that otherwise have marketplace rates (clinic line as marker; calc short-circuits on source).
   {

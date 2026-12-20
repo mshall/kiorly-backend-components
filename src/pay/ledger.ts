@@ -6,7 +6,7 @@
  *            PAYABLE:<clinic> (liability: released, owed to clinic)  ·  REFUND_PAYABLE (liability: owed back to patient)
  *            REVIEW_HOLD:<clinic> (liability: deposit of an unsafe-aborted home visit held for ops review, KXMPAY07)
  *            PSP_FEES (expense, debit-normal)
- * Three ledgers are never commingled: this is the Kiorex Pay ledger only (KX-09 §06).
+ * Three ledgers are never commingled: this is the Kiorly Pay ledger only (KX-09 §06).
  */
 export interface Posting { account: string; debit: number; credit: number }
 export interface LedgerTxInput { key: string; kind: string; postings: Posting[] }
@@ -19,17 +19,17 @@ export const A = {
   payable: (clinic: string) => `PAYABLE:${clinic}`,
   /** KXMPAY07 'hold-for-review': a captured deposit parked here is neither refunded nor forfeited until an ops decision. */
   reviewHold: (clinic: string) => `REVIEW_HOLD:${clinic}`,
-  /** Kiorex's own marketplace take on vertical orders (credit-normal revenue). NEEDS_HUMAN rate; VAT only as config on fee statements. */
+  /** Kiorly's own marketplace take on vertical orders (credit-normal revenue). NEEDS_HUMAN rate; VAT only as config on fee statements. */
   marketplaceFees: 'MARKETPLACE_FEES',
   /** GRW-P2-B2: the patient's OWN refunded money kept as credit (liability, credit-normal). Moves REFUND_PAYABLE -> here on a refund the patient chose to keep as credit; flows to HELD when spent on a deposit. Never revenue. */
   patientRefundCredit: 'PATIENT_REFUND_CREDIT',
-  /** GRW-P2-B2: promotional credit applied to a deposit, posted only when REWARD_RULES.postToPayLedger is true (finance decision). Debit-normal like an expense: it is Kiorex's marketing cost, never the provider's. */
+  /** GRW-P2-B2: promotional credit applied to a deposit, posted only when REWARD_RULES.postToPayLedger is true (finance decision). Debit-normal like an expense: it is Kiorly's marketing cost, never the provider's. */
   promoFunded: 'PROMO_FUNDED:rewards',
-  /** GRW-P2-S: the provider-funded part of a deposit (sponsored discount) posted into HELD, only when REWARD_RULES.postToPayLedger is true (finance H-25, default false). Debit-normal: a receivable settled by the Clinic's wallet DEBIT (Kiorly side), never Kiorex revenue or expense; the payout gate holds it until that DEBIT exists. */
+  /** GRW-P2-S: the provider-funded part of a deposit (sponsored discount) posted into HELD, only when REWARD_RULES.postToPayLedger is true (finance H-25, default false). Debit-normal: a receivable settled by the Clinic's wallet DEBIT (Kiorly side), never Kiorly revenue or expense; the payout gate holds it until that DEBIT exists. */
   sponsorFunded: 'SPONSOR_FUNDED:clinicCredit',
-  /** PAY-READY: the corporate-funded part of a deposit posted into HELD, only when REWARD_RULES.postToPayLedger is true (finance H-25, default false). Debit-normal receivable from the corporate benefit ledger (its own ledger, no wallet): never Kiorex revenue or expense, never the provider's. */
+  /** PAY-READY: the corporate-funded part of a deposit posted into HELD, only when REWARD_RULES.postToPayLedger is true (finance H-25, default false). Debit-normal receivable from the corporate benefit ledger (its own ledger, no wallet): never Kiorly revenue or expense, never the provider's. */
   corporateFunded: 'CORPORATE_FUNDED:benefit',
-  /** PAY-READY: a lost chargeback on a deposit that was already paid out (Kiorex out of pocket until ops recovers it). Debit-normal expense. NEEDS_HUMAN: who bears chargebacks. */
+  /** PAY-READY: a lost chargeback on a deposit that was already paid out (Kiorly out of pocket until ops recovers it). Debit-normal expense. NEEDS_HUMAN: who bears chargebacks. */
   chargebackLoss: 'CHARGEBACK_LOSS',
   /** WS2 (G3): a payout submitted to a rail and not yet confirmed by the bank (credit-normal liability: owed to the provider, in flight). SUBMITTED is not receipt. */
   payoutInTransit: 'PAYOUT_IN_TRANSIT',
@@ -43,7 +43,7 @@ export const pspFee = (fee: number): Posting[] => [dr(A.fees, fee), cr(A.clearin
 export const refundRequest = (clinic: string, n: number): Posting[] => [dr(A.held(clinic), n), cr(A.refundPayable, n)];
 export const refundSettle = (n: number): Posting[] => [dr(A.refundPayable, n), cr(A.clearing, n)];
 export const release = (clinic: string, n: number): Posting[] => [dr(A.held(clinic), n), cr(A.payable(clinic), n)];
-/** Vertical order fulfilled: held goods money -> partner payable, minus Kiorex's take (fee may be 0 while the rate is unset). */
+/** Vertical order fulfilled: held goods money -> partner payable, minus Kiorly's take (fee may be 0 while the rate is unset). */
 export const releaseOrder = (partner: string, total: number, fee: number): Posting[] => [dr(A.held(partner), total), cr(A.payable(partner), total - fee), ...(fee > 0 ? [cr(A.marketplaceFees, fee)] : [])];
 /** Unsafe-aborted home visit (BR61): HELD -> REVIEW_HOLD. Never auto-forfeit, never a no-show charge. */
 export const holdForReview = (clinic: string, n: number): Posting[] => [dr(A.held(clinic), n), cr(A.reviewHold(clinic), n)];
@@ -68,9 +68,9 @@ export const corporateVoid = (account: string, n: number): Posting[] => [dr(acco
 export const chargebackFromHeld = (account: string, n: number): Posting[] => [dr(account, n), cr(A.clearing, n)];
 /** PAY-READY: a chargeback LOST on a deposit released to the provider but not yet paid out: the provider's payable pays for it. */
 export const chargebackFromPayable = (clinic: string, n: number): Posting[] => [dr(A.payable(clinic), n), cr(A.clearing, n)];
-/** PAY-READY: a chargeback LOST after the payout: Kiorex is out of pocket (expense) until ops recovers it. */
+/** PAY-READY: a chargeback LOST after the payout: Kiorly is out of pocket (expense) until ops recovers it. */
 export const chargebackLoss = (n: number): Posting[] => [dr(A.chargebackLoss, n), cr(A.clearing, n)];
-/** A refund the patient chose to keep as credit: the money stays at Kiorex, the liability moves from "owed back by card" to "refund credit". */
+/** A refund the patient chose to keep as credit: the money stays at Kiorly, the liability moves from "owed back by card" to "refund credit". */
 export const refundToCredit = (n: number): Posting[] => [dr(A.refundPayable, n), cr(A.patientRefundCredit, n)];
 /** A refund-credit lot expired and its unspent rest goes back to the ORIGINAL payment method: the liability returns to "owed back by card". */
 export const refundCreditExpired = (n: number): Posting[] => [dr(A.patientRefundCredit, n), cr(A.refundPayable, n)];
@@ -129,9 +129,9 @@ export function identityHolds(book: LedgerBook): boolean {
 
 /**
  * Kiorly Pay WS2, mandate section 18: the three operating models are kept apart in accounting. A book names the four accounts a payment moves through.
- *  - MARKETPLACE (Kiorex marketplace, and every payment made before WS2): the accounts above, exactly as before.
- *  - STANDALONE (a Kiorly product with the merchant's OWN provider account): the money never reaches Kiorex; the entries are the merchant's own record under `STANDALONE:<merchant>:`, never
- *    mixed with marketplace accounts, never paid out by Kiorex, no Kiorex commission.
+ *  - MARKETPLACE (Kiorly marketplace, and every payment made before WS2): the accounts above, exactly as before.
+ *  - STANDALONE (a Kiorly product with the merchant's OWN provider account): the money never reaches Kiorly; the entries are the merchant's own record under `STANDALONE:<merchant>:`, never
+ *    mixed with marketplace accounts, never paid out by Kiorly, no Kiorly commission.
  *  - SAAS (Kiorly subscription billing; Kiorly is the merchant): `SAAS:<tenant>:`.
  * Every book is balanced and idempotent through the same posting path; the database checks the balance per currency.
  */

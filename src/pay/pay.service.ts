@@ -38,7 +38,7 @@ const isoWeek = (d: Date) => {
 
 /** Largest amount a PaymentIntent / PayLink / Refund column (PostgreSQL int4) can hold. Anything above is a client error (400), never a 500. */
 export const MAX_AMOUNT_MINOR = 2_147_483_647;
-/** Currencies Kiorex Pay can charge: the ISO currency of every market in the registry. */
+/** Currencies Kiorly Pay can charge: the ISO currency of every market in the registry. */
 export const PAYABLE_CURRENCIES: readonly string[] = [...new Set(Object.values(MARKET_FACTS).map((m) => m.currency))];
 export function assertPayableAmount(amountMinor: unknown): asserts amountMinor is number {
   if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || amountMinor > MAX_AMOUNT_MINOR) throw badRequest('INVALID_AMOUNT', `amount must be a whole number of minor units between 1 and ${MAX_AMOUNT_MINOR}`);
@@ -184,7 +184,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
     const line = i.amountMinor > 1 ? await this.sponsored?.lineForDeposit(i.bookingId).catch(() => null) : null;
     const sponsoredMinor = line && line.currency === i.currency ? Math.min(line.amountMinor, i.amountMinor - 1) : 0;
     const afterSponsored = i.amountMinor - sponsoredMinor;
-    // GRW-P4-C: the corporate benefit covers a share of the deposit Kiorex collects. It is reserved here (idempotent per booking) and redeemed in the capture transaction; the provider's income does not change (the Clinic is told the GROSS deposit).
+    // GRW-P4-C: the corporate benefit covers a share of the deposit Kiorly collects. It is reserved here (idempotent per booking) and redeemed in the capture transaction; the provider's income does not change (the Clinic is told the GROSS deposit).
     let corporateMinor = 0;
     if (this.corporate && afterSponsored > 1 && !i.dependantId) {
       const res = await this.corporate.reserve(i.sub, i.bookingId, { payableMinor: afterSponsored }).catch(() => null);
@@ -249,7 +249,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Order fulfilled: held funds become partner-payable minus Kiorex's marketplace take. Idempotent.
+   * Order fulfilled: held funds become partner-payable minus Kiorly's marketplace take. Idempotent.
    * After a partial refund (policy pharmacy.partial_fulfilment) only the NET amount (captured - refunded) is released; `feeMinor` is capped at that net.
    * Pass `outer` to commit together with the refund (one transaction: a reader never sees a refund without the matching release).
    */
@@ -560,7 +560,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
   async settleRefund(refundId: string) {
     const r = await this.prisma.refund.findUnique({ where: { id: refundId }, include: { payment: true } });
     if (!r || r.status === 'SETTLED' || r.status === 'CREDITED') return;
-    // GRW-P2-B2: the patient chose "keep as credit" (an option, never the default): the money stays at Kiorex as a REFUND_CREDIT lot and no PSP call is made. A PSP refund that FAILS never becomes credit
+    // GRW-P2-B2: the patient chose "keep as credit" (an option, never the default): the money stays at Kiorly as a REFUND_CREDIT lot and no PSP call is made. A PSP refund that FAILS never becomes credit
     // (the refund stays REQUESTED for ops and the reconciliation flags it); and when credit can no longer be issued (switch turned off in between) the refund goes to the original method as usual.
     const choice = this.rewards ? await this.prisma.refundDestinationChoice.findUnique({ where: { refundId } }) : null;
     if (choice?.choice === 'CREDIT' && this.rewards) {
@@ -579,7 +579,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
     await this.finalizeRefund(r, out.pspRefundRef);
   }
 
-  /** The refund became a credit lot: REFUND_PAYABLE -> PATIENT_REFUND_CREDIT (the money never left Kiorex), no PSP movement. Idempotent on the refund id. */
+  /** The refund became a credit lot: REFUND_PAYABLE -> PATIENT_REFUND_CREDIT (the money never left Kiorly), no PSP movement. Idempotent on the refund id. */
   private async finalizeRefundAsCredit(r: { id: string; paymentId: string; amountMinor: number; payment: { bookingId: string | null; clinicId: string } }, lotId: string) {
     await this.prisma.$transaction(async (tx) => {
       await this.postLedger(tx, { key: `refund-credit:${r.id}`, kind: 'REFUND_TO_CREDIT', postings: refundToCredit(r.amountMinor), bookingId: r.payment.bookingId, paymentId: r.paymentId, clinicId: r.payment.clinicId });
@@ -816,7 +816,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
         const claimed = await tx.paymentIntent.updateMany({ where: { id: { in: items.map((i) => i.id) }, payoutId: null }, data: { payoutId: id } });
         if (claimed.count !== items.length) throw conflict('PAYOUT_RACE', 'Deposits already claimed by another payout run');
         const refs = items.map((i) => i.id);
-        // COM-1: commission owed to Kiorex is kept out of this payout when the organisation's mode is NET_FROM_PAYOUT (0 when no port, no open run or another mode)
+        // COM-1: commission owed to Kiorly is kept out of this payout when the organisation's mode is NET_FROM_PAYOUT (0 when no port, no open run or another mode)
         const deducted = this.netting ? Math.min(Math.max(await this.netting.reserveForPayout(tx, { clinicId, payoutId: id, payoutRef, grossMinor: amount, currency: items[0].currency }), 0), amount) : 0;
         const cash = amount - deducted;
         // WS2 (G3, KX_PAY_PAYOUT_LIFECYCLE): the payout starts REQUESTED; approval, a rail, the bank's confirmation and reconciliation follow (PayPayoutService). Nothing is posted until money leaves.
@@ -960,7 +960,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
     await this.outbox.enqueue(tx, { type: 'kiorly_pay.subject_event', aggregateType: 'PaymentIntent', aggregateId: p.id, payload: { paymentId: p.id, subjectType: 'SURGICAL_CASE', subjectId: p.productRef.slice('SURGICAL_CASE:'.length), state: intentStateOf(p), disputeState, amountMinor: p.amountMinor, refundedMinor: p.refundedMinor, currency: p.currency, purpose: p.purpose, bookingId: p.bookingId, orderRef: p.orderRef, occurredAt: new Date().toISOString() }, dedupeKey: `kiorly_pay.subject:${p.id}:dispute:${disputeRef}:${disputeState}` });
   }
 
-  /** A lost chargeback: the money has left (the PSP debited Kiorex). Posted once per dispute (ledger key); the intent becomes REFUNDED for the lost amount. */
+  /** A lost chargeback: the money has left (the PSP debited Kiorly). Posted once per dispute (ledger key); the intent becomes REFUNDED for the lost amount. */
   private async applyChargebackLoss(tx: Tx, p: PaymentIntent, amount: number, disputeId: string) {
     const fresh = await tx.paymentIntent.findUniqueOrThrow({ where: { id: p.id } });
     const remaining = fresh.amountMinor - fresh.refundedMinor;
@@ -1085,7 +1085,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Kiorex's OWN marketplace fee statement (pharmacy/lab take) per partner and period, from the ledger. VAT is a CONFIG line
+   * Kiorly's OWN marketplace fee statement (pharmacy/lab take) per partner and period, from the ledger. VAT is a CONFIG line
    * (FEE_STATEMENT_VAT_BPS, NEEDS_HUMAN, 0 while unset) shown on this statement only; nothing is ever reported to any authority.
    */
   async feeStatement(q: { from: Date; to: Date }) {

@@ -9,7 +9,7 @@ import { verifyGateTicket } from './approval-gate';
 import { effectiveGateIds, gateById } from './gate-catalogue';
 import { OutboxService } from '../outbox/outbox-public';
 import { PrismaService } from '../prisma/prisma.service';
-import { FLAG_CATALOGUE, FlagDef, FlagScope, PRODUCTS, canonicalFlagKey, flagKeyNames } from './flag-catalogue';
+import { FLAG_CATALOGUE, FlagDef, FlagScope, PRODUCTS, flagKeyNames } from './flag-catalogue';
 import { EvalContext, EvalResult, evaluateFlag, SnapshotFlag } from './flag-evaluator';
 import { allowedScopeNames, allowsHierarchyScope, isLocalHierarchyScope, normalizeScopeId, resolveEnvironmentScope } from './flag-hierarchy';
 import { flagGovernanceOf } from './flag-governance';
@@ -83,7 +83,7 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
     const gatesByFlag = new Map<string, Set<string>>();
     // Rename compatibility: evidence recorded under a legacy key counts for the new key (it is real, human-recorded evidence; never invented).
-    for (const g of gates) { const k = canonicalFlagKey(g.flagKey); gatesByFlag.set(k, (gatesByFlag.get(k) ?? new Set()).add(baseGateId(g.gateId))); }
+    for (const g of gates) { const k = g.flagKey; gatesByFlag.set(k, (gatesByFlag.get(k) ?? new Set()).add(baseGateId(g.gateId))); }
     const map = new Map<string, SnapshotFlag>();
     for (const d of defs) {
       const f: SnapshotFlag = { key: d.key, class: d.class, scopes: d.scopes, dependsOn: d.dependsOn, launchLocked: d.launchLocked, gateSatisfied: !d.launchLocked || FlagsService.gatesSatisfied(d.gateIds, gatesByFlag.get(d.key)), values: { markets: {}, orgs: {} } };
@@ -127,7 +127,7 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async evaluate(rawKey: string, ctx: EvalContext = {}): Promise<EvalResult> {
-    const key = canonicalFlagKey(rawKey); // additive Kiorly alias (name map N10)
+    const key = rawKey; // additive Kiorly alias (name map N10)
     const c = await this.load();
     // G-COHORT: when only the organisation is known, its cohort comes from the organisation attribute (no attribute = no cohort = no effect)
     const cohort = ctx.cohort ?? (ctx.orgId ? c.orgCohort.get(ctx.orgId) : undefined);
@@ -148,7 +148,7 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
   /** OFF contract: 403 FEATURE_DISABLED {key, scope} (KX-08 §08). Never used for reads of existing data. */
   async assertEnabled(key: string, ctx: EvalContext = {}): Promise<void> {
     const r = await this.evaluate(key, ctx);
-    if (!r.effective) throw forbidden('FEATURE_DISABLED', 'Feature temporarily unavailable', { key: canonicalFlagKey(key), scope: r.scope ?? 'GLOBAL', reason: r.reason, ...(r.blockedBy ? { blockedBy: r.blockedBy } : {}) });
+    if (!r.effective) throw forbidden('FEATURE_DISABLED', 'Feature temporarily unavailable', { key: key, scope: r.scope ?? 'GLOBAL', reason: r.reason, ...(r.blockedBy ? { blockedBy: r.blockedBy } : {}) });
   }
 
   async currentVersion(): Promise<number> {
@@ -200,7 +200,7 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
   // ───────────── changes ─────────────
 
   private async def(key: string): Promise<FlagDefinition> {
-    key = canonicalFlagKey(key);
+    key = key;
     const d = (await this.load()).defs.get(key) ?? (await this.prisma.flagDefinition.findUnique({ where: { key } }));
     if (!d) throw notFound('FLAG_NOT_FOUND', `Unknown flag ${key}`);
     return d;
@@ -341,7 +341,7 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
         gateId,
         ...gateInfo(gateId),
         flags: defs.filter((d) => gidsOf(d).includes(gateId)).map((d) => {
-          const ev = gates.find((x) => canonicalFlagKey(x.flagKey) === d.key && baseGateId(x.gateId) === gateId);
+          const ev = gates.find((x) => x.flagKey === d.key && baseGateId(x.gateId) === gateId);
           return { key: d.key, product: d.product, requiredGates: gidsOf(d), evidence: ev ? { approver: ev.approver, approvedOn: ev.approvedOn, documentUrl: ev.documentUrl, approvalTicketId: ev.approvalTicketId ?? null, recordedBy: ev.recordedBy } : null };
         }),
       })),
@@ -485,8 +485,8 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
       const global = evaluateFlag(c.map, d.key, {});
       const marketEval = evaluateFlag(c.map, d.key, { market });
       const src = vals.find((v) => v.scope === 'GLOBAL') ?? vals.find((v) => v.scope === 'MARKET' && v.scopeId === market);
-      const last = audits.find((a) => canonicalFlagKey(a.flagKey) === d.key);
-      const ev = gates.filter((g) => canonicalFlagKey(g.flagKey) === d.key);
+      const last = audits.find((a) => a.flagKey === d.key);
+      const ev = gates.filter((g) => g.flagKey === d.key);
       const gate = ev[0];
       const shown = effectiveGateIds(d.key, d.gateIds);
       const missing = d.launchLocked ? (d.gateIds.length ? d.gateIds.filter((id) => !ev.some((e) => baseGateId(e.gateId) === id)) : ev.length ? [] : shown.length ? shown : ['ANY']) : [];

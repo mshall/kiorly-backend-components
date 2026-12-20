@@ -173,7 +173,7 @@ export class ReferenceCatalogueService {
     const rows = await this.prisma.$queryRawUnsafe<Row[]>(`SELECT "itemKey", version, status, code, "nameEn", "nameAr", payload, "snapshotSeq", "effectiveFrom", "sourceName", "sourceAsOf", "sourceVersion", "licenceCode" FROM "ReferenceItem" WHERE "catalogueId" = $1 AND "isCurrent" AND "snapshotSeq" > $2${afterSql} ORDER BY "itemKey" LIMIT ${limit + 1}`, ...params);
     const page = rows.slice(0, limit);
     const body: Omit<ReferenceFeedPage, 'signature'> = {
-      contract: 'kiorex.reference-feed.v1', kind, catalogue: this.info(c), since, snapshotSeq: c.currentSnapshotSeq,
+      contract: 'kiorly.reference-feed.v1', kind, catalogue: this.info(c), since, snapshotSeq: c.currentSnapshotSeq,
       items: page.map((r) => ({ itemKey: r.itemKey, version: r.version, status: r.status, code: r.code, nameEn: r.nameEn, nameAr: r.nameAr ?? null, snapshotSeq: r.snapshotSeq, effectiveFrom: (r.effectiveFrom as Date).toISOString(), source: { name: r.sourceName, asOf: (r.sourceAsOf as Date).toISOString().slice(0, 10), licenceCode: r.licenceCode, sourceVersion: r.sourceVersion ?? null }, payload: kind === 'LAB_LOINC' ? { ...r.payload, loincVersion: r.sourceVersion ?? null } : r.payload })),
       nextAfter: rows.length > limit ? page[page.length - 1]!.itemKey : null,
       generatedAt: new Date().toISOString(),

@@ -1,9 +1,9 @@
 {
   "_doc": "Shared @kiorly/* libraries are NOT committed to this repository (their licences do not allow redistribution, and a tarball would carry their changelogs). scripts/libs.mjs builds each one from the pinned commit of its own public repository into the gitignored vendor/ folder; apps/api/package.json depends on those files. To move to a new version: change ref and version here, run `node scripts/libs.mjs`, then `npm install` and commit the lockfile.",
   "libs": {
-    "contracts": { "repo": "https://github.com/mshall/kiorly-contracts.git", "ref": "4c312ba5f7b56dffb722c81aca862577e13a3d73", "version": "1.91.1", "dir": ".", "install": ["npm", "ci"], "build": ["npm", "run", "build"] },
-    "pay-contract": { "repo": "https://github.com/mshall/kiorly-pay-contract.git", "ref": "050dca2c7ec0f6b81fc11604c75a382c83e84457", "version": "1.4.0", "dir": ".", "install": ["npm", "install", "--no-package-lock"], "build": ["npm", "run", "build"] },
+    "contracts": { "repo": "https://github.com/mshall/kiorly-contracts.git", "ref": "c2a96638bae339a1db05c0a52ca07f34b824d884", "version": "2.0.0", "dir": ".", "install": ["npm", "ci"], "build": ["npm", "run", "build"] },
+    "pay-contract": { "repo": "https://github.com/mshall/kiorly-pay-contract.git", "ref": "bdb1e23b0846202ef5d2ab98fdf6764877a502a6", "version": "2.0.0", "dir": ".", "install": ["npm", "install", "--no-package-lock"], "build": ["npm", "run", "build"] },
     "patient-identity": { "repo": "https://github.com/mshall/kiorly-patient-identity.git", "ref": "58615f27cb0063fdc23881af5f07ee8c5efa8c45", "version": "0.5.0", "dir": ".", "install": ["npm", "install", "--no-package-lock"], "build": ["npm", "run", "build"] },
-    "engines": { "repo": "https://github.com/mshall/kiorly-workspace.git", "ref": "b69f608d7e8717c1e48bc83777fb1b56c84d4548", "version": "0.26.0", "dir": "@engines", "paths": ["platform/engines", "platform/testkit"], "install": ["npm", "install", "--no-package-lock", "--prefix", "..", "@types/node@22"], "build": ["npm", "run", "build"] }
+    "engines": { "repo": "https://github.com/mshall/kiorly-workspace.git", "ref": "439091ed435d1262df172a8608ebfc70899cbe55", "version": "1.0.0", "dir": "@engines", "paths": ["platform/engines", "platform/testkit"], "install": ["npm", "install", "--no-package-lock", "--prefix", "..", "@types/node@22"], "build": ["npm", "run", "build"] }
   }
 }

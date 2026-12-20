@@ -21,7 +21,7 @@ const DATA: Record<string, Record<string, unknown>> = {
   PatientRelationshipCreated: { patientId: 'pat_1', relatedPersonId: 'per_1', relationshipType: 'GUARDIAN' },
   PatientMigrationCompleted: { migrationId: 'mig_1', created: 3, skipped: 1, review: 0, conflicts: 0, invalid: 0 },
 };
-const env = (type: string, data: Record<string, unknown> = { ...DATA[type], ...BASE }) => ({ eventId: `e_${type}`, type, aggregateType: AGG[type] ?? 'PatientIdentity', aggregateId: 'agg_1', target: 'KIOREX', occurredAt: '2026-12-01T10:00:00.000Z', data });
+const env = (type: string, data: Record<string, unknown> = { ...DATA[type], ...BASE }) => ({ eventId: `e_${type}`, type, aggregateType: AGG[type] ?? 'PatientIdentity', aggregateId: 'agg_1', target: 'KIORLY', occurredAt: '2026-12-01T10:00:00.000Z', data });
 
 describe('Clinic patient identity events (contracts 1.21.0)', () => {
   it('covers exactly the 14 Clinic types and nothing else', () => {

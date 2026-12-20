@@ -1,4 +1,4 @@
-import { PRODUCT_KEY_HEADER } from '../common/engine-contract';
+import { CONTROL_PLANE_PRODUCT_KEY_HEADER } from '@kiorly/contracts';
 import { CanActivate, ExecutionContext, Injectable, Logger } from '@nestjs/common';
 import { KIORLY_HEADERS, verifyKiorlyRequest } from '@kiorly/contracts';
 import { cfg } from '../common/config';
@@ -22,7 +22,7 @@ export class ReferenceFeedGuard implements CanActivate {
   constructor(private readonly productKey: ProductKeyGuard) {}
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest();
-    if (req.headers[PRODUCT_KEY_HEADER]) { const ok = await this.productKey.canActivate(ctx); req.feedKeyId = 'product-key'; return ok; }
+    if (req.headers[CONTROL_PLANE_PRODUCT_KEY_HEADER.toLowerCase()]) { const ok = await this.productKey.canActivate(ctx); req.feedKeyId = 'product-key'; return ok; }
     const key = String(req.headers[KIORLY_HEADERS.clientKey.toLowerCase()] ?? '');
     if (!key) throw new ApiError(401, 'PRODUCT_KEY_REQUIRED', 'A product key or the reference feed credential is required');
     const { clients, problems } = parseFeedClients(cfg().referenceFeedClients);

@@ -26,7 +26,7 @@ export const cfg = () => ({
   kiorlyClientSecret: env('KIORLY_CLIENT_SECRET', 'kx_dev_secret_change_me'),
   kiorlyWebhookSecret: env('KIORLY_WEBHOOK_SECRET', 'kx_dev_webhook_secret'),
   kiorlyTimeoutMs: num('KIORLY_TIMEOUT_MS', 8000),
-  fieldKey: env('FIELD_ENCRYPTION_KEY', 'a2lvcmV4LWRldi1vbmx5LWZpZWxkLWtleS0zMmJ5dGU='),
+  fieldKey: env('FIELD_ENCRYPTION_KEY', 'a2lvcmx5LWRldi1vbmx5LWZpZWxkLWtleS0zMmJ5dGU='),
   /** PAYMENT_MODE=mock|real (legacy PSP_MODE=sandbox-fake|real still honoured). `sandbox-fake` == mock. */
   pspMode: (providerEnv('PAYMENT').mode === 'real' ? 'real' : 'sandbox-fake') as 'sandbox-fake' | 'real',
   pspFakeSecret: env('PSP_FAKE_WEBHOOK_SECRET', 'psp_fake_secret_change_me'),

@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { badRequest, conflict, notFound } from '../common/errors';
 import { APPROVAL_JUSTIFICATIONS, APPROVAL_KINDS, APPROVAL_SCOPES, effectiveStatus } from './approval-gate';
-import { canonicalFlagKey } from './flag-catalogue';
 
 export interface CreateApprovalInput {
   kind: string; subjectKey: string; scope: string; scopeId?: string; market?: string;
@@ -30,7 +29,7 @@ export class ApprovalsService {
     if (!(APPROVAL_KINDS as readonly string[]).includes(b.kind)) throw badRequest('APPROVAL_KIND_INVALID', 'Unknown approval kind');
     if (!(APPROVAL_SCOPES as readonly string[]).includes(b.scope)) throw badRequest('APPROVAL_SCOPE_INVALID', 'Unknown scope');
     if (!(APPROVAL_JUSTIFICATIONS as readonly string[]).includes(b.justificationCategory)) throw badRequest('APPROVAL_JUSTIFICATION_INVALID', 'Unknown justification category');
-    const key = canonicalFlagKey((b.subjectKey ?? '').trim());
+    const key = (b.subjectKey ?? '').trim();
     const def = await this.prisma.flagDefinition.findUnique({ where: { key } });
     if (!def) throw notFound('FLAG_NOT_FOUND', `Unknown flag ${b.subjectKey}`);
     if (b.kind === 'LAUNCH_GATE' && !def.launchLocked) throw badRequest('NOT_LAUNCH_LOCKED', `${key} is not launch-locked`);
@@ -87,7 +86,7 @@ export class ApprovalsService {
   async list(f: { flag?: string; status?: string; approver?: string; kind?: string; from?: string; to?: string; scope?: string; limit?: number }, allow: (flagKey: string) => boolean, now = new Date()) {
     const rows = await this.prisma.approvalRecord.findMany({
       where: {
-        ...(f.flag ? { subjectKey: canonicalFlagKey(f.flag) } : {}), ...(f.kind ? { kind: f.kind } : {}), ...(f.scope ? { scope: f.scope } : {}),
+        ...(f.flag ? { subjectKey: f.flag } : {}), ...(f.kind ? { kind: f.kind } : {}), ...(f.scope ? { scope: f.scope } : {}),
         ...(f.approver ? { OR: [{ approverSub: f.approver }, { approverName: { contains: f.approver, mode: 'insensitive' as const } }] } : {}),
         ...(f.from || f.to ? { approvedOn: { ...(f.from ? { gte: new Date(f.from) } : {}), ...(f.to ? { lte: new Date(f.to) } : {}) } } : {}),
       },

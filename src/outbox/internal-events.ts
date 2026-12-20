@@ -5,7 +5,7 @@ import type { PrismaService, Tx } from '../prisma/prisma.service';
 
 /**
  * G-P1-02: Kiorex-owned INTERNAL contract events (contracts 1.12.0 and 1.13.0) that had a registered schema and a real decision point but no emission
- * site. They are written to the Kiorex outbox (target INTERNAL) at the decision point, validated against the contract first (an invalid payload is
+ * site. They are written to the Kiorly outbox (target INTERNAL) at the decision point, validated against the contract first (an invalid payload is
  * never written: it would carry something the contract forbids), deduped per aggregate and step. No product subscribes yet: the outbox row is the
  * durable, replayable record, and OutboxService marks it SENT through the record-only handler registered for each type (no dead letters).
  */

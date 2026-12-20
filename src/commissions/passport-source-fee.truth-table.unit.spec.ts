@@ -17,7 +17,7 @@ import {
 } from './marketplace-commission';
 
 const at = new Date('2026-12-17T12:00:00.000Z');
-const MARKETPLACE: MxBookingSource = 'KIOREX_MARKETPLACE';
+const MARKETPLACE: MxBookingSource = 'KIORLY_MARKETPLACE';
 const DIRECT: MxBookingSource = 'KIORLY_DIRECT';
 
 const rows: MxRuleRow[] = EG_MARKETPLACE_DRAFTS.map((d, i) => ({

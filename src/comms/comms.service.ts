@@ -1,4 +1,3 @@
-import { toContractProduct } from '../common/engine-contract';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { COMMS_PURPOSES, signControlPlaneRequest, validateCommunicationRequest, validateOptOutRequest, purposeOf, type CommsChannel } from '@kiorly/contracts';
@@ -136,7 +135,7 @@ export class CommsService implements OnModuleInit, OnModuleDestroy {
   // ─────────────── 1-3: authorise, validate, idempotency ───────────────
 
   async request(product: string, idemHeader: string | undefined, body: Body): Promise<{ status: number; body: Record<string, unknown> }> {
-    const v = validateCommunicationRequest(body, { product: toContractProduct(product) });
+    const v = validateCommunicationRequest(body, { product: product });
     if (!v.valid) { const c = v.code ?? 'VALIDATION_FAILED'; throw err(httpOf(c), c, 'Request refused', { details: v.errors }); }
     if (idemHeader !== undefined && idemHeader !== body.idempotencyKey) throw err(400, 'IDEMPOTENCY_KEY_MISMATCH', 'Idempotency-Key header and body differ');
     if (product !== 'kiorly') {

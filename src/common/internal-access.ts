@@ -8,7 +8,7 @@ import { isIP } from "node:net";
  *   2. a caller that reaches the process directly from loopback or a private (RFC 1918 / ULA / link-local) address AND did not pass through a proxy
  *      (no `X-Forwarded-For` / `Forwarded`): a load balancer or sidecar inside the VPC, a developer on the same host. Anything arriving through the public
  *      edge carries a forwarded-for header, so the client-supplied header can only make the answer SMALLER, never larger.
- * Copy of this file lives in every Kiorex v2 API repo; change all copies together.
+ * Copy of this file lives in every Kiorly v2 API repo; change all copies together.
  */
 type Req = { headers?: Record<string, string | string[] | undefined>; socket?: { remoteAddress?: string } };
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)?.trim() ?? "";

@@ -121,7 +121,9 @@ export function pushChannelFor(templateId: string, channels: Record<string, stri
 }
 
 /** Deep link for a push: explicit `data.deepLink` wins (validated against the configured schemes), else derived from the ids the app already routes on. */
-export function pushDeepLink(data: Record<string, unknown> | undefined, schemes?: Record<string, string>): string | undefined {
+/** The patient app and the staff app keep the schemes their installed builds register (config `push.deepLinkSchemes` overrides). */
+const DEFAULT_DEEP_LINK_SCHEMES: Record<string, string> = { kiorex: 'kiorex', kiorly: 'kiorly' };
+export function pushDeepLink(data: Record<string, unknown> | undefined, schemes: Record<string, string> = DEFAULT_DEEP_LINK_SCHEMES): string | undefined {
   const product = data?.product === 'kiorly' ? 'kiorly' : 'kiorex';
   const explicit = typeof data?.deepLink === 'string' ? data.deepLink : undefined;
   if (explicit) { const m = /^([a-z][a-z0-9+.-]*):\/\/(.+)$/.exec(explicit); return m && m[1] === (schemes?.[product] ?? product) ? buildDeepLink(product, m[2], schemes) ?? undefined : undefined; }

@@ -41,7 +41,7 @@ function activeFromDrafts(overrides: Array<Partial<MxRuleRow> & { ruleKey: strin
       scopeRef: null,
       market: 'EG',
       service: 'CLINIC_IN_PERSON',
-      bookingSource: 'KIOR\u0045X_MARKETPLACE',
+      bookingSource: 'KIORLY_MARKETPLACE',
       visitKind: 'ANY',
       percentBps: 0,
       capMinor: null,
@@ -64,7 +64,7 @@ describe('marketplace commission pure rules', () => {
   it('EGP 600 first clinic visit accrues EGP 90', () => {
     const rows = activeFromDrafts();
     const r = calculateMarketplaceCommission(rows, {
-      market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIOR\u0045X_MARKETPLACE',
+      market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE',
       patientKnownToFacility: false, collectedServiceMinor: EGP(600), event: 'COMPLETED_PAID', at,
     });
     expect(r.commissionMinor).toBe(EGP(90));
@@ -75,7 +75,7 @@ describe('marketplace commission pure rules', () => {
   it('EGP 1,500 first clinic visit is capped at EGP 150', () => {
     const rows = activeFromDrafts();
     const r = calculateMarketplaceCommission(rows, {
-      market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIOR\u0045X_MARKETPLACE',
+      market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE',
       patientKnownToFacility: false, collectedServiceMinor: EGP(1500), event: 'COMPLETED_PAID', at,
     });
     expect(mxAmountMinor(EGP(1500), 1500, EGP(150))).toBe(EGP(150));
@@ -85,15 +85,15 @@ describe('marketplace commission pure rules', () => {
   it('repeat visit, direct Kiorly booking, and no-show accrue EGP 0', () => {
     const rows = activeFromDrafts();
     const base = { market: 'EG' as const, service: 'CLINIC_IN_PERSON' as const, collectedServiceMinor: EGP(600), at };
-    expect(calculateMarketplaceCommission(rows, { ...base, bookingSource: 'KIOR\u0045X_MARKETPLACE', patientKnownToFacility: true, event: 'COMPLETED_PAID' }).commissionMinor).toBe(0);
+    expect(calculateMarketplaceCommission(rows, { ...base, bookingSource: 'KIORLY_MARKETPLACE', patientKnownToFacility: true, event: 'COMPLETED_PAID' }).commissionMinor).toBe(0);
     expect(calculateMarketplaceCommission(rows, { ...base, bookingSource: 'KIORLY_DIRECT', patientKnownToFacility: false, event: 'COMPLETED_PAID' }).commissionMinor).toBe(0);
-    expect(calculateMarketplaceCommission(rows, { ...base, bookingSource: 'KIOR\u0045X_MARKETPLACE', patientKnownToFacility: false, event: 'NO_SHOW' }).commissionMinor).toBe(0);
+    expect(calculateMarketplaceCommission(rows, { ...base, bookingSource: 'KIORLY_MARKETPLACE', patientKnownToFacility: false, event: 'NO_SHOW' }).commissionMinor).toBe(0);
   });
 
   it('lab/rad without package cap does not accrue; with package override it does', () => {
     const market = activeFromDrafts();
     const bare = calculateMarketplaceCommission(market, {
-      market: 'EG', service: 'LAB_RADIOLOGY', bookingSource: 'KIOR\u0045X_MARKETPLACE',
+      market: 'EG', service: 'LAB_RADIOLOGY', bookingSource: 'KIORLY_MARKETPLACE',
       patientKnownToFacility: false, collectedServiceMinor: EGP(1000), event: 'COMPLETED_PAID', at, packageRef: 'pkg_ct',
     });
     expect(bare.reason).toBe('PACKAGE_CAP_REQUIRED');
@@ -102,16 +102,16 @@ describe('marketplace commission pure rules', () => {
     const withPkg: MxRuleRow = {
       id: 'mcr_pkg', version: 1, status: 'ACTIVE', scope: 'PACKAGE', scopeRef: 'pkg_ct',
       ruleKey: 'EG:LAB_RADIOLOGY:pkg_ct', market: 'EG', service: 'LAB_RADIOLOGY',
-      bookingSource: 'KIOR\u0045X_MARKETPLACE', visitKind: 'ANY', percentBps: 800, capMinor: EGP(200),
+      bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'ANY', percentBps: 800, capMinor: EGP(200),
       requiresPackageCap: true, eligibilityNote: 'pilot package cap',
       effectiveFrom: new Date('2026-01-01T00:00:00.000Z'), effectiveTo: null,
     };
     const rows = [...market, withPkg];
-    expect(packageCapReady(withPkg, rows, { market: 'EG', service: 'LAB_RADIOLOGY', bookingSource: 'KIOR\u0045X_MARKETPLACE', patientKnownToFacility: false, collectedServiceMinor: EGP(1000), event: 'COMPLETED_PAID', packageRef: 'pkg_ct', at })).toBe(true);
-    const hit = pickMxRule(rows, { market: 'EG', service: 'LAB_RADIOLOGY', bookingSource: 'KIOR\u0045X_MARKETPLACE', patientKnownToFacility: false, collectedServiceMinor: EGP(1000), event: 'COMPLETED_PAID', packageRef: 'pkg_ct', at });
+    expect(packageCapReady(withPkg, rows, { market: 'EG', service: 'LAB_RADIOLOGY', bookingSource: 'KIORLY_MARKETPLACE', patientKnownToFacility: false, collectedServiceMinor: EGP(1000), event: 'COMPLETED_PAID', packageRef: 'pkg_ct', at })).toBe(true);
+    const hit = pickMxRule(rows, { market: 'EG', service: 'LAB_RADIOLOGY', bookingSource: 'KIORLY_MARKETPLACE', patientKnownToFacility: false, collectedServiceMinor: EGP(1000), event: 'COMPLETED_PAID', packageRef: 'pkg_ct', at });
     expect(hit?.id).toBe('mcr_pkg');
     const r = calculateMarketplaceCommission(rows, {
-      market: 'EG', service: 'LAB_RADIOLOGY', bookingSource: 'KIOR\u0045X_MARKETPLACE',
+      market: 'EG', service: 'LAB_RADIOLOGY', bookingSource: 'KIORLY_MARKETPLACE',
       patientKnownToFacility: false, collectedServiceMinor: EGP(1000), event: 'COMPLETED_PAID', at, packageRef: 'pkg_ct',
     });
     expect(r.commissionMinor).toBe(EGP(80));
@@ -120,13 +120,13 @@ describe('marketplace commission pure rules', () => {
   it('refunds reverse proportionally and full refund clears prior accrual', () => {
     const rows = activeFromDrafts();
     const full = calculateMarketplaceCommission(rows, {
-      market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIOR\u0045X_MARKETPLACE',
+      market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE',
       patientKnownToFacility: false, collectedServiceMinor: 0, event: 'REFUND_FULL',
       priorAccruedMinor: EGP(90), priorBasisMinor: EGP(600), at,
     });
     expect(full.commissionMinor).toBe(-EGP(90));
     const partial = calculateMarketplaceCommission(rows, {
-      market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIOR\u0045X_MARKETPLACE',
+      market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE',
       patientKnownToFacility: false, collectedServiceMinor: 0, event: 'REFUND_PARTIAL',
       refundServiceMinor: EGP(300), priorAccruedMinor: EGP(90), priorBasisMinor: EGP(600), at,
     });
@@ -136,7 +136,7 @@ describe('marketplace commission pure rules', () => {
   it('DRAFT rows never match (caller must pass ACTIVE only — filter is status===ACTIVE)', () => {
     const drafts = activeFromDrafts().map((r) => ({ ...r, status: 'DRAFT' as const }));
     const r = calculateMarketplaceCommission(drafts, {
-      market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIOR\u0045X_MARKETPLACE',
+      market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE',
       patientKnownToFacility: false, collectedServiceMinor: EGP(600), event: 'COMPLETED_PAID', at,
     });
     expect(r.commissionMinor).toBe(0);

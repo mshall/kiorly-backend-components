@@ -191,7 +191,7 @@ export class PatientService implements OnModuleInit {
   async linkKiorlyPatient(i: { sub: string; dependantId?: string; clinicId: string; kiorlyPatientId: string; evidence: 'PHONE' | 'NATIONAL_ID' | 'PHONE_AND_NATIONAL_ID' }) {
     const existing = await this.providerAccess.kiorlyPatientLink().findMany({ where: { sub: i.sub, clinicId: i.clinicId, dependantId: i.dependantId ?? null } });
     if (existing.some((l) => l.kiorlyPatientId === i.kiorlyPatientId)) return existing.find((l) => l.kiorlyPatientId === i.kiorlyPatientId)!;
-    // Never auto-merge: a different Kiorly patient for the same Kiorex subject+clinic is parked for human review.
+    // Never auto-merge: a different Kiorly patient for the same Kiorly subject+clinic is parked for human review.
     const status = existing.length ? 'CONFLICT_REVIEW' : 'LINKED';
     return this.providerAccess.kiorlyPatientLink().create({ data: { sub: i.sub, dependantId: i.dependantId, clinicId: i.clinicId, kiorlyPatientId: i.kiorlyPatientId, evidence: i.evidence, status } });
   }

@@ -1,6 +1,6 @@
 /**
  * Q10 Part B: guard for every DEMO seed entrypoint (local `tsx`, compiled `node dist-seed/...`, and the staging seed Lambda).
- * Copy of the same file lives in every Kiorex v2 repo; change all copies together (each repo tests it).
+ * Copy of the same file lives in every Kiorly v2 repo; change all copies together (each repo tests it).
  *
  * A demo seed runs ONLY when
  *   1. DEMO_SEED_ALLOWED=true, and

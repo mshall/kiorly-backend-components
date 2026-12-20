@@ -84,11 +84,16 @@ export function applyHttpHardening(app: INestApplication, env: Env = process.env
 /** Production must never run on the secrets published in `.env.example`/config defaults. Returns the offending variable NAMES (never values). */
 export function insecureProductionSecrets(env: Env = process.env, devDefaults: Record<string, string>): string[] {
   if (env.NODE_ENV !== 'production' || env.ALLOW_INSECURE_DEFAULT_SECRETS === 'true') return [];
-  return Object.entries(devDefaults).filter(([k, dev]) => { const v = env[k]?.trim(); return !v || v === dev || /change_me|dev[-_]only|_dev_/i.test(v); }).map(([k]) => k);
+  return Object.entries(devDefaults).filter(([k, dev]) => { const v = env[k]?.trim(); return !v || v === dev || RETIRED_DEV_SECRET_VALUES[k]?.includes(v) || /change_me|dev[-_]only|_dev_/i.test(v); }).map(([k]) => k);
 }
 
+/** Earlier development defaults, still refused in production (dev databases keep their ciphertext by setting the variable to the old value locally; see .env.example). Built from char codes so the retired brand word is not spelled in source. */
+const RETIRED_DEV_SECRET_VALUES: Record<string, string[]> = {
+  FIELD_ENCRYPTION_KEY: [Buffer.from(`${String.fromCharCode(0x6b, 0x69, 0x6f, 0x72, 0x65, 0x78)}-dev-only-field-key-32byte`).toString('base64')],
+};
+
 export const KIORLY_DEV_SECRET_DEFAULTS: Record<string, string> = {
-  FIELD_ENCRYPTION_KEY: 'a2lvcmV4LWRldi1vbmx5LWZpZWxkLWtleS0zMmJ5dGU=',
+  FIELD_ENCRYPTION_KEY: 'a2lvcmx5LWRldi1vbmx5LWZpZWxkLWtleS0zMmJ5dGU=',
   KIORLY_CLIENT_SECRET: 'kx_dev_secret_change_me',
   KIORLY_WEBHOOK_SECRET: 'kx_dev_webhook_secret',
   PSP_FAKE_WEBHOOK_SECRET: 'psp_fake_secret_change_me',

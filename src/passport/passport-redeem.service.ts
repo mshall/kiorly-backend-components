@@ -61,7 +61,7 @@ export class PassportRedeemService implements OnModuleInit {
       const ev = buildEvent(HEALTH_PASSPORT_REDEEMED, { eventId: `hp_${row.jti}`, occurredAt: now.toISOString(), tenantId: a.orgRef, correlationId: row.jti }, { subjectRef: ref, jti: row.jti, purpose: row.purpose, providerTenantId: a.orgRef });
       await this.outbox.enqueue(tx as never, { type: HEALTH_PASSPORT_REDEEMED, aggregateType: 'Passport', aggregateId: row.jti, payload: ev as unknown as Record<string, unknown>, dedupeKey: `hp-redeemed:${row.jti}` });
     });
-    return { status: 'GRANTED', kiorexPatientRef: ref, subjectKind: row.dependantId ? 'DEPENDANT' : 'SELF', ...(row.dependantId ? { contactIsGuardian: true } : {}), purpose: row.purpose, grantedFields: grant.fields.filter((f) => out.released.includes(f as never)), notGrantedFields: out.notGranted, fields: out.fields };
+    return { status: 'GRANTED', kiorlyPatientRef: ref, subjectKind: row.dependantId ? 'DEPENDANT' : 'SELF', ...(row.dependantId ? { contactIsGuardian: true } : {}), purpose: row.purpose, grantedFields: grant.fields.filter((f) => out.released.includes(f as never)), notGrantedFields: out.notGranted, fields: out.fields };
   }
 
   async redeem(a: PassportPartnerAuth, i: RedeemInput): Promise<RedeemResult> {

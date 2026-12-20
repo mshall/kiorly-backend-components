@@ -29,13 +29,17 @@ const trackedSet = new Set(tracked);
 const STAYS = JSON.parse(fs.readFileSync(path.join(HERE, 'stays.json'), 'utf8')).subtrees;
 const STAY_SPECS = new Set(JSON.parse(fs.readFileSync(path.join(HERE, 'stays.json'), 'utf8')).specs ?? []);
 const isMoved = (rel) => dirs.some((d) => rel.startsWith(`${d}/`)) && !STAYS.some((p) => rel.startsWith(p));
-const candidates = tracked.filter((f) => isMoved(f));
+const OWNJ = JSON.parse(fs.readFileSync(path.join(HERE, 'own.json'), 'utf8'));
+const OWN_FILES = new Set(OWNJ.files);
+const SKIP_FILES = new Set(OWNJ.skip);
+const candidates = tracked.filter((f) => isMoved(f) && !SKIP_FILES.has(f));
 const PRISMA_CLIENT = /(^|\/)prisma\/generated\/client$|^\.\/generated\/client$/;
 
 const moved = [], stays = [], problems = [];
 const exists = (rel) => trackedSet.has(rel);
 const out = new Map();
 for (const rel of candidates) {
+  if (OWN_FILES.has(rel)) { out.set(rel, fs.readFileSync(path.join(HERE, 'src', rel))); moved.push(rel); continue; }
   const abs = path.join(SOURCE, SRC, rel);
   if (!/\.(ts|tsx)$/.test(rel)) { out.set(rel, fs.readFileSync(abs)); moved.push(rel); continue; }
   const text = fs.readFileSync(abs, 'utf8');
@@ -64,6 +68,8 @@ for (const rel of moved) for (const s of /\.(ts|tsx)$/.test(rel) ? listSpecs(out
 }
 if (problems.length) { console.error(problems.join('\n')); console.error(`extract: ${problems.length} problem(s); nothing written`); process.exit(1); }
 
+// package-authored own files that do not exist in the source (not in moved.json) survive the wipe
+for (const rel of OWN_FILES) if (!out.has(rel)) out.set(rel, fs.readFileSync(path.join(HERE, 'src', rel)));
 const patches = JSON.parse(fs.readFileSync(path.join(HERE, 'patches.json'), 'utf8')).patches;
 for (const pt of patches) {
   const cur = out.get(pt.file);
