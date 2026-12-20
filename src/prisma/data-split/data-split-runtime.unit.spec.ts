@@ -2,9 +2,9 @@ import { CrossDbEvents, consumeOnce, decodeTargets, encodeTargets, processXdbOut
 import { DataClients, SplitClient } from './data-clients';
 import { resolveDataSplit } from './data-split-config';
 import { ReplicaService, REPLICA_EVENT } from './replica';
-import { MODEL_DATABASE } from '../../service-profile/consumer-inputs';
+import { MODEL_DATABASE } from '../../common/consumer-inputs';
 import path from 'node:path';
-import { configureConsumerInputs } from '../../service-profile/consumer-inputs';
+import { configureConsumerInputs } from '../../common/consumer-inputs';
 configureConsumerInputs(path.join(__dirname, '..', '..', '..', 'test-fixtures', 'consumer-inputs'));
 
 /** In-memory stand-in for one database: the three tables the transport uses, with rollback on a throwing transaction. */

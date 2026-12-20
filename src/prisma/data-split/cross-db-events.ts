@@ -3,7 +3,7 @@ import { cfg } from '../../common/config';
 import { OutboxService, OUTBOX_MAX_ATTEMPTS, backoffMs } from '../../outbox/outbox-public';
 import type { EnqueueInput } from '../../outbox/outbox-public';
 import { DataClients, DbClient, SplitClient } from './data-clients';
-import { DatabaseName } from '../../service-profile/consumer-inputs';
+import { DatabaseName } from '../../common/consumer-inputs';
 
 /** Cross-database event types are namespaced so they never collide with in-database outbox types (OutboxService keeps one handler per type). */
 export const XDB_PREFIX = 'xdb.';

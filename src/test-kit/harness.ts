@@ -7,6 +7,7 @@ import { TOKEN_VERIFIER, JoseTokenVerifier } from '../auth/auth-public';
 import { FlagsService } from '../control-plane/control-plane-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { testDatabaseUrl } from './db-url';
+import { STEP_UP_ACR } from '../common/auth';
 
 /**
  * Integration test kit shared by every Kiorly service (marketplace, provider, platform): one Nest application on a private Postgres database, a local identity
@@ -117,14 +118,14 @@ export async function createHarness<X extends object = {}>(appModule: NonNullabl
   const prisma = app.get(PrismaService);
   const flags = app.get(FlagsService);
   const sign = async (claims: Record<string, unknown>, o: { aud?: string; iss?: string; sub?: string }) =>
-    new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: 'test-key' }).setIssuer(o.iss ?? 'http://localhost:4400').setAudience(o.aud ?? 'kiorex-api').setSubject(o.sub ?? 'sub_x').setIssuedAt().setExpirationTime('15m').sign(privateKey);
+    new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: 'test-key' }).setIssuer(o.iss ?? 'http://localhost:4400').setAudience(o.aud ?? (process.env.OIDC_AUDIENCE as string)).setSubject(o.sub ?? 'sub_x').setIssuedAt().setExpirationTime('15m').sign(privateKey);
   process.env.KX_ENV ??= 'test';
   await opts.after?.(app, extra);
   const ctx: BaseCtx = {
     app, prisma, flags,
     http: () => request(app.getHttpServer()),
-    token: (o = {}) => sign({ kx_roles: o.roles ?? ['patient'], phone_number: o.phone ?? '+201000000001', name: o.name ?? 'Amira Samy', locale: 'ar', ...(o.sid ? { sid: o.sid } : {}), ...(o.email ? { email: o.email, email_verified: o.emailVerified === true } : {}), ...(o.roles?.includes('super_admin') && !o.claims?.acr && !o.claims?.noStepUp ? { acr: 'urn:kiorex:acr:mfa', amr: ['otp', 'totp', 'mfa'], auth_time: Math.floor(Date.now() / 1000) } : {}), ...(o.claims ?? {}) }, { aud: o.aud, iss: o.iss, sub: o.sub ?? 'sub_amira' }),
-    logoutToken: (o) => sign({ events: { 'http://schemas.openid.net/event/backchannel-logout': {} }, ...(o.event ? { event: o.event } : {}), ...(o.sid ? { sid: o.sid } : {}) }, { aud: 'kiorex-api', sub: o.sub }),
+    token: (o = {}) => sign({ kx_roles: o.roles ?? ['patient'], phone_number: o.phone ?? '+201000000001', name: o.name ?? 'Amira Samy', locale: 'ar', ...(o.sid ? { sid: o.sid } : {}), ...(o.email ? { email: o.email, email_verified: o.emailVerified === true } : {}), ...(o.roles?.includes('super_admin') && !o.claims?.acr && !o.claims?.noStepUp ? { acr: STEP_UP_ACR, amr: ['otp', 'totp', 'mfa'], auth_time: Math.floor(Date.now() / 1000) } : {}), ...(o.claims ?? {}) }, { aud: o.aud, iss: o.iss, sub: o.sub ?? 'sub_amira' }),
+    logoutToken: (o) => sign({ events: { 'http://schemas.openid.net/event/backchannel-logout': {} }, ...(o.event ? { event: o.event } : {}), ...(o.sid ? { sid: o.sid } : {}) }, { aud: process.env.OIDC_AUDIENCE as string, sub: o.sub }),
     as: async (sub, o = {}) => ({ Authorization: `Bearer ${await ctx.token({ sub, sid: o.sid, roles: o.roles, phone: o.phone, email: o.email, emailVerified: o.emailVerified, claims: o.noStepUp ? { noStepUp: true } : undefined })}` }),
     get: (c) => app.get(c as any),
     reset: async () => {

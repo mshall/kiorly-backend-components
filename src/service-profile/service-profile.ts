@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { CanActivate, ExecutionContext, Injectable, Module, NotFoundException, Type } from '@nestjs/common';
 import { ModulesContainer } from '@nestjs/core';
-import { ROOT_MODULE_ZONES, DEPENDENCY_ROOTS, type Zone } from './consumer-inputs';
+import { ROOT_MODULE_ZONES, DEPENDENCY_ROOTS, type Zone } from '../common/consumer-inputs';
 
 /**
  * Service roles (Docs/SERVICE_SEPARATION_DESIGN.md stage 4): the SAME apps/api code, composed three ways.

@@ -10,7 +10,7 @@ process.env.PSP_MODE = 'sandbox-fake';
 // (gate D financial-invariants, 3 Dec 2026). Tests that need an unresponsive Clinic use the fake's hang modes, which wait this long.
 process.env.KIORLY_TIMEOUT_MS = '3000';
 process.env.OIDC_ISSUER = 'http://localhost:4400';
-process.env.OIDC_AUDIENCE = 'kiorex-api';
+process.env.OIDC_AUDIENCE = 'kiorly-api'; // the harness signs tokens for whatever audience this resolves to
 // per-run private vault directory (like the per-run database): two jest runs on one machine must not share encrypted files
 process.env.STORAGE_LOCAL_DIR = `.data/test-vault-${process.pid}`;
 
