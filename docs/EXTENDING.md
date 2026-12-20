@@ -30,6 +30,11 @@ The Prisma client is NOT in the package. The package imports `@kiorly/prisma-cli
 
 Rule of thumb: configuration over code, additive over breaking, a documented default that keeps every existing consumer unchanged.
 
+## Tooling the package ships once (services call it, they do not copy it)
+- `tools/libs.mjs --root <service>`: builds the service's pinned libraries, the package itself (from the checkout that runs the tool, which must be the commit in `libs.lock.json` -> `platform`) and a placeholder Prisma client into `<service>/vendor/`; `--prisma-client` then generates the service's own `@kiorly/prisma-client` from its schema (`libs.lock.json` -> `prismaClient.schema`); `--check` verifies vendor against the lock. A service keeps only a tiny `scripts/bootstrap.mjs` that fetches this repository at the pin and runs that tool.
+- The tarball ships the compiled `dist/` plus the non-spec TypeScript sources under `src/`, so a service's drift guards can scan moved code without a second copy living in its repository.
+- `@kiorly/platform/test-kit`: `createHarness(AppModule, options)` (one Nest app on a private Postgres database, local identity-provider key, per-test reset, `token()/as()/http()/get()`), `db-url`, `env-setup`, `global-setup`, `global-teardown`. A service writes a thin harness with its own fakes (`overrides`, `before`, `after`, `onReset`, `onClose`). Optional peers: `@nestjs/testing`, `supertest`.
+
 ## Versioning and consumption
 - Semver. Patch = fix, minor = additive (new export, new option with an unchanged default), major = anything a consumer must change. Every release notes a migration step; a major also goes to the agent mailbox.
 - Removal inside the package API: deprecate in one minor (JSDoc `@deprecated` plus a changelog line naming the replacement), remove in the next major.
