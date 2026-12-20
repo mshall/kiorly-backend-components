@@ -3,11 +3,12 @@ title = "Kiorly backend components gitleaks configuration"
 [extend]
 useDefault = true
 
+# Legacy [allowlist] table on purpose: the pinned CI scanner (gitleaks v8.21.2) predates [[allowlists]] and silently ignores it.
 # Narrow, justified path entries only (each reviewed in the pull request that adds it).
-[[allowlists]]
-description = "Unit-test fixtures: synthetic values in *.unit.spec.ts (same policy as the services these specs came from)."
-paths = ['''\.unit\.spec\.ts$''']
-
-[[allowlists]]
-description = "Published local-development default key (replaced by the secret store outside local) and a dashboard figure named key."
-paths = ['''(^|/)src/common/(config|security)\.ts$''', '''(^|/)src/ops/internal-dashboards\.service\.ts$''']
+[allowlist]
+description = "Unit-test fixtures (synthetic values in *.unit.spec.ts, same policy as the services these specs came from); published local-development default key (replaced by the secret store outside local) and a dashboard figure named key."
+paths = [
+  '''\.unit\.spec\.ts$''',
+  '''(^|/)src/common/(config|security)\.ts$''',
+  '''(^|/)src/ops/internal-dashboards\.service\.ts$''',
+]
