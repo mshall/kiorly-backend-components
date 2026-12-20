@@ -9,3 +9,4 @@ vendor/
 .dev/
 vendor/
 dist/
+dist-pack/
