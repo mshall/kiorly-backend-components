@@ -1,1 +1,0 @@
-These two files are the repository CI. They sit here because the agent token that pushed this branch has no `workflow` scope. Move them (git mv ci-pending/ci.yml .github/workflows/ci.yml; git mv ci-pending/prepare-action.yml .github/actions/prepare/action.yml) in the first commit of someone who can push workflow files, then delete this folder.
