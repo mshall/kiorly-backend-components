@@ -38,6 +38,8 @@ Open a pull request here (or an issue if you cannot code it) titled `extension: 
 It lands as a minor version. If the need is specific to one service, it stays in that service as a consumer of an existing point. Never copy a file here into a service; never patch the built `dist`.
 
 ## Known boundary defects (tracked, not hidden)
+Follow-ups agreed with the coordinator: `ai-gateway` needs a port to the marketplace growth module before it can move; the `ServiceHandles` any index signature and the `@ts-nocheck` ops file are replaced by typed handle registration in the layering step; `tools/libs.mjs` is the one copy of the library builder (services call it from the vendored package, then delete their own copy).
+
 - `stays.json`: `ai-gateway/` reaches the marketplace growth barrel and stays in the marketplace; 53 drift-guard specs read consumer files and stay with their repository.
 - `patches.json`: one `any` index signature on `ServiceHandles` and one `@ts-nocheck` file (`ops` commercial management reads marketplace-declared handles) until those interfaces are owned here; 17 controller return types are annotated for declaration emit.
 - Follow-up (layering, not needed for correctness): the group entry points are cyclic at directory level (identity to core 47 edges, pay to core 14, comms to core 14, core to comms 6, core to identity 5, core to pay 3, pay to identity 3, comms to identity 1, identity to pay 1). The upward edges come from `ops`, `ai-gateway`, `channel-config`, `webhooks` and `service-ports`; moving those into a top layer and breaking the four pay/identity edges allows separate packages later.
