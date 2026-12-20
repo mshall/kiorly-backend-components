@@ -30,6 +30,10 @@
     "./package.json": "./package.json",
     "./tools/*": "./tools/*",
     "./*.json": "./dist/*.json",
+    "./test-kit": {
+      "types": "./dist/test-kit/index.d.ts",
+      "default": "./dist/test-kit/index.js"
+    },
     "./*": {
       "types": "./dist/*.d.ts",
       "default": "./dist/*.js"
@@ -61,6 +65,7 @@
     "@nestjs/common": "^12.5.1",
     "@nestjs/core": "^12.5.1",
     "@nestjs/swagger": "^12.1.2",
+    "@nestjs/testing": "^12.5.1",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "class-transformer": "^0.5.1",
@@ -69,7 +74,8 @@
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "supertest": "^7.3.2"
   },
   "devDependencies": {
     "@kiorly/contracts": "file:vendor/kiorly-contracts",
@@ -90,6 +96,7 @@
     "@types/node": "^26.6.6",
     "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
+    "@types/supertest": "^7.2.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "fast-check": "^4.10.3",
@@ -100,6 +107,7 @@
     "qrcode": "^1.5.4",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "supertest": "^7.3.2",
     "ts-jest": "^29.4.15",
     "typescript": "~6.0.3"
   },
@@ -117,6 +125,12 @@
       "optional": true
     },
     "@kiorly/prisma-client": {
+      "optional": true
+    },
+    "@nestjs/testing": {
+      "optional": true
+    },
+    "supertest": {
       "optional": true
     }
   }

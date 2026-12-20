@@ -74,7 +74,9 @@ for (const pt of patches) {
   out.set(pt.file, Buffer.from(text.replace(pt.from, pt.to)));
 }
 if (problems.length) { console.error(problems.join('\n')); process.exit(1); }
-fs.rmSync(OUT, { recursive: true, force: true });
+// package-own directories (not moved from a service) survive a re-extract
+const OWN = ['test-kit'];
+for (const e of fs.existsSync(OUT) ? fs.readdirSync(OUT) : []) if (!OWN.includes(e)) fs.rmSync(path.join(OUT, e), { recursive: true, force: true });
 for (const [rel, buf] of out) { const dst = path.join(OUT, rel); fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.writeFileSync(dst, buf); }
 // Entry points: one barrel per group re-exporting the public barrel (<dir>/<dir>-public.ts) of each directory as a namespace.
 const groups = JSON.parse(fs.readFileSync(path.join(HERE, 'groups.json'), 'utf8'));

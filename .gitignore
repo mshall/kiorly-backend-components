@@ -10,3 +10,4 @@ vendor/
 vendor/
 dist/
 dist-pack/
+*.tsbuildinfo
