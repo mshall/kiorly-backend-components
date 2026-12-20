@@ -30,7 +30,7 @@ export interface HarnessOptions<X extends object = {}> {
   /** The service's own HTTP setup (global pipes, filters, prefix). */
   setupApp?: (app: INestApplication) => void;
   /** Replace providers (fakes of other services). The token verifier is already overridden. */
-  overrides?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
+  overrides?: (builder: TestingModuleBuilder, extra: X) => TestingModuleBuilder;
   /** Runs before the module compiles (start a fake server, set URLs) and returns service-specific members for the context. */
   before?: () => Promise<X> | X;
   /** After the application started: resolve what the service's helpers need. */
@@ -109,7 +109,7 @@ export async function createHarness<X extends object = {}>(appModule: NonNullabl
   const { privateKey, jwk } = await getKeys();
   const verifier = new JoseTokenVerifier(createLocalJWKSet({ keys: [jwk] }) as any);
   let builder = Test.createTestingModule({ imports: [appModule] }).overrideProvider(TOKEN_VERIFIER).useValue(verifier);
-  if (opts.overrides) builder = opts.overrides(builder);
+  if (opts.overrides) builder = opts.overrides(builder, extra);
   const mod = await builder.compile();
   const app = mod.createNestApplication({ rawBody: true, logger: process.env.KX_TEST_LOGGER ? ['error'] : false }); // KX_TEST_LOGGER=1 prints the stack of every 500 (the HTTP filter logs it at error level)
   opts.setupApp?.(app);
