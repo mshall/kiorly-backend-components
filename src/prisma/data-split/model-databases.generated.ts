@@ -260,6 +260,7 @@ export const MODEL_DATABASE: Readonly<Record<string, DatabaseName | 'ALL'>> = {
   OpsStaffContact: 'MARKETPLACE',
   OrganisationAttribute: 'PLATFORM',
   OutboxEvent: 'ALL',
+  OwnerAccessIntent: 'ALL',
   PartnerConnection: 'PROVIDER',
   PartnerEnrolment: 'PROVIDER',
   PartnerFunnelMark: 'MARKETPLACE',

@@ -1,7 +1,7 @@
 {
  "source": {
   "repo": "https://github.com/mshall/kiorly-marketplace.git",
-  "sha": "eeddf1c1cb83495bbe22c3b5b355e055983f2c9b"
+  "sha": "527b454c2e21fc173a3aafb42bad40c2eff56f2a"
  },
  "dirs": [
   "address",
@@ -973,6 +973,8 @@
   "service-ports/idempotent-exec.ts",
   "service-ports/owner-access-flow.ts",
   "service-ports/owner-access-flow.unit.spec.ts",
+  "service-ports/owner-access-outbox.ts",
+  "service-ports/owner-access-outbox.unit.spec.ts",
   "service-ports/owner-clients.module.ts",
   "service-ports/owner-port-catalogue.ts",
   "service-ports/owner-port-clients.ts",

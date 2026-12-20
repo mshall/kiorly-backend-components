@@ -7,6 +7,7 @@ import { PortError, PortUnavailableError, type PortName } from './port-contract'
 import { PORT_DEFS } from './port-definitions';
 import { ACCESS_OPS, OWNED_DELEGATES, SERVICE_HANDLE_EXPOSURE, ZONE_READ_OPS, ZONE_READ_OWNER, isReadOp, zoneSlug, type OwnerZone } from './owner-port-catalogue';
 import { ownerAccessScope, type OwnerAccessScope } from './owner-access-flow';
+import type { OwnerAccessCompensationRunner, OwnerAccessCompensationStep } from './owner-access-outbox';
 import { decodeWire, encodeWire } from './port-wire-codec';
 
 const log = new Logger('OwnerPortRemote');
@@ -89,43 +90,59 @@ function restoration(prior: Record<string, unknown>, data: Record<string, unknow
   return { data: out, complete };
 }
 
-/** Registers the compensating inverse of an applied write on the caller's flow scope (runs only if the local transaction does not commit). */
-function registerCompensation(remote: OwnerPortRemote, zone: OwnerZone, scope: OwnerAccessScope, delegate: string, op: string, intentKey: string, args: unknown, prior: PriorSnapshot | undefined, result: unknown): void {
+type CompensationPlan = { compensations: OwnerAccessCompensationStep[]; uncompensated: string[]; needsResult?: boolean };
+
+/**
+ * Computes the compensating inverse of a write from the prior snapshot and the write args (pure: no remote call). Each step keeps its inverse args
+ * wire-encoded and its `comp:<intentKey>:<index>` idempotency key, so the same plan works in memory and persisted in the durable owner-access outbox.
+ * `result` is only needed by a `create` whose inverse uses the owner-returned row id.
+ */
+function compensationPlan(zone: OwnerZone, delegate: string, op: string, intentKey: string, args: unknown, prior: PriorSnapshot | undefined, result: unknown): CompensationPlan {
   const ops = ACCESS_OPS[zone][delegate] ?? [];
   const label = `${zone}.${delegate}.${op}`;
-  const write = (inverse: string, input: unknown, index: number) => remote.call(writePort(zone), 'accessWrite', { delegate, op: inverse, args: encodeWire(input) }, `comp:${intentKey}:${index}`);
+  const plan: CompensationPlan = { compensations: [], uncompensated: [] };
+  const step = (inverse: string, input: Record<string, unknown>, index: number, stepLabel: string): OwnerAccessCompensationStep => ({
+    label: stepLabel, zone, delegate, op: inverse, args: encodeWire(input) as Record<string, unknown>, key: `comp:${intentKey}:${index}`,
+  });
   if (op === 'update' || op === 'updateMany') {
     const rows = prior?.rows ?? [];
     const data = ((args ?? {}) as { data?: Record<string, unknown> }).data ?? {};
-    if (!rows.length) return;
+    if (!rows.length) return plan;
     const preferred = op === 'update' ? 'update' : 'updateMany';
     const target = ops.includes(preferred) ? preferred : ops.includes(preferred === 'update' ? 'updateMany' : 'update') ? (preferred === 'update' ? 'updateMany' : 'update') : undefined;
-    if (!target) { scope.uncompensated(`${label} (neither update nor updateMany is allowed for the inverse)`); return; }
+    if (!target) { plan.uncompensated.push(`${label} (neither update nor updateMany is allowed for the inverse)`); return plan; }
     rows.forEach((row, i) => {
       const id = row.id; const where = id !== undefined && id !== null ? { id } : prior?.where;
-      if (!where || (target === 'update' && (id === undefined || id === null))) { scope.uncompensated(`${label} (row has no id)`); return; }
+      if (!where || (target === 'update' && (id === undefined || id === null))) { plan.uncompensated.push(`${label} (row has no id)`); return; }
       const r = restoration(row, data);
-      if (!r.complete) scope.uncompensated(`${label} (prior value missing for a named field, row ${String(id ?? '?')})`);
+      if (!r.complete) plan.uncompensated.push(`${label} (prior value missing for a named field, row ${String(id ?? '?')})`);
       if (!Object.keys(r.data).length) return;
-      scope.compensate(`${label} row ${String(id ?? '?')}`, () => write(target, { where, data: r.data }, i));
+      plan.compensations.push(step(target, { where, data: r.data }, i, `${label} row ${String(id ?? '?')}`));
     });
-    return;
+    return plan;
   }
   if (op === 'delete' || op === 'deleteMany') {
     const rows = prior?.rows ?? [];
-    if (!rows.length) return;
-    if (!ops.includes('create')) { scope.uncompensated(`${label} (create is not allowed for the inverse)`); return; }
-    rows.forEach((row, i) => scope.compensate(`${label} row ${String(row.id ?? '?')}`, () => write('create', { data: row }, i)));
-    return;
+    if (!rows.length) return plan;
+    if (!ops.includes('create')) { plan.uncompensated.push(`${label} (create is not allowed for the inverse)`); return plan; }
+    rows.forEach((row, i) => plan.compensations.push(step('create', { data: row }, i, `${label} row ${String(row.id ?? '?')}`)));
+    return plan;
   }
   if (op === 'create') {
-    const id = (result as { id?: unknown } | null)?.id;
     const target = ops.includes('delete') ? 'delete' : ops.includes('deleteMany') ? 'deleteMany' : undefined;
-    if (!target || id === undefined || id === null) { scope.uncompensated(`${label} (${target ? 'created row has no id' : 'delete/deleteMany is not allowed for the inverse'})`); return; }
-    scope.compensate(`${label} row ${String(id)}`, () => write(target, { where: { id } }, 0));
-    return;
+    if (!target) { plan.uncompensated.push(`${label} (delete/deleteMany is not allowed for the inverse)`); return plan; }
+    const data = ((args ?? {}) as { data?: Record<string, unknown> }).data ?? {};
+    const id = (result as { id?: unknown } | null | undefined)?.id ?? data.id;
+    if (id === undefined || id === null) {
+      if (result === undefined) { plan.needsResult = true; return plan; } // the owner-returned id is attached after the answer
+      plan.uncompensated.push(`${label} (created row has no id)`);
+      return plan;
+    }
+    plan.compensations.push(step(target, { where: { id } }, 0, `${label} row ${String(id)}`));
+    return plan;
   }
-  scope.uncompensated(`${label} (no automatic inverse for this operation)`);
+  plan.uncompensated.push(`${label} (no automatic inverse for this operation)`);
+  return plan;
 }
 
 async function writeAccess(remote: OwnerPortRemote, zone: OwnerZone, scope: OwnerAccessScope | undefined, delegate: string, op: string, args: unknown, hadDb: boolean): Promise<unknown> {
@@ -135,9 +152,35 @@ async function writeAccess(remote: OwnerPortRemote, zone: OwnerZone, scope: Owne
   }
   const intentKey = `owner-intent:${scope.nextIntentKey(delegate, op)}`; // ONE key per logical write; the transport retries with the same key and the owner replays
   const prior = await snapshotBeforeWrite(remote, zone, delegate, op, args);
+  const planned = compensationPlan(zone, delegate, op, intentKey, args, prior, undefined);
+  if (scope.durable) {
+    // Durable intent BEFORE the remote write: if this insert fails the write is NOT attempted (fail closed), so remote state cannot change without a
+    // persisted compensation plan. The root-client insert is committed at once and survives the local rollback and a process crash.
+    await scope.recordIntent({ intentKey, zone, delegate, op, compensations: planned.compensations, uncompensated: planned.uncompensated });
+  }
   const result = await remote.call(writePort(zone), 'accessWrite', { delegate, op, args: encodeWire(args) }, intentKey);
-  registerCompensation(remote, zone, scope, delegate, op, intentKey, args, prior, result);
+  let plan = planned;
+  if (planned.needsResult) {
+    plan = compensationPlan(zone, delegate, op, intentKey, args, prior, result);
+    if (scope.durable) {
+      try {
+        await scope.attachSteps(intentKey, plan.compensations, plan.uncompensated);
+      } catch (e) {
+        // The remote write already applied: never fail the call here. The in-memory inverse below still covers an in-process rollback; only a crash in
+        // this window can lose the result-dependent inverse of a create (the current flow call sites create rows without a port-level delete inverse).
+        log.warn(`owner-access intent ${intentKey}: result-dependent compensation not persisted: ${(e as Error)?.message ?? String(e)}`);
+      }
+    }
+  }
+  // In-memory inverses: used by the flow when it has no durable outbox. A durable flow compensates its recorded rows instead.
+  for (const s of plan.compensations) scope.compensate(s.label, () => remote.call(writePort(s.zone), 'accessWrite', { delegate: s.delegate, op: s.op, args: s.args }, s.key));
+  for (const u of plan.uncompensated) scope.uncompensated(u);
   return result;
+}
+
+/** Executes one recorded owner-access compensation step over the owner write port (the durable outbox drain path; same key, same wire args). */
+export function ownerAccessCompensationRunner(remote: OwnerPortRemote): OwnerAccessCompensationRunner {
+  return (step) => remote.call(writePort(step.zone), 'accessWrite', { delegate: step.delegate, op: step.op, args: step.args }, step.key);
 }
 
 /**

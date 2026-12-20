@@ -1,12 +1,14 @@
 import { DynamicModule, Global, Inject, Module, OnModuleInit, Optional, type Provider } from '@nestjs/common';
 import { BOOKING_EVENT_READS, MARKETPLACE_OWNED_ACCESS, MARKETPLACE_OWNED_READS, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS, PROVIDER_OWNED_READS } from '../common/ports/owner-reads.port';
 import { SVC, type ServiceKey } from '../common/ports/service-handles';
+import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads, type ZoneReadModel } from '../prisma/zone-reads';
 import { HttpPortTransport } from './http-port-transport';
 import { isPortRemote, type Env } from './port-config';
 import { SERVICE_HANDLE_EXPOSURE, ZONE_READ_OWNER, zoneSlug, type OwnerZone } from './owner-port-catalogue';
-import { OwnerPortRemote, remoteAccess, remoteBookingEventReads, remoteOwnedReads, remoteProviderDirectoryReads, remoteProviderIndexWrites, remoteServiceHandle, remoteZoneReader } from './owner-port-clients';
+import { OwnerPortRemote, ownerAccessCompensationRunner, remoteAccess, remoteBookingEventReads, remoteOwnedReads, remoteProviderDirectoryReads, remoteProviderIndexWrites, remoteServiceHandle, remoteZoneReader } from './owner-port-clients';
 import { OWNER_ACCESS_FLOW, OwnerAccessFlow } from './owner-access-flow';
+import { OwnerAccessOutbox, type OwnerAccessIntentPrisma } from './owner-access-outbox';
 import { ServicePortsModule } from './service-ports.module';
 import type { PortName } from './port-contract';
 
@@ -26,9 +28,15 @@ export class OwnerClientsModule implements OnModuleInit {
     const remoteOn = (p: string) => isPortRemote(p as PortName, env);
     const providers: Provider[] = [
       { provide: OwnerPortRemote, inject: [HttpPortTransport], useFactory: (t: HttpPortTransport) => new OwnerPortRemote(t) },
-      { provide: OWNER_ACCESS_FLOW, useFactory: () => new OwnerAccessFlow() }, // DS-5f: non-transaction-bound flow + compensation for tx-bound owner access call sites
+      // DS-5f durable intent outbox: same gate as the flow itself (this module is added only when a port is remote; flags OFF => no module, no outbox, no worker)
+      {
+        provide: OwnerAccessOutbox,
+        inject: [PrismaService, OwnerPortRemote],
+        useFactory: (prisma: PrismaService, remote: OwnerPortRemote) => new OwnerAccessOutbox(prisma as unknown as OwnerAccessIntentPrisma, ownerAccessCompensationRunner(remote)),
+      },
+      { provide: OWNER_ACCESS_FLOW, inject: [OwnerAccessOutbox], useFactory: (outbox: OwnerAccessOutbox) => new OwnerAccessFlow(outbox) }, // DS-5f: non-transaction-bound flow + durable compensation for tx-bound owner access call sites
     ];
-    const exports: unknown[] = [OwnerPortRemote, OWNER_ACCESS_FLOW];
+    const exports: unknown[] = [OwnerPortRemote, OwnerAccessOutbox, OWNER_ACCESS_FLOW];
     const bind = (token: unknown, factory: (r: OwnerPortRemote) => unknown) => { providers.push({ provide: token as symbol, inject: [OwnerPortRemote], useFactory: factory }); exports.push(token); };
     for (const zone of ZONES) {
       const z = zoneSlug(zone);
