@@ -1,0 +1,105 @@
+{
+  "name": "@kiorly/platform",
+  "version": "0.1.0",
+  "description": "Kiorly shared platform layer for the Nest services (marketplace, provider, platform): common kernel, Prisma service, auth, control plane, outbox, markets, service ports, Pay, commissions, messaging, identity. Built and consumed by pinned commit; one copy per service.",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "dist/entry/core.js",
+  "types": "dist/entry/core.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/entry/core.d.ts",
+      "default": "./dist/entry/core.js"
+    },
+    "./core": {
+      "types": "./dist/entry/core.d.ts",
+      "default": "./dist/entry/core.js"
+    },
+    "./pay": {
+      "types": "./dist/entry/pay.d.ts",
+      "default": "./dist/entry/pay.js"
+    },
+    "./comms": {
+      "types": "./dist/entry/comms.d.ts",
+      "default": "./dist/entry/comms.js"
+    },
+    "./identity": {
+      "types": "./dist/entry/identity.d.ts",
+      "default": "./dist/entry/identity.js"
+    },
+    "./package.json": "./package.json",
+    "./tools/*": "./tools/*",
+    "./*.json": "./dist/*.json",
+    "./*": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "files": [
+    "dist",
+    "tools",
+    "moved.json",
+    "README.md"
+  ],
+  "scripts": {
+    "extract": "node tools/extract.mjs --source",
+    "prisma-client": "node tools/gen-prisma-client.mjs --schema .dev/schema.prisma --out .dev/prisma-client",
+    "build": "node tools/build.mjs",
+    "lint:tree": "node tools/tree-gate.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:unit": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects unit",
+    "pack:vendor": "node tools/pack-vendor.mjs",
+    "setup": "node tools/dev-setup.mjs"
+  },
+  "peerDependencies": {
+    "@kiorly/contracts": "*",
+    "@kiorly/engines": "*",
+    "@kiorly/patient-identity": "*",
+    "@kiorly/pay-contract": "*",
+    "@kiorly/prisma-client": "*",
+    "@nestjs/common": "^12.5.1",
+    "@nestjs/core": "^12.5.1",
+    "@nestjs/swagger": "^12.1.2",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "jose": "^6.2.18",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@kiorly/contracts": "file:vendor/kiorly-contracts",
+    "@kiorly/engines": "file:vendor/kiorly-engines",
+    "@kiorly/patient-identity": "file:vendor/kiorly-patient-identity",
+    "@kiorly/pay-contract": "file:vendor/kiorly-pay-contract",
+    "@kiorly/prisma-client": "file:.dev/prisma-client",
+    "@nestjs/cli": "^12.0.15",
+    "@nestjs/common": "^12.5.1",
+    "@nestjs/core": "^12.5.1",
+    "@nestjs/platform-express": "^12.5.1",
+    "@nestjs/swagger": "^12.1.2",
+    "@nestjs/testing": "^12.5.1",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "@types/express": "^5.0.6",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "fast-check": "^4.10.3",
+    "jest": "^30.5.2",
+    "jose": "^6.2.18",
+    "pg": "^8.23.1",
+    "prisma": "^7.10.1",
+    "qrcode": "^1.5.4",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "ts-jest": "^29.4.15",
+    "typescript": "~6.0.3"
+  }
+}

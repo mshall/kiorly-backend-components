@@ -1,0 +1,67 @@
+import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
+import { OutboxService } from '../outbox/outbox-public';
+import { PrismaService } from '../prisma/prisma.service';
+import { PortError, PortUnavailableError, wire, type PortName } from './port-contract';
+import { PORT_DEFS } from './port-definitions';
+import { isPortRemote, type Env } from './port-config';
+import { HttpPortTransport } from './http-port-transport';
+import { execIdempotent } from './idempotent-exec';
+import { PortRegistry } from './port-registry';
+import { PortStateStore } from './port-state-store';
+import { bodyHash } from './port-signing';
+
+export interface CallOptions { idempotencyKey?: string }
+export type PortClient = Record<string, (input?: any, opts?: CallOptions) => Promise<any>>;
+export const QUEUED = Symbol.for('kiorly.port.queued');
+
+/**
+ * What callers use. `clients.get('booking').hold(input, { idempotencyKey })` runs in process (handler registered in this service) while the port's REMOTE
+ * flag is OFF, and over signed HTTP when it is ON. A durable op whose peer is unavailable is queued in the existing outbox (dedupe key = idempotency key,
+ * retried with backoff, DEAD after 8 attempts) and answers `{ queued: true }`.
+ */
+@Injectable()
+export class PortClients implements OnModuleInit {
+  constructor(
+    private readonly registry: PortRegistry,
+    private readonly store: PortStateStore,
+    private readonly transport: HttpPortTransport,
+    @Optional() private readonly outbox?: OutboxService,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
+  env: Env = process.env; // overridable in tests
+
+  onModuleInit() {
+    if (!this.outbox) return;
+    for (const def of Object.values(PORT_DEFS)) for (const [op, o] of Object.entries(def.ops)) {
+      if (o.durable) this.outbox.register(`svc.port.${def.name}.${op}`, async (ev) => { await this.transport.call(def, op, ev.payload.input, ev.payload.key); });
+    }
+  }
+
+  get(port: PortName): PortClient {
+    const def = PORT_DEFS[port];
+    return new Proxy({} as PortClient, {
+      get: (_t, op: string) => (input?: unknown, opts: CallOptions = {}) => this.call(port, op, input, opts),
+      has: (_t, op: string) => op in def.ops,
+    });
+  }
+
+  async call(port: PortName, op: string, input: unknown, opts: CallOptions = {}): Promise<any> {
+    const def = PORT_DEFS[port], opDef = def.ops[op];
+    if (!opDef) throw new PortError(404, 'PORT_UNKNOWN_OP', `${port}.${op}`);
+    if (opDef.mutating && !opts.idempotencyKey) throw new PortError(400, 'IDEMPOTENCY_KEY_REQUIRED', `${port}.${op} is state-changing`);
+    if (!isPortRemote(port, this.env)) {
+      const body = JSON.stringify(wire(input ?? {}));
+      const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? opts.idempotencyKey : undefined, bodyHash(body), async () => this.registry.get(port, op)(JSON.parse(body), { port, op, idempotencyKey: opts.idempotencyKey, remote: false }));
+      return r.body;
+    }
+    try {
+      return await this.transport.call(def, op, input, opts.idempotencyKey);
+    } catch (e) {
+      if (e instanceof PortUnavailableError && opDef.durable && opts.idempotencyKey && this.outbox && this.prisma) {
+        await this.outbox.enqueue(this.prisma, { type: `svc.port.${port}.${op}`, aggregateType: 'ServicePort', aggregateId: opts.idempotencyKey, dedupeKey: `svc.port:${port}.${op}:${opts.idempotencyKey}`, payload: { input: wire(input ?? {}), key: opts.idempotencyKey } });
+        return { queued: true, reason: e.code };
+      }
+      throw e;
+    }
+  }
+}

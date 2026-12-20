@@ -1,0 +1,17 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`duplicate candidate evaluation on synthetic practitioners reports the measured figures 1`] = `
+{
+  "found": 360,
+  "records": 1030,
+  "strong": {
+    "correct": 120,
+    "pairs": 120,
+  },
+  "truePairs": 400,
+  "weak": {
+    "correct": 240,
+    "pairs": 300,
+  },
+}
+`;

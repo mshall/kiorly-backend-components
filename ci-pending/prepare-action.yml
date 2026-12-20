@@ -1,0 +1,17 @@
+name: prepare
+description: Node, the pinned shared libraries (built from their public repositories, cached by libs.lock.json), the dev Prisma client and npm install
+inputs:
+  libs-key:
+    description: hashFiles('libs.lock.json', 'moved.json') of the caller
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+      with:
+        path: vendor
+        key: libs-${{ runner.os }}-${{ inputs.libs-key }}
+    - uses: mshall/kiorly-workspace/.github/actions/setup-node-cached@48179f42512f9631b972e648716e553bdc32052d
+      with:
+        node-version: "26"
+        install-command: node tools/dev-setup.mjs

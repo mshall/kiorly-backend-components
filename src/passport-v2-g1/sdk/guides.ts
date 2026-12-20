@@ -1,0 +1,20 @@
+import { LOCALES, type Locale } from './version';
+/**
+ * Four-language strings for SDK-driven UI states. Arabic, French and Spanish are machine-assisted drafts and stay REVIEW_PENDING until a qualified reviewer signs them off.
+ * No string names a diagnosis or a medical identifier.
+ */
+export const TRANSLATION_REVIEW: Record<Locale, 'SOURCE' | 'REVIEW_PENDING'> = { en: 'SOURCE', ar: 'REVIEW_PENDING', fr: 'REVIEW_PENDING', es: 'REVIEW_PENDING' };
+export const GUIDE_KEYS = ['scan.prompt', 'scan.manual', 'link.pending', 'consent.pending', 'consent.denied', 'document.released', 'payment.requested', 'arrival.recorded', 'error.generic', 'unsupported', 'conflict.review', 'signout.shared'] as const;
+export type GuideKey = (typeof GUIDE_KEYS)[number];
+export const BASE_GUIDE: Record<Locale, Record<GuideKey, string>> = {
+  en: { 'scan.prompt': 'Scan the code shown by the patient', 'scan.manual': 'Enter the code by hand instead', 'link.pending': 'The link is waiting for review', 'consent.pending': 'Waiting for the patient to decide', 'consent.denied': 'The patient did not allow access', 'document.released': 'The document was released', 'payment.requested': 'A payment request was created', 'arrival.recorded': 'Arrival recorded', 'error.generic': 'Something went wrong. Nothing was changed. Try again', 'unsupported': 'This service does not offer this action', 'conflict.review': 'Two records may be the same person. A manager must review', 'signout.shared': 'Signed out. Drafts on this device were cleared' },
+  ar: { 'scan.prompt': 'امسح الرمز الذي يعرضه المريض', 'scan.manual': 'أدخل الرمز يدويًا بدلًا من ذلك', 'link.pending': 'الربط بانتظار المراجعة', 'consent.pending': 'بانتظار قرار المريض', 'consent.denied': 'لم يسمح المريض بالوصول', 'document.released': 'تم إصدار المستند', 'payment.requested': 'تم إنشاء طلب الدفع', 'arrival.recorded': 'تم تسجيل الوصول', 'error.generic': 'حدث خطأ. لم يتغير شيء. حاول مرة أخرى', 'unsupported': 'هذه الخدمة لا تقدم هذا الإجراء', 'conflict.review': 'قد يكون سجلان لنفس الشخص. يلزم أن يراجعهما المدير', 'signout.shared': 'تم تسجيل الخروج. تم مسح المسودات على هذا الجهاز' },
+  fr: { 'scan.prompt': 'Scannez le code présenté par le patient', 'scan.manual': 'Saisissez plutôt le code à la main', 'link.pending': 'Le lien attend une vérification', 'consent.pending': 'En attente de la décision du patient', 'consent.denied': "Le patient n'a pas autorisé l'accès", 'document.released': 'Le document a été remis', 'payment.requested': 'Une demande de paiement a été créée', 'arrival.recorded': 'Arrivée enregistrée', 'error.generic': "Une erreur s'est produite. Rien n'a été modifié. Réessayez", 'unsupported': "Ce service ne propose pas cette action", 'conflict.review': 'Deux dossiers peuvent concerner la même personne. Un responsable doit les vérifier', 'signout.shared': "Déconnecté. Les brouillons de cet appareil ont été effacés" },
+  es: { 'scan.prompt': 'Escanee el código que muestra el paciente', 'scan.manual': 'Introduzca el código a mano', 'link.pending': 'El vínculo espera revisión', 'consent.pending': 'Esperando la decisión del paciente', 'consent.denied': 'El paciente no permitió el acceso', 'document.released': 'El documento fue entregado', 'payment.requested': 'Se creó una solicitud de pago', 'arrival.recorded': 'Llegada registrada', 'error.generic': 'Algo salió mal. No se cambió nada. Inténtelo de nuevo', 'unsupported': 'Este servicio no ofrece esta acción', 'conflict.review': 'Dos registros pueden ser la misma persona. Un responsable debe revisarlos', 'signout.shared': 'Sesión cerrada. Se borraron los borradores de este dispositivo' },
+};
+export function t(locale: string, key: GuideKey): string { return (BASE_GUIDE[(LOCALES as readonly string[]).includes(locale) ? (locale as Locale) : 'en'] ?? BASE_GUIDE.en)[key]; }
+export function missingKeys(g: Partial<Record<Locale, Record<string, string>>>): string[] {
+  const out: string[] = [];
+  for (const l of LOCALES) for (const k of GUIDE_KEYS) if (!g[l]?.[k]?.trim()) out.push(`${l}:${k}`);
+  return out;
+}

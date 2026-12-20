@@ -1,0 +1,52 @@
+/**
+ * Service ports (Docs/SERVICE_SEPARATION_DESIGN.md section 5, stage 4). A port is a typed set of operations owned by the callee zone. The caller sees one
+ * interface; behind it sits either the IN-PROCESS adapter (default: the callee's handler is called directly) or the HTTP adapter (HMAC-signed call to the
+ * peer service). The adapter is chosen per call by the port's own flag, default OFF.
+ */
+export type PortName = 'booking' | 'provider-directory' | 'patient-identity' | 'pay' | 'notify' | OwnerPortName;
+/** DS-5c: one port per owner-port token #441 did not cover (the three single-token ports of the PROVIDER zone). */
+export type OwnerTokenPortName = 'owner-booking-event-reads' | 'owner-provider-directory-reads' | 'owner-provider-index-writes';
+/** Stage 4 client ports for the in-database seams (ZoneReads, owner read/access ports, service handles): one pair per owning zone, plus the single-token ports. */
+export type OwnerPortName = 'owner-read-provider' | 'owner-read-marketplace' | 'owner-write-provider' | 'owner-write-marketplace' | 'service-handle-provider' | 'service-handle-marketplace' | OwnerTokenPortName;
+export type CalleeZone = 'PROVIDER' | 'MARKETPLACE' | 'SHARED';
+
+export interface OpDef {
+  /** state-changing: an idempotency key is REQUIRED, the callee stores the result and replays it for the same key and body */
+  mutating: boolean;
+  /** per-call timeout of the HTTP adapter */
+  timeoutMs: number;
+  /** mutating op whose effect may be delivered later: on an unavailable peer the call is queued in the outbox and retried with the SAME key */
+  durable?: boolean;
+}
+export interface PortDef { name: PortName; callee: CalleeZone; description: string; ops: Record<string, OpDef> }
+
+export type PortHandler = (input: any, ctx: PortCallContext) => Promise<unknown> | unknown;
+export interface PortCallContext { port: PortName; op: string; idempotencyKey?: string; remote: boolean }
+
+/** The callee refused or failed in a way the caller must not retry blindly (4xx other than 409/429). */
+export class PortError extends Error {
+  constructor(public readonly status: number, public readonly code: string, message?: string) { super(message ?? code); }
+}
+/** Timeout, network error, 5xx/429 or open circuit: the outcome is UNKNOWN or the peer is down. Retry with the same idempotency key. */
+export class PortUnavailableError extends PortError {
+  constructor(code: 'PORT_TIMEOUT' | 'PORT_NETWORK' | 'PORT_5XX' | 'PORT_CIRCUIT_OPEN' | 'PORT_NOT_CONFIGURED', message?: string) { super(503, code, message); }
+}
+export class PortNotWiredError extends PortError {
+  constructor(port: string, op: string) { super(501, 'PORT_OP_NOT_WIRED', `${port}.${op} has a contract but no handler is wired yet`); }
+}
+
+export const PORT_PATH_PREFIX = '/api/v1/internal/ports';
+export const portPath = (port: string, op: string) => `${PORT_PATH_PREFIX}/${port}/${op}`;
+/** JSON round trip: both adapters hand the callee and the caller the same plain shapes (no Dates, classes or undefined slipping through in process only). */
+export const wire = <T>(v: T): T => (v === undefined ? (undefined as T) : (JSON.parse(JSON.stringify(v)) as T));
+
+/** A Nest HttpException below 500 raised by a handler (not found, validation, conflict) is a definitive answer: it crosses the port as a PortError with the same status and code. */
+export function toPortError(e: unknown): unknown {
+  const he = e as { getStatus?: () => number; getResponse?: () => unknown };
+  if (e instanceof PortError || typeof he?.getStatus !== 'function') return e;
+  const status = he.getStatus();
+  if (status >= 500) return e;
+  const r = he.getResponse?.();
+  const code = typeof r === 'object' && r && typeof (r as { code?: unknown }).code === 'string' ? (r as { code: string }).code : `HTTP_${status}`;
+  return new PortError(status, code);
+}

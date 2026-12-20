@@ -1,0 +1,107 @@
+import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { MARKETPLACE_OWNED_ACCESS, MARKETPLACE_OWNED_READS, PROVIDER_OWNED_ACCESS, PROVIDER_OWNED_READS, READ_OPS } from '../common/ports/owner-reads.port';
+import { SVC, type ServiceKey } from '../common/ports/service-handles';
+import { ZoneReads } from '../prisma/zone-reads';
+import { PortError, type PortName } from './port-contract';
+import { isPortServed } from './port-config';
+import { PortRegistry } from './port-registry';
+import { ACCESS_OPS, OWNED_DELEGATES, OWNER_TOKEN_PORTS, SERVICE_HANDLE_EXPOSURE, ZONE_READ_OPS, ZONE_READ_OWNER, isReadOp, zoneSlug, type OwnerTokenPortSpec, type OwnerZone } from './owner-port-catalogue';
+import { decodeWire, encodeWire } from './port-wire-codec';
+
+const TOKENS = { PROVIDER: { reads: PROVIDER_OWNED_READS, access: PROVIDER_OWNED_ACCESS }, MARKETPLACE: { reads: MARKETPLACE_OWNED_READS, access: MARKETPLACE_OWNED_ACCESS } } as const;
+const str = (v: unknown, f: string) => { if (typeof v !== 'string' || !v) throw new PortError(400, 'INVALID_INPUT', `${f} is required`); return v; };
+const argsOf = (v: unknown) => { if (v !== undefined && (v === null || typeof v !== 'object' || Array.isArray(v))) throw new PortError(400, 'INVALID_INPUT', 'args must be an object'); return decodeWire(v); };
+const refuse = (what: string) => new PortError(403, 'OP_NOT_ALLOWED', what);
+
+/** A Prisma error the caller must see as a definitive answer: the owner's own 4xx, not a 500 that the transport would retry. */
+export function prismaToPortError(e: unknown): unknown {
+  const code = (e as { code?: unknown })?.code;
+  if (code === 'P2025') return new PortError(404, 'RECORD_NOT_FOUND');
+  if (code === 'P2002') return new PortError(409, 'UNIQUE_VIOLATION');
+  return e;
+}
+
+/**
+ * Callee side of the owner ports (the guarded internal operations): answers ONLY for a port whose SERVE flag is on, and ONLY through the owner's in-process
+ * binding (ZoneReads local reader, the owner read views, the owner access accessors, an exposed SVC handle), never through a free-form Prisma call. Table,
+ * operation and method are allow-listed from the same constants the in-process ports use; anything else is a 403 (OP_NOT_ALLOWED). Signature, timestamp skew,
+ * nonce replay and idempotency are enforced by PortServerController before a handler runs.
+ */
+@Injectable()
+export class OwnerPortHandlers implements OnModuleInit {
+  constructor(private readonly registry: PortRegistry, private readonly moduleRef: ModuleRef, @Optional() private readonly zoneReads?: ZoneReads) {}
+  private resolve<T>(token: symbol): T {
+    const v = this.moduleRef.get<T>(token, { strict: false });
+    if (!v) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
+    return v;
+  }
+  private guard<T>(fn: () => Promise<T>): Promise<T> { return fn().catch((e) => { throw prismaToPortError(e); }); }
+
+  onModuleInit() {
+    for (const zone of ['PROVIDER', 'MARKETPLACE'] as OwnerZone[]) {
+      const z = zoneSlug(zone);
+      const reads = `owner-read-${z}` as PortName, writes = `owner-write-${z}` as PortName, handles = `service-handle-${z}` as PortName;
+      if (isPortServed(reads)) {
+        this.registry.register(reads, 'zoneRead', (i) => this.guard(async () => {
+          const model = str(i?.model, 'model') as keyof typeof ZONE_READ_OWNER, op = str(i?.op, 'op');
+          if (ZONE_READ_OWNER[model] !== zone) throw refuse(`${String(model)} is not read through this port`);
+          if (!(ZONE_READ_OPS as readonly string[]).includes(op)) throw refuse(`${op} is not a read operation`);
+          const reader = this.zoneReads?.local(model) as unknown as Record<string, (a?: unknown) => Promise<unknown>> | undefined;
+          if (!reader) throw new PortError(503, 'ZONE_READ_UNAVAILABLE');
+          return encodeWire(await reader[op](argsOf(i.args)));
+        }));
+        this.registry.register(reads, 'ownedRead', (i) => this.guard(async () => {
+          const delegate = str(i?.delegate, 'delegate'), op = str(i?.op, 'op');
+          if (!OWNED_DELEGATES[zone].includes(delegate) || !(READ_OPS as readonly string[]).includes(op)) throw refuse(`${delegate}.${op}`);
+          const view = this.resolve<Record<string, Record<string, (a?: unknown) => Promise<unknown>>>>(TOKENS[zone].reads);
+          return encodeWire(await view[delegate][op](argsOf(i.args)));
+        }));
+        this.registry.register(reads, 'accessRead', (i) => this.guard(async () => encodeWire(await this.access(zone, i, false))));
+      }
+      if (isPortServed(writes)) this.registry.register(writes, 'accessWrite', (i) => this.guard(async () => encodeWire(await this.access(zone, i, true))));
+      if (isPortServed(handles)) {
+        for (const [op, kind] of [['read', 'read'], ['command', 'command']] as const) {
+          this.registry.register(handles, op, (i) => this.guard(async () => {
+            const key = str(i?.key, 'key'), method = str(i?.method, 'method');
+            const ex = SERVICE_HANDLE_EXPOSURE[key];
+            if (!ex || ex.zone !== zone || !ex[kind].includes(method)) throw refuse(`${key}.${method}`);
+            if (!Array.isArray(i.args)) throw new PortError(400, 'INVALID_INPUT', 'args must be an array');
+            const target = this.resolve<Record<string, (...a: unknown[]) => Promise<unknown>>>(SVC[key as ServiceKey]);
+            return encodeWire(await target[method](...(decodeWire(i.args) as unknown[])));
+          }));
+        }
+      }
+    }
+    // DS-5c single-token owner ports: served only when their own SERVE flag is on; each answers only its token's operations.
+    for (const [port, spec] of Object.entries(OWNER_TOKEN_PORTS) as Array<[keyof typeof OWNER_TOKEN_PORTS, OwnerTokenPortSpec]>) {
+      if (!isPortServed(port as PortName)) continue;
+      this.registerTokenPort(port as PortName, spec);
+    }
+  }
+
+  private registerTokenPort(port: PortName, spec: OwnerTokenPortSpec) {
+    if (spec.kind === 'read') {
+      for (const op of READ_OPS) this.registry.register(port, op, (i) => this.guard(async () => {
+        const view = this.resolve<Record<string, ((a?: unknown) => Promise<unknown>) | undefined>>(spec.token);
+        const read = view[op];
+        if (typeof read !== 'function') throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
+        return encodeWire(await read(argsOf(i.args)));
+      }));
+      return;
+    }
+    this.registry.register(port, 'updateMany', (i) => this.guard(async () => {
+      const binding = this.resolve<{ updateMany?: (a?: unknown) => Promise<unknown> }>(spec.token);
+      if (typeof binding.updateMany !== 'function') throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
+      return encodeWire(await binding.updateMany(argsOf(i.args)));
+    }));
+  }
+
+  private async access(zone: OwnerZone, i: { delegate?: unknown; op?: unknown; args?: unknown }, write: boolean) {
+    const delegate = str(i?.delegate, 'delegate'), op = str(i?.op, 'op');
+    const allowed = ACCESS_OPS[zone][delegate];
+    if (!allowed?.includes(op) || isReadOp(op) === write) throw refuse(`${delegate}.${op}`); // reads only on the read port, state changes only on the write port
+    const access = this.resolve<Record<string, () => Record<string, (a?: unknown) => Promise<unknown>>>>(TOKENS[zone].access);
+    return access[delegate]()[op](argsOf(i.args));
+  }
+}

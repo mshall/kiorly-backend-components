@@ -1,0 +1,100 @@
+# Free-only CI (public repository, standard runners, no secrets). Required check: ci-required.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.c.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 1 }
+      - id: c
+        uses: mshall/kiorly-workspace/.github/actions/changes@48179f42512f9631b972e648716e553bdc32052d
+        with:
+          docs-regex: '^(README|CONTRIBUTING|CHANGELOG)\.md$|^docs/'
+  # Kiorly names only (plain and escaped forms), no vendor tarballs, env files or keys.
+  tree-gate:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: "26" }
+      - run: node tools/tree-gate.mjs
+  typecheck:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        with: { libs-key: "${{ hashFiles('libs.lock.json', 'moved.json') }}" }
+      - run: npm run typecheck
+  unit:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        with: { libs-key: "${{ hashFiles('libs.lock.json', 'moved.json') }}" }
+      - run: npm run test:unit
+  # Build, pack, install the tarball into two scratch consumers with different schemas, boot Nest, prove one copy at runtime.
+  pack-and-boot-proof:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: proof }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        with: { libs-key: "${{ hashFiles('libs.lock.json', 'moved.json') }}" }
+      - run: node tools/pack-vendor.mjs
+      - run: node tools/boot-proof.mjs
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/proof
+  # No consumer keeps a path or a byte-identical file of this package (report-only per consumer until its removal pull request merged; see consumers.json).
+  consumer-guard:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: "26" }
+      - run: node tools/consumer-guard.mjs
+  gitleaks:
+    uses: mshall/kiorly-workspace/.github/workflows/kiorly-gitleaks.yml@48179f42512f9631b972e648716e553bdc32052d
+  ci-required:
+    name: ci-required
+    if: always()
+    needs: [changes, tree-gate, typecheck, unit, pack-and-boot-proof, consumer-guard, gitleaks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: mshall/kiorly-workspace/.github/actions/aggregate@48179f42512f9631b972e648716e553bdc32052d
+        with:
+          needs: ${{ toJSON(needs) }}
+          docs-only: ${{ needs.changes.outputs.code != 'true' }}

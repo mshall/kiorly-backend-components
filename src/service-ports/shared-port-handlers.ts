@@ -1,0 +1,132 @@
+import { Injectable, OnModuleInit } from '@nestjs/common';
+import { ApiError, badRequest } from '../common/errors';
+import { FlagsService } from '../control-plane/control-plane-public';
+import { EngagementService, TEMPLATES, type NotifyKind } from '../engagement/engagement-public';
+import { ALL_CONSENT_PURPOSES, PatientService, type ConsentPurpose } from '../patient/patient-public';
+import { PayService } from '../pay/pay-public';
+import { PortRegistry } from './port-registry';
+import type { PortCallContext } from './port-contract';
+
+const requiredString = (v: unknown, field: string): string => {
+  if (typeof v !== 'string' || !v.trim()) throw badRequest('INVALID_INPUT', `${field} is required`);
+  return v.trim();
+};
+const optionalString = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/**
+ * Handlers of the SHARED ports, wired to the existing services in process. Pay commands answer to the real PayService methods: createDeposit ->
+ * createDepositIntent, capture -> captureOnConfirmation, release -> releaseForBooking, refund -> refund. The gates stay where they are: the
+ * `kiorly.pay_deposits` flag before a deposit intent (the same gate BookingService.depositCheckout asserts), the PSP mode guard inside the Pay
+ * adapters, KX_PAY_CAPTURE_ON_CONFIRM inside captureOnConfirmation, and the payment/review/dispute/release state checks inside the service.
+ * notify.send uses the existing EngagementService.notify queue (the notification layer is still the only sender; consent, preferences, quiet
+ * hours and dedupe are applied there). No handler calls a real PSP or messaging vendor in tests: the owning services keep their mock/sandbox
+ * adapters and their real-mode approval guards.
+ */
+@Injectable()
+export class SharedPortHandlers implements OnModuleInit {
+  constructor(private readonly registry: PortRegistry, private readonly patients: PatientService, private readonly pay: PayService, private readonly flags: FlagsService, private readonly engagement: EngagementService) {}
+  onModuleInit() {
+    this.registry.register('patient-identity', 'resolveSubject', async (i: { sub: string }) => {
+      const p = i?.sub ? await this.patients.profileBySub(String(i.sub)) : null;
+      return p ? { exists: true, sub: p.sub, locale: (p as { locale?: string }).locale ?? null, profileComplete: !!(p.phone && p.nameEn) } : { exists: false };
+    });
+    // consentCheck: the existing PatientService.hasConsent (latest append-only ConsentRecord per purpose). Fail closed: a missing/blank subject, an unknown
+    // purpose (not in ALL_CONSENT_PURPOSES) or no granted record all answer { allowed: false }; only a definite granted record answers { allowed: true }.
+    this.registry.register('patient-identity', 'consentCheck', async (i: { sub?: unknown; purpose?: unknown } = {}) => {
+      const sub = optionalString(i?.sub), purpose = optionalString(i?.purpose);
+      if (!sub || !purpose || !(ALL_CONSENT_PURPOSES as readonly string[]).includes(purpose)) return { allowed: false };
+      return { allowed: (await this.patients.hasConsent(sub, purpose as ConsentPurpose)) === true };
+    });
+    // guardianCheck: the existing PatientService.assertGuardian (guardianSub match, soft-deleted excluded, age-of-majority expiry). Fail closed: anything
+    // other than a live guardian relationship (including a missing/blank subject or dependantId) answers { allowed: false }; an unexpected failure propagates.
+    this.registry.register('patient-identity', 'guardianCheck', async (i: { sub?: unknown; dependantId?: unknown } = {}) => {
+      const sub = optionalString(i?.sub), dependantId = optionalString(i?.dependantId);
+      if (!sub || !dependantId) return { allowed: false };
+      try {
+        await this.patients.assertGuardian(sub, dependantId);
+        return { allowed: true };
+      } catch (e) {
+        if (e instanceof ApiError && (e.code === 'NOT_GUARDIAN' || e.code === 'GUARDIAN_ACCESS_EXPIRED')) return { allowed: false };
+        throw e;
+      }
+    });
+    this.registry.register('pay', 'intentForBooking', async (i: { bookingId: string }) => {
+      const p = i?.bookingId ? await this.pay.intentForBooking(String(i.bookingId)) : null;
+      return p ? { paymentId: p.id, status: p.status, amountMinor: p.amountMinor, currency: p.currency } : null;
+    });
+
+    // createDeposit: the real PayService.createDepositIntent. The caller (booking) still owns the booking-side checks (deposit due, status);
+    // the deposit flag is re-asserted here so a port caller cannot mint deposit intents while kiorly.pay_deposits is OFF.
+    this.registry.register('pay', 'createDeposit', async (i: { bookingId?: string; sub?: string; clinicId?: string; amountMinor?: unknown; currency?: string; psp?: string; market?: string } = {}) => {
+      const bookingId = requiredString(i?.bookingId, 'bookingId');
+      const sub = requiredString(i?.sub, 'sub');
+      const clinicId = requiredString(i?.clinicId, 'clinicId');
+      if (typeof i?.amountMinor !== 'number' || !Number.isFinite(i.amountMinor)) throw badRequest('INVALID_INPUT', 'amountMinor is required');
+      const currency = requiredString(i?.currency, 'currency');
+      await this.flags.assertEnabled('kiorly.pay_deposits', { market: typeof i?.market === 'string' && i.market ? i.market : 'EG' });
+      const p = await this.pay.createDepositIntent({ bookingId, sub, clinicId, amountMinor: i.amountMinor, currency, ...(typeof i?.psp === 'string' && i.psp ? { psp: i.psp } : {}) });
+      return { paymentId: p.id, bookingId: p.bookingId, status: p.status, amountMinor: p.amountMinor, currency: p.currency, checkoutUrl: p.checkoutUrl };
+    });
+
+    // capture: the real PayService.captureOnConfirmation. It answers OFF while KX_PAY_CAPTURE_ON_CONFIRM is off (the default), NOTHING_TO_CAPTURE
+    // without an AUTHORIZED payment, and otherwise queues one outbox capture per payment (the outbox calls captureAuthorized with the PSP guard).
+    this.registry.register('pay', 'capture', async (i: { bookingId?: string } = {}) => {
+      const bookingId = requiredString(i?.bookingId, 'bookingId');
+      const outcome = await this.pay.captureOnConfirmation(bookingId);
+      return { bookingId, outcome };
+    });
+
+    // release: the real PayService.releaseForBooking (COMPLETED | FORFEITED); review-held, released and uncaptured payments stay untouched.
+    this.registry.register('pay', 'release', async (i: { bookingId?: string; kind?: unknown } = {}) => {
+      const bookingId = requiredString(i?.bookingId, 'bookingId');
+      if (i?.kind !== 'COMPLETED' && i?.kind !== 'FORFEITED') throw badRequest('INVALID_INPUT', 'kind must be COMPLETED or FORFEITED');
+      const outcome = await this.pay.releaseForBooking(bookingId, i.kind);
+      return { bookingId, kind: i.kind, outcome, released: outcome !== null };
+    });
+
+    // refund: the real PayService.refund; the port idempotency key is the Refund row's idempotency key (e.g. refund-order:<paymentId>:<reason>).
+    this.registry.register('pay', 'refund', async (i: { paymentId?: string; reason?: string; amountMinor?: unknown; destination?: unknown; source?: unknown; reviewedBy?: string } = {}, ctx?: PortCallContext) => {
+      const paymentId = requiredString(i?.paymentId, 'paymentId');
+      const reason = requiredString(i?.reason, 'reason');
+      const idempotencyKey = requiredString(ctx?.idempotencyKey, 'idempotencyKey');
+      if (i?.amountMinor !== undefined && (typeof i.amountMinor !== 'number' || !Number.isFinite(i.amountMinor))) throw badRequest('INVALID_INPUT', 'amountMinor must be a number');
+      if (i?.destination !== undefined && i.destination !== 'ORIGINAL' && i.destination !== 'CREDIT') throw badRequest('INVALID_INPUT', 'destination must be ORIGINAL or CREDIT');
+      if (i?.source !== undefined && i.source !== 'PATIENT_CANCEL' && i.source !== 'PATIENT_REFUND_REQUEST') throw badRequest('INVALID_INPUT', 'source must be PATIENT_CANCEL or PATIENT_REFUND_REQUEST');
+      const r = await this.pay.refund(paymentId, {
+        reason, idempotencyKey,
+        ...(i?.amountMinor !== undefined ? { amountMinor: i.amountMinor as number } : {}),
+        ...(i?.destination !== undefined ? { destination: i.destination as 'ORIGINAL' | 'CREDIT' } : {}),
+        ...(i?.source !== undefined ? { source: i.source as 'PATIENT_CANCEL' | 'PATIENT_REFUND_REQUEST' } : {}),
+        ...(typeof i?.reviewedBy === 'string' && i.reviewedBy ? { reviewedBy: i.reviewedBy } : {}),
+      });
+      return { refundId: r.id, paymentId: r.paymentId, amountMinor: r.amountMinor, status: r.status, reason: r.reason };
+    });
+
+    // notify.send: the real EngagementService.notify queue over the platform notification layer (the only sender). dedupeKey defaults to the
+    // port idempotency key so a durable retry with the same key never creates a second logical message; kind must be a known template.
+    this.registry.register('notify', 'send', async (i: { sub?: string; kind?: string; bookingId?: string; params?: unknown; scheduledFor?: string; dedupeKey?: string; channels?: unknown; exact?: unknown } = {}, ctx?: PortCallContext) => {
+      const sub = requiredString(i?.sub, 'sub');
+      const kind = requiredString(i?.kind, 'kind');
+      if (!(TEMPLATES as Record<string, unknown>)[kind]) throw badRequest('INVALID_INPUT', `unknown notification kind ${kind}`);
+      if (i?.params !== undefined && (!i.params || typeof i.params !== 'object' || Array.isArray(i.params))) throw badRequest('INVALID_INPUT', 'params must be an object');
+      if (i?.channels !== undefined && (!Array.isArray(i.channels) || i.channels.some((c) => typeof c !== 'string'))) throw badRequest('INVALID_INPUT', 'channels must be an array of strings');
+      const dedupeKey = typeof i?.dedupeKey === 'string' && i.dedupeKey.trim() ? i.dedupeKey.trim() : ctx?.idempotencyKey;
+      if (!dedupeKey) throw badRequest('INVALID_INPUT', 'dedupeKey is required');
+      let scheduledFor: Date | undefined;
+      if (i?.scheduledFor !== undefined) {
+        if (typeof i.scheduledFor !== 'string' || Number.isNaN(Date.parse(i.scheduledFor))) throw badRequest('INVALID_INPUT', 'scheduledFor must be an ISO date-time');
+        scheduledFor = new Date(i.scheduledFor);
+      }
+      const created = await this.engagement.notify(sub, {
+        kind: kind as NotifyKind,
+        ...(typeof i?.bookingId === 'string' && i.bookingId ? { bookingId: i.bookingId } : {}),
+        ...(i?.params !== undefined ? { params: i.params as Record<string, unknown> } : {}),
+        ...(scheduledFor ? { scheduledFor } : {}),
+        dedupeKey,
+        ...(i?.channels !== undefined ? { channels: i.channels as string[] } : {}),
+        ...(i?.exact !== undefined ? { exact: i.exact === true } : {}),
+      });
+      return { messageIds: created };
+    });
+  }
+}

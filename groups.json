@@ -1,0 +1,7 @@
+{
+  "_doc": "Logical entry points of @kiorly/platform. One package, one copy at runtime; the groups only give the public barrels (*-public.ts) of related directories one import path. Directory edges between groups are cyclic today (see README, follow-up), which is why they are not separate packages yet.",
+  "core": ["common", "prisma", "auth", "control-plane", "outbox", "market", "service-ports", "service-profile", "platform", "safety", "health", "webhooks", "policy", "ops", "content-i18n", "channel-config", "status", "sandbox", "help", "demo", "kiorly-markets", "reference-catalogue"],
+  "pay": ["pay", "commissions", "patient-pay", "finance-documents"],
+  "comms": ["comms", "messaging", "engagement"],
+  "identity": ["patient", "passport", "passport-v2-g1", "relationships", "organization-registry", "address", "family-hub", "providers", "partners", "reliability", "empi", "qualification", "enterprise-ops"]
+}

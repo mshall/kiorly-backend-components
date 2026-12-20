@@ -1,0 +1,56 @@
+import { BOOKING_EVENT_READS, MARKETPLACE_OWNED_ACCESS_OPS, MARKETPLACE_OWNED_DELEGATES, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS_OPS, PROVIDER_OWNED_DELEGATES, READ_OPS } from '../common/ports/owner-reads.port';
+import type { ZoneReadModel } from '../prisma/zone-reads';
+import type { OwnerTokenPortName } from './port-contract';
+
+export type OwnerZone = 'PROVIDER' | 'MARKETPLACE';
+export const zoneSlug = (z: OwnerZone) => z.toLowerCase() as 'provider' | 'marketplace';
+
+/** Every operation a ZoneReads reader exposes (ZoneReader<D> is Pick<delegate, ReadOp>). */
+export const ZONE_READ_OPS = ['findMany', 'findFirst', 'findFirstOrThrow', 'findUnique', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy'] as const;
+const READ_SET = new Set<string>([...ZONE_READ_OPS, ...READ_OPS]);
+export const isReadOp = (op: string) => READ_SET.has(op);
+export const isOrThrowOp = (op: string) => op === 'findFirstOrThrow' || op === 'findUniqueOrThrow';
+
+/**
+ * The zone that OWNS each ZoneReads model = the zone of the module that registers its reader (`ZoneReads.provide`). A remote reader calls that zone's
+ * service. The unit suite re-derives this table from the adapters and boundaries/classification.json, so it cannot drift silently.
+ */
+export const ZONE_READ_OWNER: Record<ZoneReadModel, OwnerZone> = {
+  BookingIntent: 'PROVIDER', ReconciliationRun: 'PROVIDER', PharmacyOrder: 'PROVIDER', Provider: 'PROVIDER', MasterOrganization: 'PROVIDER', RegistryFacility: 'PROVIDER',
+  RegistryBranch: 'PROVIDER', RegistryPractitioner: 'PROVIDER', RegistryAffiliation: 'PROVIDER', IdentityRegistration: 'PROVIDER', PartnerConnection: 'PROVIDER',
+  ProviderApplication: 'PROVIDER', ProviderOpsCase: 'PROVIDER', ProviderSuccessSignal: 'PROVIDER', KiorlyPlanPriceProposal: 'PROVIDER', ImagingFacilityRecord: 'PROVIDER',
+  LabFacilityRecord: 'PROVIDER', LabBooking: 'PROVIDER', VerticalBooking: 'PROVIDER',
+  GrowthCampaign: 'MARKETPLACE', GrowthCampaignApproval: 'MARKETPLACE', GrowthProviderProspect: 'MARKETPLACE', GrowthRevenueFact: 'MARKETPLACE', GrowthVisitorConsent: 'MARKETPLACE',
+  CorporateLead: 'MARKETPLACE', SponsoredPromotionProjection: 'MARKETPLACE', SeoQualityReport: 'MARKETPLACE', GrowthConfigVersion: 'MARKETPLACE', MarketOnboardingPlan: 'MARKETPLACE',
+  CustomerSuccessAccount: 'MARKETPLACE', RewardLedgerEntry: 'MARKETPLACE', SeoSettingVersion: 'MARKETPLACE', RaAgreement: 'MARKETPLACE', TravelSupplierContract: 'MARKETPLACE',
+  TravelAgency: 'MARKETPLACE', TravelAgencyMember: 'MARKETPLACE', Lead: 'MARKETPLACE', OpsStaffContact: 'MARKETPLACE', PartnerLead: 'MARKETPLACE', PartnerFunnelMark: 'MARKETPLACE',
+  SurgicalCase: 'MARKETPLACE', SurgicalActorScope: 'MARKETPLACE', FollowUpReminder: 'MARKETPLACE', SharedRecord: 'MARKETPLACE', PatientInsuranceMembership: 'MARKETPLACE',
+  PartnerRegistration: 'MARKETPLACE',
+};
+
+export const OWNED_DELEGATES: Record<OwnerZone, readonly string[]> = { PROVIDER: PROVIDER_OWNED_DELEGATES, MARKETPLACE: MARKETPLACE_OWNED_DELEGATES };
+export const ACCESS_OPS: Record<OwnerZone, Record<string, readonly string[]>> = { PROVIDER: PROVIDER_OWNED_ACCESS_OPS, MARKETPLACE: MARKETPLACE_OWNED_ACCESS_OPS };
+
+/**
+ * Service handles (SVC tokens) another zone may call over HTTP, and which methods. Nothing else is reachable: a handle method is exposed on purpose, by
+ * adding it here with the owner. `read` methods are safe to repeat; `command` methods change state and need an idempotency key (generated per logical call).
+ * The first batch exposes read methods only (the catalogue and booking lookups the marketplace uses); commands stay on the booking/pay/notify ports.
+ */
+export interface HandleExposure { zone: OwnerZone; read: readonly string[]; command: readonly string[] }
+export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
+  catalog: { zone: 'PROVIDER', read: ['getRow', 'search'], command: [] },
+  booking: { zone: 'PROVIDER', read: ['list', 'get', 'byId'], command: [] },
+};
+
+/**
+ * DS-5c single-token owner ports: each one is bound to exactly ONE owner-port token and exposes only the operations of that token's local binding.
+ * The read ports answer the READ_OPS of the owner's read-only view (`readOnlyView(p.bookingEvent, READ_OPS)` / `readOnlyView(p.provider, READ_OPS)`);
+ * the write port answers `updateMany` of the provider slot-index write binding. The handler resolves the same token the in-process caller injects, so
+ * the remote path can never reach a table or operation the token does not expose.
+ */
+export interface OwnerTokenPortSpec { zone: OwnerZone; token: symbol; kind: 'read' | 'write' }
+export const OWNER_TOKEN_PORTS: Record<OwnerTokenPortName, OwnerTokenPortSpec> = {
+  'owner-booking-event-reads': { zone: 'PROVIDER', token: BOOKING_EVENT_READS, kind: 'read' },
+  'owner-provider-directory-reads': { zone: 'PROVIDER', token: PROVIDER_DIRECTORY_READS, kind: 'read' },
+  'owner-provider-index-writes': { zone: 'PROVIDER', token: PROVIDER_INDEX_WRITES, kind: 'write' },
+};

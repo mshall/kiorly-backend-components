@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "module": "commonjs", "target": "ES2022", "declaration": true, "removeComments": true,
+    "emitDecoratorMetadata": true, "experimentalDecorators": true, "esModuleInterop": true, "allowSyntheticDefaultImports": true,
+    "sourceMap": true, "outDir": "./dist", "rootDir": "./src", "incremental": true, "skipLibCheck": true, "strict": true, "isolatedModules": true,
+    "strictPropertyInitialization": false, "forceConsistentCasingInFileNames": true, "noFallthroughCasesInSwitch": true, "resolveJsonModule": true,
+    "types": ["node", "jest"]
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}
