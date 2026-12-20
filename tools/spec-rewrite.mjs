@@ -2,7 +2,7 @@
 // the ones that point into the moved platform directories. Pure functions, no I/O.
 import path from 'node:path';
 
-export const IMPORT_RE = /((?:^|[\s;])(?:import|export)\s[^'";]*?from\s*)(['"])([^'"]+)\2|((?:^|[\s;(])import\(\s*)(['"])([^'"]+)\5|(\brequire\(\s*)(['"])([^'"]+)\8|((?:^|[\s;])import\s+)(['"])([^'"]+)\11|(\bjest\.(?:mock|requireActual|doMock|unmock)\(\s*)(['"])([^'"]+)\14/g;
+export const IMPORT_RE = /((?:^|[\s;])(?:import|export)\s[^'";]*?from\s*)(['"])([^'"]+)\2|((?:^|[\s;(])import\(\s*)(['"])([^'"]+)\5|(\brequire\(\s*)(['"])([^'"]+)\8|((?:^|[\s;])import\s+)(['"])([^'"]+)\11|(\bjest\.(?:mock|requireActual|doMock|unmock)\(\s*)(['"])([^'"]+)\14|(\bdeclare\s+module\s+)(['"])([^'"]+)\17/g;
 export const EXTS = ['.ts', '/index.ts', '.json', '.js', '.mjs'];
 export const posix = (p) => p.split(path.sep).join('/');
 
@@ -15,11 +15,12 @@ export function resolveRelative(fromFile, spec, exists) {
   return null;
 }
 
+// 6 alternatives: from-clauses, import(), require(), side-effect import, jest.mock family, `declare module '...'` augmentations.
 /** Rewrite every module specifier of `text` with `fn(spec) => string | null` (null keeps it). Returns { text, changed }. */
 export function rewriteSpecs(text, fn) {
   let changed = 0;
   const out = text.replace(IMPORT_RE, (all, ...g) => {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const prefix = g[i * 3], quote = g[i * 3 + 1], spec = g[i * 3 + 2];
       if (spec === undefined) continue;
       const next = fn(spec);

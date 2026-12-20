@@ -13,6 +13,12 @@ One package, one copy at runtime per service, one version. A service never forks
 
 The Prisma client is NOT in the package. The package imports `@kiorly/prisma-client`, a package every service generates from its own schema with `tools/gen-prisma-client.mjs`. That is how the provider service (a schema subset) and the marketplace (the full schema) use the same code (`tools/boot-proof.mjs` proves it on every CI run).
 
+## Installing in a service (found while proving it with the provider service)
+- Declare `@kiorly/platform`, `@kiorly/prisma-client` and the shared libraries (`@kiorly/contracts`, `engines`, `pay-contract`, `patient-identity`) in the ROOT `package.json` of the repository as `file:vendor/...` dependencies, not in a workspace package. The package resolves its peers by walking up from its own directory, so they must sit in the root `node_modules` next to it; that is also what keeps one copy of Nest and one Prisma client at runtime.
+- The tarball built by `tools/pack-vendor.mjs` (and `libs.mjs`, which strips them again) carries no `devDependencies` or `scripts`; otherwise npm would install the package's own `file:` development dependencies relative to the consumer and break its links. The `@kiorly/*` peers are optional peers for the same reason.
+- Generate the service's client with `node vendor/kiorly-platform/tools/gen-prisma-client.mjs --schema <schema.prisma> --out vendor/kiorly-prisma-client`, then `npm install` links it.
+- Module augmentations (`declare module '@kiorly/platform/common/ports/service-handles'`) use the package path. `tools/rewrite-consumer.mjs` rewrites them, together with imports, `jest.mock` strings and the generated client path.
+
 ## Extension points
 1. **Service handles (declaration merging).** `ServiceHandles` (`common/ports/service-handles`) is an open interface with one DI token per handle in `SVC`. A service adds its own handle by merging an interface in its module file and providing the token; shared code reads handles only through that interface.
 2. **Ports.** `PortRegistry.register(port, op, handler)` answers a signed service port; `PortClients` and the owner clients call one. Which ports are served or remote is configuration (`SEPARATION_PORT_<NAME>_SERVE|REMOTE`, `KIORLY_PORT_TRANSPORT`), never code. A new port is added in `service-ports/port-definitions.ts` additively.

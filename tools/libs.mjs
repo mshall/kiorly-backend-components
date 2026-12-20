@@ -47,6 +47,8 @@ for (const [name, l] of Object.entries(lock)) {
     // installed as a directory (file:../../vendor/kiorly-<name>): the lockfile then carries no tarball hash, so a different zlib on another machine cannot break `npm ci`
     fs.rmSync(libDir(name), { recursive: true, force: true }); fs.mkdirSync(libDir(name), { recursive: true });
     execFileSync('tar', ['-xzf', tgz(name, l.version), '-C', libDir(name), '--strip-components=1']);
+    // a directory dependency must not drag the library's own development dependencies into the consumer's install
+    const pj = path.join(libDir(name), 'package.json'); const lp = JSON.parse(fs.readFileSync(pj, 'utf8')); if (lp.devDependencies) { delete lp.devDependencies; fs.writeFileSync(pj, JSON.stringify(lp, null, 2) + '\n'); }
     stamps[name] = l.ref;
     console.log(`libs: built ${name} ${l.version} from ${l.ref.slice(0, 10)}`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
