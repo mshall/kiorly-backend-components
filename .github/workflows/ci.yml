@@ -75,6 +75,16 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/proof
   # No consumer keeps a path or a byte-identical file of this package (report-only per consumer until its removal pull request merged; see consumers.json).
+  package-guards:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: "26" }
+      - run: node tools/package-guards.mjs
   consumer-guard:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -90,7 +100,7 @@ jobs:
   ci-required:
     name: ci-required
     if: always()
-    needs: [changes, tree-gate, typecheck, unit, pack-and-boot-proof, consumer-guard, gitleaks]
+    needs: [changes, tree-gate, typecheck, unit, pack-and-boot-proof, consumer-guard, package-guards, gitleaks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

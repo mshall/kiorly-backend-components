@@ -54,3 +54,19 @@ Follow-ups agreed with the coordinator: `ai-gateway` needs a port to the marketp
 - `stays.json`: `ai-gateway/` reaches the marketplace growth barrel and stays in the marketplace; 53 drift-guard specs read consumer files and stay with their repository.
 - `patches.json`: one `any` index signature on `ServiceHandles` and one `@ts-nocheck` file (`ops` commercial management reads marketplace-declared handles) until those interfaces are owned here; 17 controller return types are annotated for declaration emit.
 - Follow-up (layering, not needed for correctness): the group entry points are cyclic at directory level (identity to core 47 edges, pay to core 14, comms to core 14, core to comms 6, core to identity 5, core to pay 3, pay to identity 3, comms to identity 1, identity to pay 1). The upward edges come from `ops`, `ai-gateway`, `channel-config`, `webhooks` and `service-ports`; moving those into a top layer and breaking the four pay/identity edges allows separate packages later.
+
+## Consumer-provided inputs (never in the package)
+
+Three tables derive from the consuming service's own schema and module tree, so they live in the consumer and are read at runtime; a schema or module change never needs a package release:
+
+| File (JSON) | Shape |
+| --- | --- |
+| `model-databases.json` | `{ "<PrismaModel>": "MARKETPLACE" or "PROVIDER" or "PLATFORM" or "ALL" }` |
+| `module-zones.json` | `{ "<RootModuleClass>": { "dir": "...", "zone": "MARKETPLACE" or "PROVIDER" or "SHARED" or "UNCLASSIFIED" } }` |
+| `service-dependencies.json` | `{ "marketplace": [{ "module", "reason" }], "provider": [...] }` |
+
+Point the package at the directory with `KIORLY_CONSUMER_INPUTS_DIR` (default `<cwd>/boundaries/generated`) or `configureConsumerInputs(dir)`. Files load lazily on first use and a missing file fails loudly; there is no built-in fallback. The package unit tests use `test-fixtures/consumer-inputs`.
+
+## Package guards
+
+`tools/package-guards.mjs` (CI job `package-guards`) checks the package source for host literals outside `src/common/hosts.ts`, `@aws-sdk` imports outside `src/platform/adapters`, and key-shaped secrets. The retired brand word is covered by `tools/tree-gate.mjs` with no baseline.

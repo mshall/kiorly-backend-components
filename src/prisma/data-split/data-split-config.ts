@@ -1,5 +1,5 @@
 import { DEFAULT_DB_URL } from '../client-factory';
-import type { DatabaseName } from './model-databases.generated';
+import type { DatabaseName } from '../../service-profile/consumer-inputs';
 
 /**
  * Feature switch for the three-database split (Docs/DATA_SEPARATION_PLAN.md section 5).

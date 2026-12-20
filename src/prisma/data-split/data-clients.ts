@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { adapterFromUrl } from '../client-factory';
 import { PrismaService } from '../prisma.service';
 import { DATABASE_NAMES, DataSplitConfig, resolveDataSplit } from './data-split-config';
-import { DatabaseName, MODEL_DATABASE } from './model-databases.generated';
+import { DatabaseName, MODEL_DATABASE } from '../../service-profile/consumer-inputs';
 
 /** Structural view of a per-database Prisma client: delegates are looked up by name, so code that is not yet ported keeps compiling. */
 export interface SplitClient {

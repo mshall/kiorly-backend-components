@@ -2,7 +2,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { CrossDbEvents, XdbEvent } from './cross-db-events';
 import { DATABASE_NAMES } from './data-split-config';
 import { DbClient } from './data-clients';
-import { DatabaseName } from './model-databases.generated';
+import { DatabaseName } from '../../service-profile/consumer-inputs';
 
 export const REPLICA_EVENT = 'xdb.replica.changed';
 export const REPLICA_CONSUMER = 'replica';

@@ -2,7 +2,10 @@ import { CrossDbEvents, consumeOnce, decodeTargets, encodeTargets, processXdbOut
 import { DataClients, SplitClient } from './data-clients';
 import { resolveDataSplit } from './data-split-config';
 import { ReplicaService, REPLICA_EVENT } from './replica';
-import { MODEL_DATABASE } from './model-databases.generated';
+import { MODEL_DATABASE } from '../../service-profile/consumer-inputs';
+import path from 'node:path';
+import { configureConsumerInputs } from '../../service-profile/consumer-inputs';
+configureConsumerInputs(path.join(__dirname, '..', '..', '..', 'test-fixtures', 'consumer-inputs'));
 
 /** In-memory stand-in for one database: the three tables the transport uses, with rollback on a throwing transaction. */
 class FakeDb {
@@ -80,7 +83,7 @@ describe('DataClients', () => {
     expect(() => c.forModel('OutboxEvent')).toThrow(/replicated kernel/);
     expect(() => c.forModel('NoSuchModel')).toThrow(/not in the table-database map/);
   });
-  it('the generated map places every Pay ledger table in PLATFORM', () => {
+  it('the consumer-provided map places every Pay ledger table in PLATFORM', () => {
     for (const m of ['PaymentIntent', 'LedgerTx', 'LedgerEntry', 'Payout', 'Refund']) expect(MODEL_DATABASE[m]).toBe('PLATFORM');
   });
 });
