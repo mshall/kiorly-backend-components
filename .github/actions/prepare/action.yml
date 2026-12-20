@@ -11,7 +11,7 @@ runs:
       with:
         path: vendor
         key: libs-${{ runner.os }}-${{ inputs.libs-key }}
-    - uses: mshall/kiorly-workspace/.github/actions/setup-node-cached@48179f42512f9631b972e648716e553bdc32052d
+    - uses: mshall/kiorly-workspace/.github/actions/setup-node-cached@88d1e5c71857eff6a2c2fd537da72728a1a9774f
       with:
         node-version: "26"
         install-command: node tools/dev-setup.mjs

@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v7
         with: { fetch-depth: 1 }
       - id: c
-        uses: mshall/kiorly-workspace/.github/actions/changes@48179f42512f9631b972e648716e553bdc32052d
+        uses: mshall/kiorly-workspace/.github/actions/changes@88d1e5c71857eff6a2c2fd537da72728a1a9774f
         with:
           docs-regex: '^(README|CONTRIBUTING|CHANGELOG)\.md$|^docs/'
   # Kiorly names only (plain and escaped forms), no vendor tarballs, env files or keys.
@@ -86,7 +86,7 @@ jobs:
         with: { node-version: "26" }
       - run: node tools/consumer-guard.mjs
   gitleaks:
-    uses: mshall/kiorly-workspace/.github/workflows/kiorly-gitleaks.yml@48179f42512f9631b972e648716e553bdc32052d
+    uses: mshall/kiorly-workspace/.github/workflows/kiorly-gitleaks.yml@88d1e5c71857eff6a2c2fd537da72728a1a9774f
   ci-required:
     name: ci-required
     if: always()
@@ -94,7 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: mshall/kiorly-workspace/.github/actions/aggregate@48179f42512f9631b972e648716e553bdc32052d
+      - uses: mshall/kiorly-workspace/.github/actions/aggregate@88d1e5c71857eff6a2c2fd537da72728a1a9774f
         with:
           needs: ${{ toJSON(needs) }}
           docs-only: ${{ needs.changes.outputs.code != 'true' }}
