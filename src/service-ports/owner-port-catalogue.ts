@@ -126,7 +126,10 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Now the marketplace serialises on ITS side, writes its decision, audit and outbox rows, and sends this ONE keyed command; the provider locks the row and updates it inside its own
   // transaction. Business key `attr-correct:<decisionId>` (one decision, one application; a retry replays). Args: (bookingId, origin, decisionId). Answer: { updated: boolean }.
   booking: {
-    zone: 'PROVIDER', read: ['list', 'get', 'byId', 'opsList', 'opsTimeline', 'liquidity'], command: ['reconcileNightly', 'applyAttributionCorrection'],
+    zone: 'PROVIDER', read: ['list', 'get', 'byId', 'opsList', 'opsTimeline', 'liquidity', 'completedForReview'],
+    // createIntent, release, confirm, cancel, reschedule and depositCheckout are the marketplace's booking-path commands (assistant, WhatsApp, feedback, trust): no `wire`, so each logical call gets its own
+    // idempotency key and a transport retry reuses it (a second confirm with a new key reaches the provider, which answers its own 409/200 for the booking state; the same key replays the first answer).
+    command: ['reconcileNightly', 'applyAttributionCorrection', 'createIntent', 'release', 'confirm', 'cancel', 'reschedule', 'depositCheckout'],
     wire: { applyAttributionCorrection: ([bookingId, origin, decisionId]) => { if ([bookingId, origin, decisionId].some((v) => typeof v !== 'string' || !v)) throw new Error('applyAttributionCorrection needs bookingId, origin and decisionId'); return { args: [bookingId, origin, decisionId], businessKey: `attr-correct:${decisionId}` }; } },
   },
   // Stage 3 intent 2 (docs/PROVIDER_INTENTS_CONTRACT.md): the registry methods that took the caller's transaction run in the PROVIDER's own transaction. Commands are strict (never best effort).
