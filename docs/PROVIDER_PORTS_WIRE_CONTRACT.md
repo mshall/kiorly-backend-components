@@ -16,8 +16,13 @@ Agreed between the marketplace side (owner of callers, clients, adapters, contra
 |---|---|---|
 | `catalog` | `getRow`, `search` (existing), `slots`, `careTypeEnabled` (new) | assistant tools, WhatsApp booking, public site data |
 | `surveys` | `verify`, `displayName` (new) | feedback |
+| `lab` | `quoteFor`, `searchTests` (new) | diagnostics |
+| `pharmacy` | `pharmacies`, `erxHandoffState` (new) | rx-choice |
 
-- Stage 2 (commands, idempotency key per logical call, default OFF): `catalog.track`, `catalog.updateRating`, `surveys.recordFromReview`.
+- Stage 2 (commands, idempotency key per logical call, default OFF): `catalog.track`, `catalog.updateRating`, `surveys.recordFromReview`, `waitlist.join` (WhatsApp booking), `partnerEnrolment.create` (lead reveal and lead onboarding).
+- `catalog.slots(p, typeId, from, to, opts)` takes the Provider row the caller got from `getRow`; Dates and Decimals cross wire-encoded. The provider calls the Clinic from `slots`, so an unreachable Clinic is a provider 5xx, not an empty list.
+- `SVC_PROFESSIONAL_CALENDAR` has no handle-method callers in the marketplace (table reads only, through `PROVIDER_OWNED_ACCESS`), so it is not in the handle list.
+- Callee setup: `SEPARATION_PORT_SERVICE_HANDLE_PROVIDER_SERVE=true` and `SEPARATION_PORT_SECRET` must be set before the app boots (handlers register at module init).
 
 ## Failure and degraded shape
 - Provider service unreachable or breaker open: the client throws `503 OWNER_PORT_UNAVAILABLE` (`{ code, port, reason }`). A read handle never answers an empty result for an unreachable peer. Where a consumer already tolerates an absent owner (optional enrichment), the CONSUMER decides to degrade, not the client.

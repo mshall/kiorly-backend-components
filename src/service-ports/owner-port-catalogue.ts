@@ -41,6 +41,8 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Stage 1 of the provider removal (docs/PROVIDER_PORTS_WIRE_CONTRACT.md): read methods the marketplace and shared zones call. Commands (track, updateRating, recordFromReview) follow in stage 2.
   catalog: { zone: 'PROVIDER', read: ['getRow', 'search', 'slots', 'careTypeEnabled'], command: [] },
   surveys: { zone: 'PROVIDER', read: ['verify', 'displayName'], command: [] },
+  lab: { zone: 'PROVIDER', read: ['quoteFor', 'searchTests'], command: [] },
+  pharmacy: { zone: 'PROVIDER', read: ['pharmacies', 'erxHandoffState'], command: [] },
   booking: { zone: 'PROVIDER', read: ['list', 'get', 'byId'], command: [] },
 };
 
