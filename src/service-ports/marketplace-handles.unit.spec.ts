@@ -6,10 +6,10 @@ import { VERSIONED_CONFIG } from '../common/ports/versioned-config.port';
 import { PortError } from './port-contract';
 import { AVAILABILITY_DECISIONS } from '../common/ports/availability.port';
 import { RECORDS_RELAY } from '../common/ports/records-relay.port';
-import { BOOKING_GROWTH } from '../common/ports/growth.port';
+import { BOOKING_GROWTH, SPONSORED_DISCOUNT_PORT, SPONSORED_PAY_PORT } from '../common/ports/growth.port';
 
 /** Every marketplace-owned handle the provider bridge stands in for (apps/api/src/marketplace-bridge/marketplace-handles.ts in kiorly-provider-services). */
-const PROVIDER_BRIDGE_STUBS = ['availability', 'passportLaunch', 'trust', 'feedback', 'surgicalCare', 'records', 'configReaders', 'policyNow', 'fraudScorer', 'versionedConfig', 'availabilityDecisions', 'recordsRelay', 'bookingGrowth', 'growthRevenue', 'opsTrust'];
+const PROVIDER_BRIDGE_STUBS = ['availability', 'passportLaunch', 'trust', 'feedback', 'surgicalCare', 'records', 'configReaders', 'policyNow', 'fraudScorer', 'versionedConfig', 'availabilityDecisions', 'recordsRelay', 'bookingGrowth', 'growthRevenue', 'sponsoredDiscount', 'sponsoredPay', 'opsTrust'];
 
 describe('marketplace-owned handles over the signed port', () => {
   it('catalogue completeness: every bridge stub is exposed or explicitly local-only', () => {
@@ -76,6 +76,23 @@ describe('marketplace-owned handles over the signed port', () => {
     const key = SERVICE_HANDLE_EXPOSURE.recordsRelay.wire!.storeLabResult([{ orderId: 'o1', reportId: 'r1', reportVersion: 2 }]).businessKey;
     expect(key).toBe('lab-result:o1:r1:2');
     expect(() => SERVICE_HANDLE_EXPOSURE.recordsRelay.wire!.storeLabResult([{}])).toThrow();
+  });
+
+  it('GRW-P2-S: the sponsored discount and sponsored pay ports are served under their own token, keyed by booking, and fail closed', async () => {
+    expect(SERVICE_HANDLE_EXPOSURE.sponsoredDiscount.token).toBe(SPONSORED_DISCOUNT_PORT);
+    expect(SERVICE_HANDLE_EXPOSURE.sponsoredPay.token).toBe(SPONSORED_PAY_PORT);
+    const w = SERVICE_HANDLE_EXPOSURE.sponsoredDiscount.wire!;
+    expect(w.reserveForConfirm([{ id: 'b1', startsAt: new Date(0) }]).businessKey).toBe('sponsored-reserve:b1');
+    expect(w.releaseForBooking(['b1', 'BOOKING_CALL_FAILED']).businessKey).toBe('sponsored-release:b1');
+    expect(w.onClinicAnswer(['b1', { applied: true }]).businessKey).toBe(w.onClinicAnswer(['b1', { applied: true }]).businessKey);
+    expect(w.onClinicAnswer(['b1', { applied: true }]).businessKey).not.toBe(w.onClinicAnswer(['b1', { applied: false }]).businessKey);
+    const down = { call: async () => { throw new PortError(503, 'PORT_NETWORK'); } } as unknown as OwnerPortRemote;
+    const d = remoteServiceHandle(down, 'sponsoredDiscount') as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    await expect(d.reserveForConfirm({ id: 'b1' })).rejects.toBeDefined();
+    await expect(d.releaseForBooking('b1')).rejects.toBeDefined();
+    const p = remoteServiceHandle(down, 'sponsoredPay') as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    await expect(p.lineForDeposit('b1')).rejects.toBeDefined();
+    await expect(p.payoutHoldMinor('b1', 100)).rejects.toBeDefined();
   });
 
   it('DEFECT-08: recordsRelay fails closed (503), bookingGrowth is explicitly soft and answers its documented default', async () => {
