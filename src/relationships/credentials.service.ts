@@ -94,7 +94,7 @@ export class CredentialsService {
     let where: Prisma.SurgicalCaseWhereInput;
     if (subject.kind === 'FACILITY') where = { facilityRef: subject.id };
     else if (subject.kind === 'PRACTITIONER') {
-      const p = await this.providerAccess.registryPractitioner(db).findUnique({ where: { id: subject.id }, select: { accountSub: true } });
+      const p = await this.providerAccess.registryPractitioner(this.prisma).findUnique({ where: { id: subject.id }, select: { accountSub: true } });
       if (!p?.accountSub) return [];
       where = { clinicianRef: p.accountSub };
     } else if (subject.kind === 'ACCOUNT') where = { clinicianRef: subject.id };
@@ -110,9 +110,10 @@ export class CredentialsService {
   }
 
   /** The practitioner behind an account (when linked) plus the facility. */
+  // Registry rows belong to the provider: they are read with the base client (never the caller's transaction, which cannot reach another service's database; remotely it is a signed read).
   async assertCredentialsAllow(db: Db, q: { accountSub?: string; practitionerId?: string; facilityId?: string }, at: Date) {
     const subjects: Ref[] = [];
-    const practitionerId = q.practitionerId ?? (q.accountSub ? (await this.providerAccess.registryPractitioner(db).findUnique({ where: { accountSub: q.accountSub }, select: { id: true } }))?.id : undefined);
+    const practitionerId = q.practitionerId ?? (q.accountSub ? (await this.providerAccess.registryPractitioner(this.prisma).findUnique({ where: { accountSub: q.accountSub }, select: { id: true } }))?.id : undefined);
     if (practitionerId) subjects.push({ kind: 'PRACTITIONER', id: practitionerId });
     if (q.accountSub) subjects.push({ kind: 'ACCOUNT', id: q.accountSub });
     if (q.facilityId) subjects.push({ kind: 'FACILITY', id: q.facilityId });
