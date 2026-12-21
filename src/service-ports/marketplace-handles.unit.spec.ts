@@ -43,6 +43,14 @@ describe('marketplace-owned handles over the signed port', () => {
     await expect((remoteServiceHandle(down, 'versionedConfig') as { resolve(k: string): Promise<unknown> }).resolve('pay')).rejects.toBeDefined();
   });
 
+  it('feedback.registerGuard (a callback) is a local no-op on the remote client, never a wire call or a 501', async () => {
+    const calls: unknown[] = [];
+    const up = { call: async (...a: unknown[]) => { calls.push(a); return {}; } } as unknown as OwnerPortRemote;
+    const h = remoteServiceHandle(up, 'feedback') as { registerGuard(fn: () => void): unknown };
+    expect(h.registerGuard(() => undefined)).toBeUndefined();
+    expect(calls).toHaveLength(0);
+  });
+
   it('callee side: the marketplace serves an exposed read over the registry, refuses an unexposed method and a command on the read op', async () => {
     const registered = new Map<string, (i: any) => Promise<unknown>>();
     const registry = { register: (port: string, op: string, fn: (i: any) => Promise<unknown>) => registered.set(`${port}.${op}`, fn) };

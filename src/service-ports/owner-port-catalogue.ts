@@ -48,6 +48,8 @@ export interface HandleExposure {
    * argument (a transaction never crosses services) and takes the key from the call itself, so a retry from another process replays instead of repeating. Without it the key is random per call.
    */
   wire?: Record<string, (args: unknown[]) => { args: unknown[]; businessKey: string }>;
+  /** methods that register a callback in the CALLER's own process (a function never crosses a wire): the remote client answers them with a local no-op instead of a typed 501 */
+  localNoop?: readonly string[];
 }
 const digest = (v: unknown): string => createHash('sha256').update(JSON.stringify(v ?? null)).digest('hex').slice(0, 40);
 /** Marketplace handle keys that are intentionally NOT exposed over a wire: they take a callback or are a plain function, so the provider keeps a local no-op or default. */
@@ -67,7 +69,7 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   availability: { zone: 'MARKETPLACE', read: ['publicDecision', 'assertBookingOpen'], command: [] },
   passportLaunch: { zone: 'MARKETPLACE', read: ['assertAllowed'], command: [] },
   trust: { zone: 'MARKETPLACE', read: [], command: ['complain'], wire: { complain: ([sub, input]) => ({ args: [sub, input], businessKey: `trust-complain:${digest([sub, input])}` }) } },
-  feedback: { zone: 'MARKETPLACE', read: ['receivedFor'], command: ['replyFor'], wire: { replyFor: ([type, ref, id, ...rest]) => ({ args: [type, ref, id, ...rest], businessKey: `feedback-reply:${String(type)}:${String(ref)}:${String(id)}:${digest(rest)}` }) } },
+  feedback: { zone: 'MARKETPLACE', read: ['receivedFor'], command: ['replyFor'], localNoop: ['registerGuard'], wire: { replyFor: ([type, ref, id, ...rest]) => ({ args: [type, ref, id, ...rest], businessKey: `feedback-reply:${String(type)}:${String(ref)}:${String(id)}:${digest(rest)}` }) } },
   records: { zone: 'MARKETPLACE', read: [], command: ['upload'], wire: { upload: ([sub, doc]) => ({ args: [sub, doc], businessKey: `records-upload:${digest([sub, doc])}` }) } },
   configReaders: { zone: 'MARKETPLACE', read: [], command: ['record'], bestEffort: ['record'], wire: { record: ([source, update]) => ({ args: [source, update], businessKey: `config-record:${digest([source, update])}` }) } },
   // Read handle of the versioned config engine (VERSIONED_CONFIG is the same symbol): the pay control plane resolves its config from the marketplace. Drafts, approvals and activation stay marketplace-only.
