@@ -263,7 +263,7 @@ export class ControlCenterCommercialManagementService {
 
     if (include('CLINIC')) {
       try {
-        const clinic = await this.sitePlans.call<{ plans: unknown[]; markets: unknown[] }>('GET', '/plans');
+        const clinic = (await this.sitePlans.clinicPlans()) as { plans: unknown[]; markets: unknown[] };
         out.clinic = { product: 'CLINIC', status: 'OK', plans: clinic.plans, markets: clinic.markets };
       } catch (e) {
         out.clinic = { product: 'CLINIC', status: 'UNAVAILABLE', code: e instanceof ApiError ? e.code : 'CLINIC_UNAVAILABLE', plans: [] };
@@ -318,7 +318,7 @@ export class ControlCenterCommercialManagementService {
       return residualUnavailable(parsed.product, 'configureEntitlements', 'Entitlement matrices for this vertical are product-owned; no signed write door.');
     }
     try {
-      const clinic = await this.sitePlans.call<{ plans: Array<{ id: string; key: string; entitlements?: unknown }> }>('GET', '/plans');
+      const clinic = (await this.sitePlans.clinicPlans()) as { plans: Array<{ id: string; key: string; entitlements?: unknown }> };
       const plans = q.planRef ? clinic.plans.filter((p) => p.id === q.planRef || p.key === q.planRef) : clinic.plans;
       return {
         product: 'CLINIC',
