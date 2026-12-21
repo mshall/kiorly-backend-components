@@ -12,7 +12,17 @@
   "product-plans/product-plans.client.ts",
   "product-plans/product-plans.client.unit.spec.ts",
   "product-plans/product-plans.module.ts",
-  "product-plans/product-plans-public.ts"
+  "product-plans/product-plans-public.ts",
+  "site-plans-lib/money.ts",
+  "site-plans-lib/plural.ts",
+  "site-plans-lib/offers.ts",
+  "site-plans-lib/price-input.ts",
+  "site-plans-lib/price-checks.ts",
+  "site-plans-lib/commercial-selection.ts",
+  "site-plans-lib/site-plans.catalog.ts",
+  "site-plans-lib/price-checks.unit.spec.ts",
+  "site-plans-lib/plan-inputs.ts",
+  "site-plans-lib/site-plans-lib-public.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
