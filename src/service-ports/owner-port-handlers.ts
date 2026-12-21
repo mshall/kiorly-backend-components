@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { MARKETPLACE_OWNED_ACCESS, MARKETPLACE_OWNED_READS, PROVIDER_OWNED_ACCESS, PROVIDER_OWNED_READS, READ_OPS } from '../common/ports/owner-reads.port';
 import { SVC, type ServiceKey } from '../common/ports/service-handles';
+import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import { PortError, type PortName } from './port-contract';
 import { isPortServed } from './port-config';
@@ -68,7 +69,11 @@ export class OwnerPortHandlers implements OnModuleInit {
             if (!ex || ex.zone !== zone || !ex[kind].includes(method)) throw refuse(`${key}.${method}`);
             if (!Array.isArray(i.args)) throw new PortError(400, 'INVALID_INPUT', 'args must be an array');
             const target = this.resolve<Record<string, (...a: unknown[]) => Promise<unknown>>>(ex.token ?? SVC[key as ServiceKey]);
-            const out = await target[method](...(decodeWire(i.args) as unknown[]));
+            const args = decodeWire(i.args) as unknown[];
+            // an owner method that takes the caller's transaction first (catalogue `tx`): it runs in the OWNER's own transaction on the owner's database
+            const out = ex.tx?.includes(method)
+              ? await this.moduleRef.get(PrismaService, { strict: false }).$transaction((tx: unknown) => target[method](tx, ...args), { timeout: 30_000, maxWait: 10_000 })
+              : await target[method](...args);
             return encodeWire(out === undefined ? null : out); // a void method (assertBookingOpen, replyFor, upload, anonymizeFor ...) answers null: the client rejects an absent result
           }));
         }
