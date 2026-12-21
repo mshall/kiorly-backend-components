@@ -1,6 +1,7 @@
 import { BOOKING_EVENT_READS, MARKETPLACE_OWNED_ACCESS_OPS, MARKETPLACE_OWNED_DELEGATES, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS_OPS, PROVIDER_OWNED_DELEGATES, READ_OPS } from '../common/ports/owner-reads.port';
 import type { ZoneReadModel } from '../prisma/zone-reads';
 import type { OwnerTokenPortName } from './port-contract';
+import type { IdempotencyOptions } from './idempotent-exec';
 
 export type OwnerZone = 'PROVIDER' | 'MARKETPLACE';
 export const zoneSlug = (z: OwnerZone) => z.toLowerCase() as 'provider' | 'marketplace';
@@ -36,7 +37,11 @@ export const ACCESS_OPS: Record<OwnerZone, Record<string, readonly string[]>> = 
  * adding it here with the owner. `read` methods are safe to repeat; `command` methods change state and need an idempotency key (generated per logical call).
  * The first batch exposes read methods only (the catalogue and booking lookups the marketplace uses); commands stay on the booking/pay/notify ports.
  */
-export interface HandleExposure { zone: OwnerZone; read: readonly string[]; command: readonly string[] }
+export interface HandleExposure {
+  zone: OwnerZone; read: readonly string[]; command: readonly string[];
+  /** per command method: how its idempotent answer is stored (a one-time secret stays out of the stored copy, see IdempotencyOptions) */
+  idempotency?: Record<string, IdempotencyOptions>;
+}
 export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Stage 1 of the provider removal (docs/PROVIDER_PORTS_WIRE_CONTRACT.md): read methods the marketplace and shared zones call. Commands (track, updateRating, recordFromReview) follow in stage 2.
   catalog: { zone: 'PROVIDER', read: ['getRow', 'search', 'slots', 'careTypeEnabled'], command: [] },

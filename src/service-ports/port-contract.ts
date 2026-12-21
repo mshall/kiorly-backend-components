@@ -17,6 +17,8 @@ export interface OpDef {
   timeoutMs: number;
   /** mutating op whose effect may be delivered later: on an unavailable peer the call is queued in the outbox and retried with the SAME key */
   durable?: boolean;
+  /** per-call storage rules of the idempotent answer (e.g. keep a one-time secret out of the stored copy); input is the decoded request body */
+  idempotency?: (input: any) => import('./idempotent-exec').IdempotencyOptions | undefined;
 }
 export interface PortDef { name: PortName; callee: CalleeZone; description: string; ops: Record<string, OpDef> }
 

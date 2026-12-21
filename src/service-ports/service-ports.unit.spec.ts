@@ -2,7 +2,7 @@ import { CircuitBreaker } from './circuit-breaker';
 import { PortError, PortUnavailableError } from './port-contract';
 import { PORT_DEFS } from './port-definitions';
 import { isPortRemote, isPortServed, portSecrets } from './port-config';
-import { execIdempotent } from './idempotent-exec';
+import { execIdempotent, IDEMPOTENCY_TTL_MS } from './idempotent-exec';
 import { HttpPortTransport } from './http-port-transport';
 import { MemoryPortStateStore } from './port-state-store';
 import { bodyHash, signPortRequest, verifyPortRequest } from './port-signing';
@@ -129,5 +129,26 @@ describe('http transport', () => {
     await expect(t.call(PORT_DEFS.booking, 'quote', {})).rejects.toBeInstanceOf(PortUnavailableError);
     await expect(t.call(PORT_DEFS.booking, 'quote', {})).rejects.toMatchObject({ code: 'PORT_CIRCUIT_OPEN' });
     expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('redactStored keeps a one-time secret out of the stored copy; the first call answers it, a replay answers the redacted shape', async () => {
+    const store = new MemoryPortStateStore();
+    const run = async () => ({ id: 'enr_1', code: 'SECRET-CODE', shownOnce: true });
+    const opts = { redactStored: (b: any) => ({ ...b, code: null, shownOnce: false }), replayBody: (s: any) => ({ ...s, replayed: true }), ttlMs: 60_000 };
+    const first = await execIdempotent(store, 's', 'enrol:1', 'h', run, opts);
+    expect(first).toMatchObject({ replayed: false, body: { code: 'SECRET-CODE', shownOnce: true } });
+    expect(JSON.stringify(await store.read('idem:s:enrol:1'))).not.toContain('SECRET-CODE');
+    expect(await execIdempotent(store, 's', 'enrol:1', 'h', run, opts)).toMatchObject({ replayed: true, body: { id: 'enr_1', code: null, shownOnce: false, replayed: true } });
+  });
+
+  it('the stored copy never outlives the cap: ttlMs is clamped to the 24 h default and to at least 1 s', async () => {
+    let now = 0; const store = new MemoryPortStateStore(() => now);
+    await execIdempotent(store, 's', 'short', 'h', async () => ({ ok: 1 }), { ttlMs: 5_000 });
+    await execIdempotent(store, 's', 'long', 'h', async () => ({ ok: 1 }), { ttlMs: 10 * IDEMPOTENCY_TTL_MS });
+    now = 6_000;
+    expect(await store.read('idem:s:short')).toBeUndefined();
+    expect(await store.read('idem:s:long')).toBeDefined();
+    now = IDEMPOTENCY_TTL_MS + 1;
+    expect(await store.read('idem:s:long')).toBeUndefined();
   });
 });

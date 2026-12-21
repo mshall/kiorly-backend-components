@@ -51,7 +51,7 @@ export class PortClients implements OnModuleInit {
     if (opDef.mutating && !opts.idempotencyKey) throw new PortError(400, 'IDEMPOTENCY_KEY_REQUIRED', `${port}.${op} is state-changing`);
     if (!isPortRemote(port, this.env)) {
       const body = JSON.stringify(wire(input ?? {}));
-      const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? opts.idempotencyKey : undefined, bodyHash(body), async () => this.registry.get(port, op)(JSON.parse(body), { port, op, idempotencyKey: opts.idempotencyKey, remote: false }));
+      const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? opts.idempotencyKey : undefined, bodyHash(body), async () => this.registry.get(port, op)(JSON.parse(body), { port, op, idempotencyKey: opts.idempotencyKey, remote: false }), opDef.idempotency?.(JSON.parse(body)));
       return r.body;
     }
     try {

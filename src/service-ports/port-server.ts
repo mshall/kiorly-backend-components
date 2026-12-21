@@ -34,7 +34,7 @@ export class PortServerController {
     let input: unknown;
     try { input = raw ? JSON.parse(raw) : {}; } catch { return send(400, { code: 'BAD_JSON' }); }
     try {
-      const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? key : undefined, bodyHash(raw), async () => this.registry.get(port as PortName, op)(input, { port: port as PortName, op, idempotencyKey: key, remote: true }));
+      const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? key : undefined, bodyHash(raw), async () => this.registry.get(port as PortName, op)(input, { port: port as PortName, op, idempotencyKey: key, remote: true }), opDef.idempotency?.(input));
       res.setHeader('x-idempotent-replay', r.replayed ? 'true' : 'false');
       return send(200, { result: wire(r.body) });
     } catch (e) {

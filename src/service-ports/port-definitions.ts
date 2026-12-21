@@ -1,4 +1,5 @@
 import { READ_OPS } from '../common/ports/owner-reads.port';
+import { SERVICE_HANDLE_EXPOSURE } from './owner-port-catalogue';
 import type { OpDef, OwnerTokenPortName, PortDef, PortName } from './port-contract';
 
 /** The first batch of ports of design section 5. Timeouts are the HTTP adapter's; reads are not mutating, so they need no idempotency key. */
@@ -40,7 +41,7 @@ export const PORT_DEFS = {
 
 const ownerReadOps = { zoneRead: { mutating: false, timeoutMs: 5000 }, ownedRead: { mutating: false, timeoutMs: 5000 }, accessRead: { mutating: false, timeoutMs: 5000 } };
 const ownerWriteOps = { accessWrite: { mutating: true, timeoutMs: 8000 } };
-const handleOps = { read: { mutating: false, timeoutMs: 5000 }, command: { mutating: true, timeoutMs: 10000 } };
+const handleOps = { read: { mutating: false, timeoutMs: 5000 }, command: { mutating: true, timeoutMs: 10000, idempotency: (i: { key?: string; method?: string }) => (i?.key && i?.method ? SERVICE_HANDLE_EXPOSURE[i.key]?.idempotency?.[i.method] : undefined) } satisfies OpDef };
 const ownerPorts = (zone: 'PROVIDER' | 'MARKETPLACE'): Record<string, PortDef> => {
   const z = zone.toLowerCase();
   return {
