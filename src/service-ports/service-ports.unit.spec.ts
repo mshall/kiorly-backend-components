@@ -5,6 +5,7 @@ import { isPortRemote, isPortServed, portSecrets } from './port-config';
 import { execIdempotent, IDEMPOTENCY_TTL_MS } from './idempotent-exec';
 import { HttpPortTransport } from './http-port-transport';
 import { MemoryPortStateStore } from './port-state-store';
+import { SERVICE_HANDLE_EXPOSURE } from './owner-port-catalogue';
 import { bodyHash, signPortRequest, verifyPortRequest } from './port-signing';
 
 const SECRET = 'unit-test-pair-secret-0123456789abcdef-xyz';
@@ -139,6 +140,26 @@ describe('http transport', () => {
     expect(first).toMatchObject({ replayed: false, body: { code: 'SECRET-CODE', shownOnce: true } });
     expect(JSON.stringify(await store.read('idem:s:enrol:1'))).not.toContain('SECRET-CODE');
     expect(await execIdempotent(store, 's', 'enrol:1', 'h', run, opts)).toMatchObject({ replayed: true, body: { id: 'enr_1', code: null, shownOnce: false, replayed: true } });
+  });
+
+  it('partnerEnrolment.create is exposed as a strict command whose one-time code never reaches the stored copy', async () => {
+    const ex = SERVICE_HANDLE_EXPOSURE.partnerEnrolment;
+    expect(ex).toMatchObject({ zone: 'PROVIDER', read: [], command: ['create'] });
+    expect(ex.bestEffort).toBeUndefined();
+    const opts = ex.idempotency!.create;
+    const store = new MemoryPortStateStore();
+    const run = async () => ({ id: 'enr_1', code: 'SECRET-CODE', shownOnce: true });
+    const first = await execIdempotent(store, 's', 'enrol:lead_1', 'h', run, opts);
+    expect(first.body).toMatchObject({ code: 'SECRET-CODE', shownOnce: true });
+    expect(JSON.stringify(await store.read('idem:s:enrol:lead_1'))).not.toContain('SECRET-CODE');
+    expect((await execIdempotent(store, 's', 'enrol:lead_1', 'h', run, opts)).body).toMatchObject({ id: 'enr_1', code: null, shownOnce: false, replayed: true });
+  });
+
+  it('partnerEnrolment.create wire: drops the caller db, strips idempotencyKey from the arguments and uses it as the business key; a call without one is refused', () => {
+    const w = SERVICE_HANDLE_EXPOSURE.partnerEnrolment.wire!.create;
+    const db = { tx: true };
+    expect(w(['actor', { kind: 'CLINIC', label: 'Lab One', idempotencyKey: 'enrol:req_1:first' }, db])).toEqual({ args: ['actor', { kind: 'CLINIC', label: 'Lab One' }], businessKey: 'enrol:req_1:first' });
+    expect(() => w(['actor', { kind: 'CLINIC', label: 'Lab One' }, db])).toThrow(/idempotencyKey/);
   });
 
   it('the stored copy never outlives the cap: ttlMs is clamped to the 24 h default and to at least 1 s', async () => {

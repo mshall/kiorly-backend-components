@@ -239,7 +239,8 @@ export function remoteServiceHandle(remote: OwnerPortRemote, key: string): objec
       if (ex.command.includes(method)) {
         const best = ex.bestEffort?.includes(method) === true;
         return async (...args: unknown[]) => {
-          try { return await remote.call(handlePort(ex.zone), 'command', { key, method, args: encodeWire(args) }, `handle:${key}.${method}:${randomUUID()}`); } catch (e) {
+          const w = ex.wire?.[method]?.(args);
+          try { return await remote.call(handlePort(ex.zone), 'command', { key, method, args: encodeWire(w?.args ?? args) }, w ? `handle:${key}.${method}:${w.businessKey}` : `handle:${key}.${method}:${randomUUID()}`); } catch (e) {
             if (!best) throw e;
             log.warn(`${key}.${method} not delivered to the owning service (best effort, caller continues): ${(e as { message?: string })?.message ?? e}`);
             return undefined;
