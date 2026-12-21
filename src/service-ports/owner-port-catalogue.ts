@@ -51,7 +51,8 @@ export interface HandleExposure {
 }
 export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Stage 1 of the provider removal (docs/PROVIDER_PORTS_WIRE_CONTRACT.md): read methods the marketplace and shared zones call. Commands (track, updateRating, recordFromReview) follow in stage 2.
-  catalog: { zone: 'PROVIDER', read: ['getRow', 'search', 'slots', 'careTypeEnabled'], command: ['track', 'updateRating'], bestEffort: ['track', 'updateRating'] },
+  // OPS_CATALOG (opsList, syncOnce, homeGateMetric) is the same owner service seen through the ops token: reads here, syncOnce a strict command with a key per call.
+  catalog: { zone: 'PROVIDER', read: ['getRow', 'search', 'slots', 'careTypeEnabled', 'opsList', 'homeGateMetric'], command: ['track', 'updateRating', 'syncOnce'], bestEffort: ['track', 'updateRating'] },
   surveys: { zone: 'PROVIDER', read: ['verify', 'displayName'], command: ['recordFromReview'] },
   waitlist: { zone: 'PROVIDER', read: [], command: ['join'] },
   // LAB_CLINIC_RELAY (the diagnostics webhook routes call it): forwardToClinic is keyed by the event id; without one the key is per call (never a hash that could replay two distinct events).
@@ -67,7 +68,8 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
     },
   },
   pharmacy: { zone: 'PROVIDER', read: ['pharmacies', 'erxHandoffState'], command: [] },
-  booking: { zone: 'PROVIDER', read: ['list', 'get', 'byId'], command: [] },
+  // OPS_BOOKINGS (opsList, opsTimeline, liquidity, reconcileNightly): reads, plus the nightly reconcile as a strict command with a key per call (a manual re-run the same day must run again).
+  booking: { zone: 'PROVIDER', read: ['list', 'get', 'byId', 'opsList', 'opsTimeline', 'liquidity'], command: ['reconcileNightly'] },
   // Stage 3 intent 2 (docs/PROVIDER_INTENTS_CONTRACT.md): the registry methods that took the caller's transaction run in the PROVIDER's own transaction. Commands are strict (never best effort).
   // The caller side is `remoteProviderRegistry` (drops `db`, sends { sub, roles }, business idempotency key); the provider binds SVC.providerRegistry to a db-free adapter.
   // Stage 4 (site plans, docs/PROVIDER_PORTS_WIRE_CONTRACT.md): the control-centre commercial screens call the plan owner. The sync helpers (SVC.commercial, SVC.planInputs) are library code, see site-plans-lib.

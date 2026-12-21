@@ -221,6 +221,16 @@ describe('http transport', () => {
     expect(() => lab.wire!.notePerformingLab(['o1', ''])).toThrow(/performingLabId/);
   });
 
+  it('ops tokens: OPS_BOOKINGS and OPS_CATALOG methods are exposed on the booking and catalog handles, writes are strict', () => {
+    const e = SERVICE_HANDLE_EXPOSURE;
+    expect(e.booking.read).toEqual(expect.arrayContaining(['opsList', 'opsTimeline', 'liquidity']));
+    expect(e.booking.command).toEqual(['reconcileNightly']);
+    expect(e.catalog.read).toEqual(expect.arrayContaining(['opsList', 'homeGateMetric']));
+    expect(e.catalog.command).toEqual(expect.arrayContaining(['syncOnce']));
+    expect(e.catalog.bestEffort).toEqual(['track', 'updateRating']); // syncOnce is NOT best effort
+    expect(e.booking.bestEffort).toBeUndefined();
+  });
+
   it('the stored copy never outlives the cap: ttlMs is clamped to the 24 h default and to at least 1 s', async () => {
     let now = 0; const store = new MemoryPortStateStore(() => now);
     await execIdempotent(store, 's', 'short', 'h', async () => ({ ok: 1 }), { ttlMs: 5_000 });

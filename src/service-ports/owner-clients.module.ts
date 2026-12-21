@@ -2,6 +2,7 @@ import { DynamicModule, Global, Inject, Module, OnModuleInit, Optional, type Pro
 import { BOOKING_EVENT_READS, BOOKING_INTENT_READS, BOOKING_INTENT_TX, MARKETPLACE_OWNED_ACCESS, MARKETPLACE_OWNED_READS, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS, PROVIDER_OWNED_READS } from '../common/ports/owner-reads.port';
 import { SVC, type ServiceKey } from '../common/ports/service-handles';
 import { LAB_CLINIC_RELAY } from '../common/ports/lab-clinic-relay.port';
+import { OPS_BOOKINGS, OPS_CATALOG } from '../common/ports/ops-zone.port';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads, type ZoneReadModel } from '../prisma/zone-reads';
 import { HttpPortTransport } from './http-port-transport';
@@ -45,7 +46,12 @@ export class OwnerClientsModule implements OnModuleInit {
     }
     for (const [key, ex] of Object.entries(SERVICE_HANDLE_EXPOSURE)) if (remoteOn(`service-handle-${zoneSlug(ex.zone)}`)) bind(SVC[key as ServiceKey], (r) => remoteServiceHandle(r, key));
     // LAB_CLINIC_RELAY is the same owner's lab handle seen through its own token: the two relay commands are exposed on the lab handle (keys in the catalogue).
-    if (remoteOn('service-handle-provider')) bind(LAB_CLINIC_RELAY, (r) => remoteServiceHandle(r, 'lab'));
+    if (remoteOn('service-handle-provider')) {
+      bind(LAB_CLINIC_RELAY, (r) => remoteServiceHandle(r, 'lab'));
+      // The ops control centre reaches the booking core and the catalogue through the ops tokens; remotely they are the same owner handles (OPS_TRUST belongs to the marketplace, OPS_CLINIC_CIRCUITS is the shared KiorlyModule).
+      bind(OPS_BOOKINGS, (r) => remoteServiceHandle(r, 'booking'));
+      bind(OPS_CATALOG, (r) => remoteServiceHandle(r, 'catalog'));
+    }
     // DS-5c: the three single-token owner ports switch independently (each has its own REMOTE flag, default OFF = the local binding stays in use).
     if (remoteOn('owner-booking-event-reads')) bind(BOOKING_EVENT_READS, (r) => remoteBookingEventReads(r));
     if (remoteOn('owner-booking-intent-reads')) bind(BOOKING_INTENT_READS, (r) => remoteBookingIntentReads(r));
