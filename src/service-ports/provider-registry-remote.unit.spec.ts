@@ -34,10 +34,13 @@ describe('remoteProviderRegistry (intent 2, caller side)', () => {
     expect(JSON.stringify(calls[2])).not.toContain('must not cross');
   });
 
-  it('commands carry a business key: the same logical call has the same key, another call another key', async () => {
-    await reg.setStatus(u, 'facility', 'f1', 'VERIFIED', 'r'); await reg.setStatus(u, 'facility', 'f1', 'VERIFIED', 'r'); await reg.setStatus(u, 'facility', 'f2', 'VERIFIED', 'r');
+  it('create-like commands replay by a business hash; state changes that can repeat use a key per logical call', async () => {
+    await reg.registerFacility(u, { market: 'EG' }); await reg.registerFacility(u, { market: 'EG' }); await reg.registerFacility(u, { market: 'AE' });
     expect(calls[0].key).toBe(calls[1].key);
     expect(calls[0].key).not.toBe(calls[2].key);
-    expect(calls[0].key).toMatch(/^registry:setStatus:[0-9a-f]{40}$/);
+    expect(calls[0].key).toMatch(/^registry:registerFacility:[0-9a-f]{40}$/);
+    calls.length = 0;
+    await reg.setStatus(u, 'facility', 'f1', 'VERIFIED', 'r'); await reg.setStatus(u, 'facility', 'f1', 'VERIFIED', 'r');
+    expect(calls[0].key).not.toBe(calls[1].key); // VERIFIED, SUSPENDED, VERIFIED again must execute each time
   });
 });
