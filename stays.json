@@ -1,0 +1,34 @@
+{
+ "_doc": "Subtrees of SHARED directories that do not move because they import a marketplace module. Each is a boundary defect to fix at its owner; the entry names why.",
+ "subtrees": [
+  "ai-gateway/"
+ ],
+ "why": {
+  "ai-gateway/": "ai-gateway/assistant/assistant.growth-bridge dynamically imports the marketplace growth barrel, and ai-gateway-public re-exports the assistant"
+ },
+ "specs": [
+  "auth/ops-path-workspace-drift.unit.spec.ts",
+  "auth/workspace-isolation-matrix.unit.spec.ts",
+  "common/env-template.unit.spec.ts",
+  "common/host-literals.unit.spec.ts",
+  "common/hosts.unit.spec.ts",
+  "common/lint-hosts.unit.spec.ts",
+  "control-plane/flag-governance.unit.spec.ts",
+  "control-plane/gate-catalogue.unit.spec.ts",
+  "market/no-market-literals.unit.spec.ts",
+  "ops/admin-operation-inventory-enforcement.unit.spec.ts",
+  "ops/admin-operation-inventory.unit.spec.ts",
+  "ops/control-center-ao.unit.spec.ts",
+  "ops/control-center-final-gap03-fitness.unit.spec.ts",
+  "ops/control-center-provider-revenue-locales.unit.spec.ts",
+  "ops/control-center-r11-02-fitness.unit.spec.ts",
+  "passport-v2-g1/certification/certification.unit.spec.ts",
+  "prisma/data-split/data-split-backfill.unit.spec.ts",
+  "prisma/data-split/data-split-gate.unit.spec.ts",
+  "reference-catalogue/loinc-helper.unit.spec.ts",
+  "reference-catalogue/reference-catalogue.unit.spec.ts",
+  "service-ports/owner-callsites.unit.spec.ts",
+  "service-ports/owner-ports.unit.spec.ts"
+ ],
+ "specsWhy": "These specs read the consumer repository (boundaries/, Docs/, env templates, scripts/, sibling zones' sources, migrations) and therefore guard the consumer, not the package. They stay with the repository whose files they read; the marketplace keeps running them against its tree."
+}

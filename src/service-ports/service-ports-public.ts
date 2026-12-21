@@ -1,0 +1,18 @@
+export { ServicePortsModule } from './service-ports.module';
+export { PortClients, type PortClient, type CallOptions } from './port-clients';
+export { PortRegistry } from './port-registry';
+export { PORT_DEFS, PORT_NAMES } from './port-definitions';
+export { PortError, PortUnavailableError, PortNotWiredError, PORT_PATH_PREFIX, portPath, wire, type PortName, type PortDef, type OpDef, type PortHandler } from './port-contract';
+export { isPortRemote, isPortServed, portTransportMode, assertPortTransportConfig, type PortTransportMode } from './port-config';
+export { OwnerClientsModule } from './owner-clients.module';
+export { OwnerPortRemote, remoteZoneReader, remoteOwnedReads, remoteAccess, remoteServiceHandle, remoteBookingEventReads, remoteProviderDirectoryReads, remoteProviderIndexWrites, ownerPortHttpError, ownerAccessCompensationRunner } from './owner-port-clients';
+export { OwnerPortHandlers } from './owner-port-handlers';
+export { OWNER_ACCESS_FLOW, OwnerAccessFlow, runOwnerAccessFlow, runOwnerAccessTx, ownerAccessScope, type OwnerAccessScope } from './owner-access-flow';
+export { OwnerAccessOutbox, OWNER_ACCESS_INTENT_MAX_ATTEMPTS, OWNER_ACCESS_INTENT_GRACE_MS, type OwnerAccessCompensationRunner, type OwnerAccessCompensationStep, type OwnerAccessIntentPrisma, type OwnerAccessIntentRecord, type OwnerAccessIntentRow } from './owner-access-outbox';
+export { encodeWire, decodeWire } from './port-wire-codec';
+export { HttpPortTransport } from './http-port-transport';
+export { MemoryPortStateStore, KvPortStateStore, PortStateStore } from './port-state-store';
+export { CircuitBreaker } from './circuit-breaker';
+export { signPortRequest, verifyPortRequest } from './port-signing';
+export { execIdempotent } from './idempotent-exec';
+export { PortServerController } from './port-server';

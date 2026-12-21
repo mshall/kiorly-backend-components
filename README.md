@@ -11,6 +11,9 @@ Anything needed in more than one place is written **once here** and consumed by 
 - **Quality gates in CI:** typecheck, unit tests, public-API check, naming gate (Kiorly names only), gitleaks, no duplicate of any file in a consumer.
 - **Public repository:** no secrets, no real data, no licensed third-party assets (licensed templates live in the private kiorly-premium-components repo), no private findings.
 
+## Status
+`@kiorly/platform` 0.1.0 holds the SHARED zone of the Kiorly API (962 files moved from the marketplace at one pinned commit, see `moved.json`). Build and prove locally: `npm run setup`, `npm run typecheck`, `npm run test:unit`, `node tools/pack-vendor.mjs`, `DATABASE_URL=... node tools/boot-proof.mjs`. How to extend: `docs/EXTENDING.md`.
+
 Scope: backend code needed by more than one service. Service-specific code stays in its own service repo. Contracts stay in kiorly-contracts.
 
 ## Contributing

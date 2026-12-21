@@ -1,0 +1,40 @@
+/**
+ * Service handles (boundary rules R1/R3, Docs/SERVICE_SEPARATION_DESIGN.md): a consumer in another zone injects a service by TOKEN and sees it through the type
+ * `ServiceHandles[key]`, instead of importing the owner's class. The owning module augments the interface with its own class type and binds the token, so the
+ * consumer never imports the owner. When zones become separate services the owner's binding is replaced by a client of the same shape.
+ * Type-only leaf: declaration merging happens in the owner's module file.
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface ServiceHandles {
+  /** Extension point: handles owned by a consumer module are added by declaration merging in that module. Shared code that still reads a handle declared elsewhere (ops, pay, relationships: 9 keys) sees it untyped until the owner moves its interface here. */
+  [handle: string]: any;
+}
+
+export const SVC = {
+  booking: Symbol('SVC_BOOKING'),
+  catalog: Symbol('SVC_CATALOG'),
+  waitlist: Symbol('SVC_WAITLIST'),
+  availability: Symbol('SVC_AVAILABILITY'),
+  passportLaunch: Symbol('SVC_PASSPORT_LAUNCH'),
+  lab: Symbol('SVC_LAB'),
+  labClient: Symbol('SVC_LAB_CLIENT'),
+  trust: Symbol('SVC_TRUST'),
+  partnerEnrolment: Symbol('SVC_PARTNER_ENROLMENT'),
+  partnerOnboarding: Symbol('SVC_PARTNER_ONBOARDING'),
+  sitePlans: Symbol('SVC_SITE_PLANS'),
+  feedback: Symbol('SVC_FEEDBACK'),
+  surveys: Symbol('SVC_SURVEYS'),
+  surgicalCare: Symbol('SVC_SURGICAL_CARE'),
+  pharmacy: Symbol('SVC_PHARMACY'),
+  professionalCalendar: Symbol('SVC_PROFESSIONAL_CALENDAR'),
+  configReaders: Symbol('SVC_CONFIG_READERS'),
+  policyNow: Symbol('SVC_POLICY_NOW'),
+  commercial: Symbol('SVC_COMMERCIAL'),
+  planPriceProposals: Symbol('SVC_PLAN_PRICE_PROPOSALS'),
+  productPlans: Symbol('SVC_PRODUCT_PLANS'),
+  offers: Symbol('SVC_OFFERS'),
+  planInputs: Symbol('SVC_PLAN_INPUTS'),
+  fraudScorer: Symbol('FRAUD_SCORER'),
+  records: Symbol('SVC_RECORDS'),
+} as const;
+export type ServiceKey = keyof typeof SVC;

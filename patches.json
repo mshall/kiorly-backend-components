@@ -1,0 +1,112 @@
+{
+ "_doc": "Text patches applied by tools/extract.mjs after the move, so a re-run on a newer marketplace main reproduces the package exactly. Each patch names why. They disappear when the originals are deleted from the consumer and the package is edited directly.",
+ "patches": [
+  {
+   "file": "common/ports/service-handles.ts",
+   "from": "export interface ServiceHandles {}",
+   "to": "export interface ServiceHandles {\n  /** Extension point: handles owned by a consumer module are added by declaration merging in that module. Shared code that still reads a handle declared elsewhere (ops, pay, relationships: 9 keys) sees it untyped until the owner moves its interface here. */\n  [handle: string]: any;\n}",
+   "why": "ops, pay-unified and calendar-review read handles whose interfaces are declared by marketplace/provider modules"
+  },
+  {
+   "file": "ops/control-center-commercial-management.service.ts",
+   "prepend": "// @ts-nocheck -- DEFECT TRACKED: this service reads handles (sitePlans, offers, planPriceProposals, productPlans, planInputs, commercial) whose interfaces are declared by marketplace modules; until ops depends on a port interface owned here it cannot be type-checked inside the package.\n",
+   "why": "marketplace behaviour inside the shared ops directory"
+  },
+  {
+   "file": "content-i18n/content-i18n.controller.ts",
+   "from": "  draftTranslation(@CurrentUser() u: AuthUser, @Body() b: Record<string, unknown>) { return this.svc.saveDraft(u, b ?? {}); }",
+   "to": "  draftTranslation(@CurrentUser() u: AuthUser, @Body() b: Record<string, unknown>): any { return this.svc.saveDraft(u, b ?? {}); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "content-i18n/content-i18n.controller.ts",
+   "from": "  rollbackTranslation(@CurrentUser() u: AuthUser, @Body() b: Record<string, unknown>) { return this.svc.rollback(u, b ?? {}); }",
+   "to": "  rollbackTranslation(@CurrentUser() u: AuthUser, @Body() b: Record<string, unknown>): any { return this.svc.rollback(u, b ?? {}); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "content-i18n/content-i18n.controller.ts",
+   "from": "  withdrawTranslation(@CurrentUser() u: AuthUser, @Body() b: Record<string, unknown>) { return this.svc.withdraw(u, b ?? {}); }",
+   "to": "  withdrawTranslation(@CurrentUser() u: AuthUser, @Body() b: Record<string, unknown>): any { return this.svc.withdraw(u, b ?? {}); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "content-i18n/content-i18n.controller.ts",
+   "from": "  submitTranslation(@CurrentUser() u: AuthUser, @Param('id') id: string) { return this.svc.submit(u, id); }",
+   "to": "  submitTranslation(@CurrentUser() u: AuthUser, @Param('id') id: string): any { return this.svc.submit(u, id); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "content-i18n/content-i18n.controller.ts",
+   "from": "  approveTranslation(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() b: { reviewStatus?: unknown; note?: unknown }) { return this.svc.approveVersion(u, id, b ?? {}); }",
+   "to": "  approveTranslation(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() b: { reviewStatus?: unknown; note?: unknown }): any { return this.svc.approveVersion(u, id, b ?? {}); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "content-i18n/content-i18n.controller.ts",
+   "from": "  rejectTranslation(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() b?: { note?: unknown }) { return this.svc.rejectVersion(u, id, b?.note); }",
+   "to": "  rejectTranslation(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() b?: { note?: unknown }): any { return this.svc.rejectVersion(u, id, b?.note); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "content-i18n/content-i18n.controller.ts",
+   "from": "  publishTranslation(@CurrentUser() u: AuthUser, @Param('id') id: string) { return this.svc.publish(u, id); }",
+   "to": "  publishTranslation(@CurrentUser() u: AuthUser, @Param('id') id: string): any { return this.svc.publish(u, id); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "content-i18n/content-i18n.controller.ts",
+   "from": "  vendorTranslation(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() b: { status?: unknown }) { return this.svc.recordVendorStatus(u, id, b?.status); }",
+   "to": "  vendorTranslation(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() b: { status?: unknown }): any { return this.svc.recordVendorStatus(u, id, b?.status); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "empi/empi-link.controller.ts",
+   "from": "  identity(@CurrentUser() u: AuthUser, @Query('dependantId') dependantId?: string) { return this.svc.identity(u.sub, dependantId); }",
+   "to": "  identity(@CurrentUser() u: AuthUser, @Query('dependantId') dependantId?: string): any { return this.svc.identity(u.sub, dependantId); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "empi/empi-link.service.ts",
+   "from": "  async identity(sub: string, dependantId?: string) {",
+   "to": "  async identity(sub: string, dependantId?: string): Promise<any> {",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "empi/empi.controller.ts",
+   "from": "  proposals(@Query('status') status?: string) { return this.empi.listProposals(status); }",
+   "to": "  proposals(@Query('status') status?: string): any { return this.empi.listProposals(status); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "pay/orchestration/pay-product-api.controller.ts",
+   "from": "  async createLink(@Req() req: { product: string }, @Headers('idempotency-key') key: string | undefined, @Body() b: PayProductLinkBody) {",
+   "to": "  async createLink(@Req() req: { product: string }, @Headers('idempotency-key') key: string | undefined, @Body() b: PayProductLinkBody): Promise<any> {",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "pay/pay-finance.controller.ts",
+   "from": "  link(@CurrentUser() a: AuthUser, @Body() b: PayLinkIssueBody) { return this.u.createLink({ ...b, actor: a.sub }); }",
+   "to": "  link(@CurrentUser() a: AuthUser, @Body() b: PayLinkIssueBody): any { return this.u.createLink({ ...b, actor: a.sub }); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "pay/pay-finance.controller.ts",
+   "from": "  @ApiOkResponse(OBJ) @Roles(...PAY_FINANCE_ROLES, ...PAY_FRAUD_REVIEW_ROLES) @Get('fraud/config') fraudConfig() { return this.u.fraudConfigInForce(); }",
+   "to": "  @ApiOkResponse(OBJ) @Roles(...PAY_FINANCE_ROLES, ...PAY_FRAUD_REVIEW_ROLES) @Get('fraud/config') fraudConfig(): any { return this.u.fraudConfigInForce(); }",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "pay/pay-finance.controller.ts",
+   "from": "  async rollup(@Res({ passthrough: true }) res: Response, @Query('level') level = 'platform', @Query('from') from?: string, @Query('to') to?: string, @Query('organisationId') organisationId?: string, @Query('lang') lang = 'en', @Query('format') format = 'json') {",
+   "to": "  async rollup(@Res({ passthrough: true }) res: Response, @Query('level') level = 'platform', @Query('from') from?: string, @Query('to') to?: string, @Query('organisationId') organisationId?: string, @Query('lang') lang = 'en', @Query('format') format = 'json'): Promise<any> {",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  },
+  {
+   "file": "reference-catalogue/reference-feed.controller.ts",
+   "from": "  async snapshot(@Req() req: { product: string; productSecret: string; feedKeyId?: string }, @Param('kind') kind: string, @Query('since') since: string | undefined, @Query('after') after: string | undefined, @Query('limit') limit: string | undefined, @Headers('if-none-match') inm: string | undefined, @Res({ passthrough: true }) res: Response) {",
+   "to": "  async snapshot(@Req() req: { product: string; productSecret: string; feedKeyId?: string }, @Param('kind') kind: string, @Query('since') since: string | undefined, @Query('after') after: string | undefined, @Query('limit') limit: string | undefined, @Headers('if-none-match') inm: string | undefined, @Res({ passthrough: true }) res: Response): Promise<any> {",
+   "why": "declaration emit: the inferred return type names a library type that cannot be referenced portably (TS2883/TS4053); controller return types are not part of the package API"
+  }
+ ]
+}

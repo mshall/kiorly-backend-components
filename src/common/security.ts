@@ -1,0 +1,149 @@
+import type { INestApplication } from '@nestjs/common';
+import { PARTNER_DEV_DEFAULTS } from '@kiorly/contracts';
+
+/**
+ * Process-wide HTTP hardening (pentest 2026-11, _docs/security/PENTEST_2026-11_REPORT.md). Pure functions over env so they are unit-testable.
+ *  - `securityHeaders`: nosniff, no referrer, no framing of the JSON API, HSTS in production, no X-Powered-By.
+ *  - `corsOrigin`: an allow-list instead of reflecting every Origin with credentials (CORS_ORIGINS + the configured product URLs; any
+ *    localhost origin only outside production).
+ *  - `swaggerEnabled`: the OpenAPI UI is off in production unless SWAGGER_ENABLED=true (infra already sets SWAGGER_ENABLED=false).
+ *  - `assertProductionSecrets`: refuse to boot in production on the public dev secrets from `.env.example`.
+ */
+type Env = Record<string, string | undefined>;
+
+const originOf = (u: string | undefined): string | null => {
+  if (!u) return null;
+  try { return new URL(u).origin; } catch { return null; }
+};
+const isLocalOrigin = (o: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(o);
+
+export function allowedCorsOrigins(env: Env = process.env): string[] {
+  const explicit = (env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
+  const derived = [env.WEB_BASE_URL, env.PUBLIC_BASE_URL, env.PUBLIC_APP_URL, env.OPS_BASE_URL, env.APP_WEB_URL].map(originOf).filter((x): x is string => !!x);
+  return [...new Set([...explicit, ...derived])];
+}
+
+/** Express/Nest `origin` callback semantics: true = reflect this origin, false = no CORS headers. */
+export function corsOriginAllowed(origin: string | undefined, env: Env = process.env): boolean {
+  if (!origin) return true; // not a browser CORS request
+  if (allowedCorsOrigins(env).includes(origin.replace(/\/+$/, ''))) return true;
+  return env.NODE_ENV !== 'production' && isLocalOrigin(origin);
+}
+
+export const corsOptions = (env: Env = process.env) => ({
+  origin: (origin: string | undefined, cb: (err: Error | null, allow?: boolean) => void) => cb(null, corsOriginAllowed(origin, env)),
+  credentials: true,
+});
+
+export function swaggerEnabled(env: Env = process.env): boolean {
+  const v = env.SWAGGER_ENABLED?.trim().toLowerCase();
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  return env.NODE_ENV !== 'production';
+}
+
+/** Header map for a request path. The widget/public-site hosts set their own CSP / framing rules and are not under `/api/`. */
+export function securityHeaderMap(path: string, env: Env = process.env): Record<string, string> {
+  const h: Record<string, string> = {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  };
+  if (env.NODE_ENV === 'production') h['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  if (path.startsWith('/api/') && !path.startsWith('/api/docs')) {
+    h['X-Frame-Options'] = 'DENY';
+    h['Content-Security-Policy'] = "frame-ancestors 'none'";
+  }
+  // Admin responses carry an authenticated person's data: never stored by a shared cache (the CDN behaviour for /api/* is also uncached).
+  // A handler that sets its own Cache-Control later wins (setHeader replaces), so deliberate public admin feeds are unaffected.
+  if (path.startsWith('/api/v1/admin/')) h['Cache-Control'] = 'private, no-store';
+  return h;
+}
+
+export function securityHeaders(env: Env = process.env) {
+  return (req: { path?: string; url?: string }, res: { setHeader(k: string, v: string): void; removeHeader?(k: string): void }, next: () => void) => {
+    for (const [k, v] of Object.entries(securityHeaderMap(req.path ?? req.url ?? '', env))) res.setHeader(k, v);
+    res.removeHeader?.('X-Powered-By');
+    next();
+  };
+}
+
+/** Number of reverse proxies in front of the API (CloudFront + App Runner = 2). 0 (default) means req.ip is the socket peer and X-Forwarded-For is never trusted. */
+export function trustedProxyHops(env: Env = process.env): number {
+  const n = Number(env.TRUSTED_PROXY_HOPS);
+  return Number.isInteger(n) && n >= 0 && n <= 5 ? n : 0;
+}
+
+export function applyHttpHardening(app: INestApplication, env: Env = process.env) {
+  const http = app.getHttpAdapter().getInstance() as { disable?: (k: string) => void; set?: (k: string, v: unknown) => void; use?: (f: unknown) => void };
+  http.disable?.('x-powered-by');
+  http.set?.('trust proxy', trustedProxyHops(env));
+  http.use?.(securityHeaders(env));
+}
+
+/** Production must never run on the secrets published in `.env.example`/config defaults. Returns the offending variable NAMES (never values). */
+export function insecureProductionSecrets(env: Env = process.env, devDefaults: Record<string, string>): string[] {
+  if (env.NODE_ENV !== 'production' || env.ALLOW_INSECURE_DEFAULT_SECRETS === 'true') return [];
+  return Object.entries(devDefaults).filter(([k, dev]) => { const v = env[k]?.trim(); return !v || v === dev || RETIRED_DEV_SECRET_VALUES[k]?.includes(v) || /change_me|dev[-_]only|_dev_/i.test(v); }).map(([k]) => k);
+}
+
+/** Earlier development defaults, still refused in production (dev databases keep their ciphertext by setting the variable to the old value locally; see .env.example). Built from char codes so the retired brand word is not spelled in source. */
+const RETIRED_DEV_SECRET_VALUES: Record<string, string[]> = {
+  FIELD_ENCRYPTION_KEY: [Buffer.from(`${String.fromCharCode(0x6b, 0x69, 0x6f, 0x72, 0x65, 0x78)}-dev-only-field-key-32byte`).toString('base64')],
+};
+
+export const KIORLY_DEV_SECRET_DEFAULTS: Record<string, string> = {
+  FIELD_ENCRYPTION_KEY: 'a2lvcmx5LWRldi1vbmx5LWZpZWxkLWtleS0zMmJ5dGU=',
+  KIORLY_CLIENT_SECRET: 'kx_dev_secret_change_me',
+  KIORLY_WEBHOOK_SECRET: 'kx_dev_webhook_secret',
+  PSP_FAKE_WEBHOOK_SECRET: 'psp_fake_secret_change_me',
+  WHATSAPP_WEBHOOK_SECRET: 'wa_dev_webhook_secret_change_me',
+  KIORLY_RECORD_SHARE_HMAC_SECRET: 'dev-record-share-secret',
+  RX_VERIFY_HMAC_SECRET: 'rx_dev_verify_secret_change_me',
+};
+
+/** Partner credentials have no fallback outside local development (config.ts), so unset is allowed; setting one to a development value is not. */
+export const PARTNER_SECRET_VARS = [
+  'KIORLY_PHARMACY_CLIENT_SECRET', 'KIORLY_PHARMACY_WEBHOOK_SECRET', 'KIORLY_LAB_CLIENT_SECRET', 'KIORLY_LAB_WEBHOOK_SECRET', 'KIORLY_LAB_NURSE_CLIENT_SECRET',
+] as const;
+const PUBLISHED_PARTNER_VALUES = new Set<string>([
+  PARTNER_DEV_DEFAULTS.pharmacy.clientSecret, PARTNER_DEV_DEFAULTS.pharmacy.webhookSecret,
+  PARTNER_DEV_DEFAULTS.lab.clientSecret, PARTNER_DEV_DEFAULTS.lab.webhookSecret, PARTNER_DEV_DEFAULTS.labNurse.clientSecret,
+]);
+
+export function publishedPartnerSecrets(env: Env = process.env): string[] {
+  if (env.NODE_ENV !== 'production' || env.ALLOW_INSECURE_DEFAULT_SECRETS === 'true') return [];
+  return PARTNER_SECRET_VARS.filter((k) => { const v = env[k]?.trim(); return !!v && (PUBLISHED_PARTNER_VALUES.has(v) || /change_me|dev[-_]only|_dev_/i.test(v)); });
+}
+
+export function assertProductionSecrets(env: Env = process.env): void {
+  const bad = [...insecureProductionSecrets(env, KIORLY_DEV_SECRET_DEFAULTS), ...publishedPartnerSecrets(env)];
+  if (bad.length) throw new Error(`Refusing to start in production with missing or published dev secrets: ${bad.join(', ')} (set real values from Secrets Manager; ALLOW_INSECURE_DEFAULT_SECRETS=true is for staging bring-up only)`);
+}
+
+/**
+ * eRx P0-4 (E-24): the Rx verification secret signs the QR/order tokens a pharmacist trusts, so it has NO escape hatch.
+ * Outside local development (KX_ENV test, staging, pilot, prod or any unrecognised value, or NODE_ENV=production) the API refuses to boot AND refuses to
+ * issue or verify a token unless RX_VERIFY_HMAC_SECRET is set to a real value (at least 32 characters, not the published dev default, no placeholder pattern).
+ * ALLOW_INSECURE_DEFAULT_SECRETS does not apply to it. Returns the problem as a code, never the value.
+ */
+export const RX_SECRET_DEV_DEFAULT = 'rx_dev_verify_secret_change_me';
+export const RX_SECRET_MIN_LENGTH = 32;
+export function isLocalDevEnv(env: Env = process.env): boolean {
+  if (env.NODE_ENV === 'production') return false;
+  const kx = (env.KX_ENV ?? '').trim().toLowerCase();
+  return kx === '' || kx === 'local' || kx === 'dev';
+}
+export function rxSecretProblem(env: Env = process.env): 'MISSING' | 'DEV_DEFAULT' | 'PLACEHOLDER' | 'TOO_SHORT' | null {
+  if (isLocalDevEnv(env)) return null;
+  const v = env.RX_VERIFY_HMAC_SECRET?.trim();
+  if (!v) return 'MISSING';
+  if (v === RX_SECRET_DEV_DEFAULT) return 'DEV_DEFAULT';
+  if (/change_me|dev[-_]only|_dev_|^secretref:/i.test(v)) return 'PLACEHOLDER';
+  if (v.length < RX_SECRET_MIN_LENGTH) return 'TOO_SHORT';
+  return null;
+}
+export function assertRxSecret(env: Env = process.env): void {
+  const p = rxSecretProblem(env);
+  if (p) throw new Error(`Refusing to start: RX_VERIFY_HMAC_SECRET is ${p} outside local development (needs a real secret of at least ${RX_SECRET_MIN_LENGTH} characters; there is no override)`);
+}

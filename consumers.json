@@ -1,0 +1,7 @@
+{
+  "_doc": "Services that consume @kiorly/platform. tools/consumer-guard.mjs fetches their main and fails when a path that moved into this package (moved.json) still exists there, or when a file is byte-identical to a file of this package. phase pending-removal: report only (the originals are deleted by the consumer's import-rewrite pull request, which cannot merge before this package exists at a pinned SHA). phase enforced: fail. Flip to enforced in the pull request that records the merge of each consumer's removal.",
+  "consumers": [
+    { "name": "kiorly-marketplace", "repo": "https://github.com/mshall/kiorly-marketplace.git", "ref": "main", "srcRoot": "apps/api/src/", "phase": "pending-removal" },
+    { "name": "kiorly-provider-services", "repo": "https://github.com/mshall/kiorly-provider-services.git", "ref": "main", "srcRoot": "apps/api/src/", "phase": "enforced" }
+  ]
+}
