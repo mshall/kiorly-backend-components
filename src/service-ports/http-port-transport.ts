@@ -11,12 +11,15 @@ export interface TransportOptions { env?: Env; fetchImpl?: typeof fetch; retries
  * idempotency key (the callee replays the stored result), and never with a new one: the outcome of a timed-out call is unknown.
  * 4xx answers are definitive (PortError, not counted against the breaker); timeout, network, 5xx and 429 are PortUnavailableError.
  */
+/** Per-process breaker tuning from the environment (SEPARATION_PORT_BREAKER_THRESHOLD, SEPARATION_PORT_BREAKER_RESET_MS). Anything that is not a positive integer keeps the default, so a typo never disables the breaker. */
+const positiveInt = (v: string | undefined, d: number): number => { const n = Number(v); return v !== undefined && /^\d+$/.test(v.trim()) && Number.isSafeInteger(n) && n > 0 ? n : d; };
+
 export class HttpPortTransport {
   private readonly breakers = new Map<PortName, CircuitBreaker>();
   constructor(private readonly o: TransportOptions = {}) {}
   breaker(port: PortName) {
     let b = this.breakers.get(port);
-    if (!b) this.breakers.set(port, (b = new CircuitBreaker(this.o.breakerThreshold ?? 5, this.o.breakerResetMs ?? 15_000, this.o.now ?? Date.now)));
+    if (!b) this.breakers.set(port, (b = new CircuitBreaker(this.o.breakerThreshold ?? positiveInt((this.o.env ?? process.env).SEPARATION_PORT_BREAKER_THRESHOLD, 5), this.o.breakerResetMs ?? positiveInt((this.o.env ?? process.env).SEPARATION_PORT_BREAKER_RESET_MS, 15_000), this.o.now ?? Date.now)));
     return b;
   }
   async call<T>(def: PortDef, op: string, input: unknown, idempotencyKey?: string): Promise<T> {
