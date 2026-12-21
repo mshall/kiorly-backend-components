@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { BOOKING_EVENT_READS, BOOKING_INTENT_READS, BOOKING_INTENT_TX, MARKETPLACE_OWNED_ACCESS_OPS, MARKETPLACE_OWNED_DELEGATES, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS_OPS, PROVIDER_OWNED_DELEGATES, READ_OPS } from '../common/ports/owner-reads.port';
 import { AVAILABILITY_DECISIONS } from '../common/ports/availability.port';
 import { RECORDS_RELAY } from '../common/ports/records-relay.port';
-import { BOOKING_GROWTH } from '../common/ports/growth.port';
+import { BOOKING_GROWTH, SPONSORED_DISCOUNT_PORT, SPONSORED_PAY_PORT } from '../common/ports/growth.port';
 import { GROWTH_REVENUE } from '../common/ports/growth-revenue.port';
 import type { ZoneReadModel } from '../prisma/zone-reads';
 import type { OwnerTokenPortName } from './port-contract';
@@ -96,6 +96,16 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
       fact: ([name, b, market, props, at]) => ({ args: [name, b, market, props, at], businessKey: `growth-fact:${String(name)}:${String((b as { id?: string })?.id)}:${digest(props)}` }),
       onCompleted: ([id]) => ({ args: [id], businessKey: `growth-completed:${String(id)}` }),
     } },
+  // GRW-P2-S: the provider's booking confirm reserves the sponsored discount budget (SPONSORED_DISCOUNT_PORT) and its deposit checkout reads the confirmed line (SPONSORED_PAY_PORT). The marketplace owns the
+  // promotion state (BookingSponsoredDiscount), so the provider reaches it over the wire. Fails closed (typed 503, no soft default): the provider's callers already catch a failed reservation and book at the full
+  // price, and a deposit read that cannot see the sponsored line must not charge a wrong amount; payoutHoldMinor unreachable holds the payout. Keys come from the booking, so a retry from any process replays.
+  sponsoredDiscount: { zone: 'MARKETPLACE', token: SPONSORED_DISCOUNT_PORT, read: [], command: ['reserveForConfirm', 'onClinicAnswer', 'releaseForBooking'],
+    wire: {
+      reserveForConfirm: ([b]) => ({ args: [b], businessKey: `sponsored-reserve:${String((b as { id?: string })?.id)}` }),
+      onClinicAnswer: ([id, answer]) => ({ args: [id, answer], businessKey: `sponsored-answer:${String(id)}:${digest(answer)}` }),
+      releaseForBooking: ([id, reason]) => ({ args: [id, reason], businessKey: `sponsored-release:${String(id)}` }),
+    } },
+  sponsoredPay: { zone: 'MARKETPLACE', token: SPONSORED_PAY_PORT, read: ['lineForDeposit', 'payoutHoldMinor'], command: [] },
   growthRevenue: { zone: 'MARKETPLACE', token: GROWTH_REVENUE, read: [], command: ['recordFromEvent'], wire: { recordFromEvent: ([e]) => ({ args: [e], businessKey: `growth-revenue:${digest(e)}` }) } },
   // Read handle of the versioned config engine (VERSIONED_CONFIG is the same symbol): the pay control plane resolves its config from the marketplace. Drafts, approvals and activation stay marketplace-only.
   // Maker-checker commands: the provider's pay control-plane routes propose and approve through the engine the marketplace owns. The actor is the already authenticated admin of the calling service
