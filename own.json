@@ -22,7 +22,8 @@
   "site-plans-lib/site-plans.catalog.ts",
   "site-plans-lib/price-checks.unit.spec.ts",
   "site-plans-lib/plan-inputs.ts",
-  "site-plans-lib/site-plans-lib-public.ts"
+  "site-plans-lib/site-plans-lib-public.ts",
+  "ops/ops-safety-console-presence.module.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
