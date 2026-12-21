@@ -146,6 +146,12 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Canonical growth fact writer (recordFact, caller catches) and the cross-product Clinic event hook (caller catches): keyed by the fact's natural key / the event content.
   growthFacts: { zone: 'MARKETPLACE', token: GROWTH_FACTS, read: [], command: ['recordFact'], wire: { recordFact: ([f]) => ({ args: [f], businessKey: `growth-fact-rec:${String((f as { name?: string })?.name)}:${String((f as { naturalKey?: string })?.naturalKey)}` }) } },
   crossProductEvents: { zone: 'MARKETPLACE', token: CROSS_PRODUCT_EVENTS, read: [], command: ['onKiorlyEvent'], wire: { onKiorlyEvent: ([e]) => ({ args: [e], businessKey: `cross-product:${digest(e)}` }) } },
+  // A console user enters the lead round-robin on their first authenticated request (founder decision 28 Nov 2026). The staff registry (OpsStaffContact) is marketplace state, so a console request served by
+  // ANOTHER service reports the user here. Optional enrichment, never a gate (soft: an unreachable marketplace answers undefined and the caller retries on the user's next request). Contract: the owner's
+  // binding resolves `true` once the user is registered or already known (a void answer is `null`, so the binding must return true); the argument is the staff identity only, never the token.
+  // Key per staff user and five-minute window: a replay inside the window answers the first result, the next window refreshes the user's "last seen".
+  opsStaff: { zone: 'MARKETPLACE', read: [], command: ['register'], soft: { register: 'ignore' },
+    wire: { register: ([u]) => ({ args: [u], businessKey: `ops-staff:${String((u as { sub?: string })?.sub)}:${Math.floor(Date.now() / 300_000)}` }) } },
   growthRevenue: { zone: 'MARKETPLACE', token: GROWTH_REVENUE, read: [], command: ['recordFromEvent'], wire: { recordFromEvent: ([e]) => ({ args: [e], businessKey: `growth-revenue:${digest(e)}` }) } },
   // Read handle of the versioned config engine (VERSIONED_CONFIG is the same symbol): the pay control plane resolves its config from the marketplace. Drafts, approvals and activation stay marketplace-only.
   // Maker-checker commands: the provider's pay control-plane routes propose and approve through the engine the marketplace owns. The actor is the already authenticated admin of the calling service
