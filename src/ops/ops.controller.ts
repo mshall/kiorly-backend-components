@@ -9,7 +9,7 @@ import { OPS_BOOKINGS, OPS_CATALOG, OPS_CLINIC_CIRCUITS, OPS_SAFETY_CONSOLE, OPS
 import { EngagementService } from '../engagement/engagement-public';
 import { OkDto } from '../common/dto';
 import { MessageLogDto, MessagingHub, MessagingStatsDto, DeliveryTickDto, MessageLogItemDto } from '../messaging/messaging-public';
-import { HeldDepositDto, HomeGateMetricDto, ReviewDecisionDto, AuditLogDto, CircuitDto, ComplaintDto, FeeStatementDto, ImportResultDto, LiquidityDto, ModerationCaseDto, OpsBookingDto, BookingTimelineOpsDto, OpsMessageDto, OpsOkDto, OpsProviderListDto, OutboxListDto, PaymentsDashboardDto, PayoutRunDto, ReconciliationRunDto, RefundDto, ReplayResultDto, SyncResultDto } from './ops.dto';
+import { HeldDepositDto, HomeGateMetricDto, ReviewDecisionDto, AuditLogDto, CircuitDto, ComplaintDto, FeeStatementDto, ImportResultDto, LiquidityDto, ModerationCaseDto, OpsBookingDto, BookingTimelineOpsDto, OpsMessageDto, OpsOkDto, OpsProviderListDto, OutboxListDto, PaymentsDashboardDto, PayoutRunDto, ReconciliationRunDto, ReplayResultDto, SyncResultDto } from './ops.dto';
 import { OutboxService } from '../outbox/outbox-public';
 import { PayService } from '../pay/pay-public';
 import { PrismaService } from '../prisma/prisma.service';
@@ -31,7 +31,6 @@ const tupleScopeOf = (u: AuthUser, family: ResourceFamily, requestedMarket?: str
     requestedMarket,
   });
 
-class RefundBody { @IsString() paymentId!: string; @IsString() @MinLength(3) @MaxLength(300) reason!: string; @IsOptional() @IsInt() @Min(1) @Max(2_147_483_647) amountMinor?: number }
 class PaymentReviewBody { @IsString() reason!: string }
 class SimulateBody { @IsIn(['DELIVERED', 'READ', 'FAILED']) state!: 'DELIVERED' | 'READ' | 'FAILED' }
 class ResolveBody { @IsIn(['RESTORED', 'KEPT_HIDDEN']) resolution!: 'RESTORED' | 'KEPT_HIDDEN' }
@@ -111,12 +110,7 @@ export class OpsController {
 
   @Get('payments/dashboard') @ApiOperation({ summary: 'KXM-OP-04 refunds, payouts, reconciliation dashboard' })
   payments() { return this.pay.dashboard(); }
-  @ApiOkResponse({ type: RefundDto })
-  @StepUp() @Post('payments/refund') @HttpCode(200) @ApiOperation({ summary: 'KXM-OP-04 ops refund (fresh MFA step-up; Gate D still blocks live PSP)' })
-  async refund(@CurrentUser() u: AuthUser, @Body() b: RefundBody) {
-    await this.prisma.auditLog.create({ data: { actor: u.sub, action: 'pay.ops_refund', resource: 'PaymentIntent', resourceId: b.paymentId, metadata: { reason: b.reason, amountMinor: b.amountMinor } } });
-    return this.pay.refund(b.paymentId, { reason: `OPS:${b.reason}`, amountMinor: b.amountMinor, idempotencyKey: `ops-refund:${b.paymentId}:${b.amountMinor ?? 'full'}:${b.reason}` });
-  }
+  // POST admin/payments/refund and POST admin/reconciliation/psp/run moved to PayMoneyOpsController (pay module): the service that owns the payment rows executes money operations.
   @ApiOkResponse({ type: HeldDepositDto, isArray: true })
   @Get('payments/held-for-review') @ApiOperation({ summary: 'KXMPAY07 deposits of unsafe-aborted home visits held for ops review (never auto-forfeited)' })
   heldForReview() { return this.pay.heldForReview(); }
@@ -145,8 +139,6 @@ export class OpsController {
   @ApiOkResponse({ type: PayoutRunDto })
   @StepUp() @Post('payouts/run') @HttpCode(200) @ApiOperation({ summary: 'Run provider payouts (fresh MFA step-up)' })
   runPayouts() { return this.pay.runPayouts(); }
-  @ApiOkResponse({ type: ReconciliationRunDto })
-  @Post('reconciliation/psp/run') @HttpCode(200) reconcilePsp(@Query('date') date?: string) { return this.pay.reconcileDaily(date ? new Date(date) : new Date()); }
   @ApiOkResponse({ type: ImportResultDto })
   @Post('reconciliation/psp/import') @HttpCode(200) importLines(@Body() b: ImportBody) { return this.pay.importSettlementLines(b.lines); }
   @ApiOkResponse({ description: 'Nightly booking reconciliation counters', schema: { type: 'object', additionalProperties: true } })
