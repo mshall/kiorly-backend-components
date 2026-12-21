@@ -58,6 +58,20 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   booking: { zone: 'PROVIDER', read: ['list', 'get', 'byId'], command: [] },
   // Stage 3 intent 2 (docs/PROVIDER_INTENTS_CONTRACT.md): the registry methods that took the caller's transaction run in the PROVIDER's own transaction. Commands are strict (never best effort).
   // The caller side is `remoteProviderRegistry` (drops `db`, sends { sub, roles }, business idempotency key); the provider binds SVC.providerRegistry to a db-free adapter.
+  // Stage 4 (site plans, docs/PROVIDER_PORTS_WIRE_CONTRACT.md): the control-centre commercial screens call the plan owner. The sync helpers (SVC.commercial, SVC.planInputs) are library code, see site-plans-lib.
+  // `call` (a generic clinic proxy) is NOT exposed: the clinic plan list is the named read `clinicPlans`. Commands are strict; each logical call has its own idempotency key (a retry of the same call replays).
+  sitePlans: {
+    zone: 'PROVIDER', read: ['overview', 'content', 'publicPlans', 'clinicPlans'],
+    command: ['createClinicPlan', 'cloneClinicPlan', 'replaceClinicEntitlements', 'patchClinicPlan', 'saveContent'],
+  },
+  offers: {
+    zone: 'PROVIDER', read: ['list', 'preview', 'live'],
+    command: ['create', 'edit', 'submit', 'withdraw', 'approve', 'reject', 'rollback'],
+  },
+  planPriceProposals: {
+    zone: 'PROVIDER', read: ['list', 'preview', 'extras', 'proposalScope'],
+    command: ['propose', 'withdraw', 'reject', 'approve'],
+  },
   providerRegistry: {
     zone: 'PROVIDER', read: ['check', 'affiliationsFor', 'assertEligible'],
     command: ['registerPractitioner', 'registerFacility', 'setStatus', 'requestAffiliation', 'decideAffiliation', 'grantPrivilege', 'endAffiliation', 'linkAccount'],
