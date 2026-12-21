@@ -21,6 +21,7 @@
   "finance-documents",
   "health",
   "help",
+  "kiorly-link",
   "kiorly-markets",
   "market",
   "messaging",
@@ -45,6 +46,7 @@
   "safety",
   "sandbox",
   "service-ports",
+  "site-plans-lib",
   "service-profile",
   "status",
   "webhooks"
