@@ -60,6 +60,16 @@ const tokenPorts: Record<OwnerTokenPortName, PortDef> = {
     description: 'BOOKING_EVENT_READS token: read operations of the PROVIDER-owned BookingEvent table through the owner read view (same methods as readOnlyView(p.bookingEvent, READ_OPS))',
     ops: tokenReadOps,
   },
+  'owner-booking-intent-reads': {
+    name: 'owner-booking-intent-reads', callee: 'PROVIDER',
+    description: 'BOOKING_INTENT_READS token: read operations of the PROVIDER-owned BookingIntent table through the owner read view (same methods as readOnlyView(p.bookingIntent, READ_OPS))',
+    ops: tokenReadOps,
+  },
+  'owner-booking-intent-tx': {
+    name: 'owner-booking-intent-tx', callee: 'PROVIDER',
+    description: 'BOOKING_INTENT_TX token: count (a read of committed state) and updateMany (a state change that needs an idempotency key) of BookingIntent, executed by the owner in ITS OWN transaction; the caller transaction never crosses',
+    ops: { count: { mutating: false, timeoutMs: 5000 }, updateMany: { mutating: true, timeoutMs: 8000 } },
+  },
   'owner-provider-directory-reads': {
     name: 'owner-provider-directory-reads', callee: 'PROVIDER',
     description: 'PROVIDER_DIRECTORY_READS token: read operations of the PROVIDER-owned Provider directory through the owner read view (same methods as readOnlyView(p.provider, READ_OPS))',

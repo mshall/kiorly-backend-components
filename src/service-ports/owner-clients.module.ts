@@ -1,12 +1,12 @@
 import { DynamicModule, Global, Inject, Module, OnModuleInit, Optional, type Provider } from '@nestjs/common';
-import { BOOKING_EVENT_READS, MARKETPLACE_OWNED_ACCESS, MARKETPLACE_OWNED_READS, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS, PROVIDER_OWNED_READS } from '../common/ports/owner-reads.port';
+import { BOOKING_EVENT_READS, BOOKING_INTENT_READS, BOOKING_INTENT_TX, MARKETPLACE_OWNED_ACCESS, MARKETPLACE_OWNED_READS, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS, PROVIDER_OWNED_READS } from '../common/ports/owner-reads.port';
 import { SVC, type ServiceKey } from '../common/ports/service-handles';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads, type ZoneReadModel } from '../prisma/zone-reads';
 import { HttpPortTransport } from './http-port-transport';
 import { isPortRemote, type Env } from './port-config';
 import { SERVICE_HANDLE_EXPOSURE, ZONE_READ_OWNER, zoneSlug, type OwnerZone } from './owner-port-catalogue';
-import { OwnerPortRemote, ownerAccessCompensationRunner, remoteAccess, remoteBookingEventReads, remoteOwnedReads, remoteProviderDirectoryReads, remoteProviderIndexWrites, remoteServiceHandle, remoteZoneReader } from './owner-port-clients';
+import { OwnerPortRemote, ownerAccessCompensationRunner, remoteAccess, remoteBookingEventReads, remoteBookingIntentReads, remoteBookingIntentTx, remoteOwnedReads, remoteProviderDirectoryReads, remoteProviderIndexWrites, remoteServiceHandle, remoteZoneReader } from './owner-port-clients';
 import { OWNER_ACCESS_FLOW, OwnerAccessFlow } from './owner-access-flow';
 import { OwnerAccessOutbox, type OwnerAccessIntentPrisma } from './owner-access-outbox';
 import { ServicePortsModule } from './service-ports.module';
@@ -45,6 +45,8 @@ export class OwnerClientsModule implements OnModuleInit {
     for (const [key, ex] of Object.entries(SERVICE_HANDLE_EXPOSURE)) if (remoteOn(`service-handle-${zoneSlug(ex.zone)}`)) bind(SVC[key as ServiceKey], (r) => remoteServiceHandle(r, key));
     // DS-5c: the three single-token owner ports switch independently (each has its own REMOTE flag, default OFF = the local binding stays in use).
     if (remoteOn('owner-booking-event-reads')) bind(BOOKING_EVENT_READS, (r) => remoteBookingEventReads(r));
+    if (remoteOn('owner-booking-intent-reads')) bind(BOOKING_INTENT_READS, (r) => remoteBookingIntentReads(r));
+    if (remoteOn('owner-booking-intent-tx')) bind(BOOKING_INTENT_TX, (r) => remoteBookingIntentTx(r));
     if (remoteOn('owner-provider-directory-reads')) bind(PROVIDER_DIRECTORY_READS, (r) => remoteProviderDirectoryReads(r));
     if (remoteOn('owner-provider-index-writes')) bind(PROVIDER_INDEX_WRITES, (r) => remoteProviderIndexWrites(r));
     return { module: OwnerClientsModule, imports: [ServicePortsModule], providers: [...providers, { provide: OWNER_CLIENTS_ENV, useValue: env }], exports: exports as never[] };

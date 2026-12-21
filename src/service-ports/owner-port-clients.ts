@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ConflictException, HttpException, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { READ_OPS, type BookingEventReads, type MarketplaceOwnedAccess, type MarketplaceOwnedReads, type ProviderDirectoryReads, type ProviderIndexWritePort, type ProviderOwnedAccess, type ProviderOwnedReads } from '../common/ports/owner-reads.port';
+import { READ_OPS, type BookingEventReads, type BookingIntentReads, type BookingIntentTxPort, type MarketplaceOwnedAccess, type MarketplaceOwnedReads, type ProviderDirectoryReads, type ProviderIndexWritePort, type ProviderOwnedAccess, type ProviderOwnedReads } from '../common/ports/owner-reads.port';
 import type { ZoneReadCatalogue, ZoneReadModel } from '../prisma/zone-reads';
 import { HttpPortTransport } from './http-port-transport';
 import { PortError, PortUnavailableError, type PortName } from './port-contract';
@@ -221,6 +221,23 @@ export function remoteBookingEventReads(remote: OwnerPortRemote): BookingEventRe
 /** PROVIDER_DIRECTORY_READS over HTTP: the read-only view of the PROVIDER-owned Provider directory (`readOnlyView(p.provider, READ_OPS)`). */
 export function remoteProviderDirectoryReads(remote: OwnerPortRemote): ProviderDirectoryReads {
   return remoteReadView<ProviderDirectoryReads>(remote, 'owner-provider-directory-reads');
+}
+
+/** BOOKING_INTENT_READS over HTTP: the read-only view of the PROVIDER-owned BookingIntent rows (`readOnlyView(p.bookingIntent, READ_OPS)`). */
+export function remoteBookingIntentReads(remote: OwnerPortRemote): BookingIntentReads {
+  return remoteReadView<BookingIntentReads>(remote, 'owner-booking-intent-reads');
+}
+
+/**
+ * BOOKING_INTENT_TX over HTTP. The caller's transaction argument is DROPPED (a transaction cannot span two services): the owner runs the statement in its own client.
+ * Consequence to accept: the count reads committed state, and the stamp is no longer atomic with the caller's transaction. The stamps this port serves are idempotent
+ * (updateMany sets values on rows selected by a where clause), so one logical call carries ONE key and a retry replays.
+ */
+export function remoteBookingIntentTx(remote: OwnerPortRemote): BookingIntentTxPort {
+  return {
+    count: (_tx, args) => remote.call('owner-booking-intent-tx', 'count', { args: encodeWire(args) }) as Promise<number>,
+    updateMany: (_tx, args) => remote.call('owner-booking-intent-tx', 'updateMany', { args: encodeWire(args) }, `booking-intent:updateMany:${randomUUID()}`) as Promise<{ count: number }>,
+  };
 }
 
 /** PROVIDER_INDEX_WRITES over HTTP: `updateMany` on the provider slot index, with ONE idempotency key per logical call (the transport retries it with the same key). */

@@ -90,6 +90,16 @@ export class OwnerPortHandlers implements OnModuleInit {
       }));
       return;
     }
+    if (spec.kind === 'tx') {
+      // The owner binding takes (tx, args). No transaction crosses the wire: the owner passes `undefined` and its own client executes the statement.
+      for (const op of ['count', 'updateMany'] as const) this.registry.register(port, op, (i) => this.guard(async () => {
+        const binding = this.resolve<Record<string, ((tx: undefined, a?: unknown) => Promise<unknown>) | undefined>>(spec.token);
+        const fn = binding[op];
+        if (typeof fn !== 'function') throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
+        return encodeWire(await fn.call(binding, undefined, argsOf(i.args)));
+      }));
+      return;
+    }
     this.registry.register(port, 'updateMany', (i) => this.guard(async () => {
       const binding = this.resolve<{ updateMany?: (a?: unknown) => Promise<unknown> }>(spec.token);
       if (typeof binding.updateMany !== 'function') throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');

@@ -6,7 +6,7 @@ export { PortError, PortUnavailableError, PortNotWiredError, PORT_PATH_PREFIX, p
 export { isPortRemote, isPortServed, portTransportMode, assertPortTransportConfig, type PortTransportMode } from './port-config';
 export { OwnerClientsModule } from './owner-clients.module';
 export { remoteProviderRegistry } from './provider-registry-remote';
-export { OwnerPortRemote, remoteZoneReader, remoteOwnedReads, remoteAccess, remoteServiceHandle, remoteBookingEventReads, remoteProviderDirectoryReads, remoteProviderIndexWrites, ownerPortHttpError, ownerAccessCompensationRunner } from './owner-port-clients';
+export { OwnerPortRemote, remoteZoneReader, remoteOwnedReads, remoteAccess, remoteServiceHandle, remoteBookingEventReads, remoteBookingIntentReads, remoteBookingIntentTx, remoteProviderDirectoryReads, remoteProviderIndexWrites, ownerPortHttpError, ownerAccessCompensationRunner } from './owner-port-clients';
 export { OwnerPortHandlers } from './owner-port-handlers';
 export { OWNER_ACCESS_FLOW, OwnerAccessFlow, runOwnerAccessFlow, runOwnerAccessTx, ownerAccessScope, type OwnerAccessScope } from './owner-access-flow';
 export { OwnerAccessOutbox, OWNER_ACCESS_INTENT_MAX_ATTEMPTS, OWNER_ACCESS_INTENT_GRACE_MS, type OwnerAccessCompensationRunner, type OwnerAccessCompensationStep, type OwnerAccessIntentPrisma, type OwnerAccessIntentRecord, type OwnerAccessIntentRow } from './owner-access-outbox';

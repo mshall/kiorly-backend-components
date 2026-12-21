@@ -1,4 +1,4 @@
-import { BOOKING_EVENT_READS, MARKETPLACE_OWNED_ACCESS_OPS, MARKETPLACE_OWNED_DELEGATES, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS_OPS, PROVIDER_OWNED_DELEGATES, READ_OPS } from '../common/ports/owner-reads.port';
+import { BOOKING_EVENT_READS, BOOKING_INTENT_READS, BOOKING_INTENT_TX, MARKETPLACE_OWNED_ACCESS_OPS, MARKETPLACE_OWNED_DELEGATES, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS_OPS, PROVIDER_OWNED_DELEGATES, READ_OPS } from '../common/ports/owner-reads.port';
 import type { ZoneReadModel } from '../prisma/zone-reads';
 import type { OwnerTokenPortName } from './port-contract';
 import type { IdempotencyOptions } from './idempotent-exec';
@@ -99,9 +99,12 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
  * the write port answers `updateMany` of the provider slot-index write binding. The handler resolves the same token the in-process caller injects, so
  * the remote path can never reach a table or operation the token does not expose.
  */
-export interface OwnerTokenPortSpec { zone: OwnerZone; token: symbol; kind: 'read' | 'write' }
+export interface OwnerTokenPortSpec { zone: OwnerZone; token: symbol; kind: 'read' | 'write' | 'tx' }
 export const OWNER_TOKEN_PORTS: Record<OwnerTokenPortName, OwnerTokenPortSpec> = {
   'owner-booking-event-reads': { zone: 'PROVIDER', token: BOOKING_EVENT_READS, kind: 'read' },
+  'owner-booking-intent-reads': { zone: 'PROVIDER', token: BOOKING_INTENT_READS, kind: 'read' },
+  // BOOKING_INTENT_TX: count and updateMany of the booking core that took the CALLER's transaction. A transaction cannot span services, so over the wire the owner runs them in its own client (kind 'tx').
+  'owner-booking-intent-tx': { zone: 'PROVIDER', token: BOOKING_INTENT_TX, kind: 'tx' },
   'owner-provider-directory-reads': { zone: 'PROVIDER', token: PROVIDER_DIRECTORY_READS, kind: 'read' },
   'owner-provider-index-writes': { zone: 'PROVIDER', token: PROVIDER_INDEX_WRITES, kind: 'write' },
 };
