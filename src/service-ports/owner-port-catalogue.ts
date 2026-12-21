@@ -42,6 +42,11 @@ export interface HandleExposure {
   zone: OwnerZone; read: readonly string[]; command: readonly string[]; bestEffort?: readonly string[];
   /** per command method: how its idempotent answer is stored (a one-time secret stays out of the stored copy, see IdempotencyOptions) */
   idempotency?: Record<string, IdempotencyOptions>;
+  /**
+   * per command method: how the caller's argument list becomes the wire arguments plus the BUSINESS idempotency key (docs/PROVIDER_INTENTS_CONTRACT.md). It drops the caller's `db`/transaction
+   * argument (a transaction never crosses services) and takes the key from the call itself, so a retry from another process replays instead of repeating. Without it the key is random per call.
+   */
+  wire?: Record<string, (args: unknown[]) => { args: unknown[]; businessKey: string }>;
 }
 export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Stage 1 of the provider removal (docs/PROVIDER_PORTS_WIRE_CONTRACT.md): read methods the marketplace and shared zones call. Commands (track, updateRating, recordFromReview) follow in stage 2.
@@ -55,6 +60,7 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // a replay answers without it (the caller treats that as "already issued"). Business key: `enrol:<leadId>`.
   partnerEnrolment: {
     zone: 'PROVIDER', read: [], command: ['create'],
+    wire: { create: ([actor, input]) => { const { idempotencyKey, ...rest } = (input ?? {}) as { idempotencyKey?: string }; if (typeof idempotencyKey !== 'string' || !idempotencyKey) throw new Error('partnerEnrolment.create over HTTP needs input.idempotencyKey (business key, for example enrol:<requestId>)'); return { args: [actor, rest], businessKey: idempotencyKey }; } },
     idempotency: { create: { redactStored: (b: any) => (b && typeof b === 'object' ? { ...b, code: null, shownOnce: false } : b), replayBody: (s: any) => (s && typeof s === 'object' ? { ...s, code: null, shownOnce: false, replayed: true } : s) } },
   },
 };

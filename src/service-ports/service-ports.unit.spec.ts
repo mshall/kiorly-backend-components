@@ -155,6 +155,13 @@ describe('http transport', () => {
     expect((await execIdempotent(store, 's', 'enrol:lead_1', 'h', run, opts)).body).toMatchObject({ id: 'enr_1', code: null, shownOnce: false, replayed: true });
   });
 
+  it('partnerEnrolment.create wire: drops the caller db, strips idempotencyKey from the arguments and uses it as the business key; a call without one is refused', () => {
+    const w = SERVICE_HANDLE_EXPOSURE.partnerEnrolment.wire!.create;
+    const db = { tx: true };
+    expect(w(['actor', { kind: 'CLINIC', label: 'Lab One', idempotencyKey: 'enrol:req_1:first' }, db])).toEqual({ args: ['actor', { kind: 'CLINIC', label: 'Lab One' }], businessKey: 'enrol:req_1:first' });
+    expect(() => w(['actor', { kind: 'CLINIC', label: 'Lab One' }, db])).toThrow(/idempotencyKey/);
+  });
+
   it('the stored copy never outlives the cap: ttlMs is clamped to the 24 h default and to at least 1 s', async () => {
     let now = 0; const store = new MemoryPortStateStore(() => now);
     await execIdempotent(store, 's', 'short', 'h', async () => ({ ok: 1 }), { ttlMs: 5_000 });
