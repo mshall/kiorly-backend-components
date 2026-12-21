@@ -20,6 +20,7 @@ export const SVC = {
   labClient: Symbol('SVC_LAB_CLIENT'),
   trust: Symbol('SVC_TRUST'),
   partnerEnrolment: Symbol('SVC_PARTNER_ENROLMENT'),
+  providerRegistry: Symbol('SVC_PROVIDER_REGISTRY'),
   partnerOnboarding: Symbol('SVC_PARTNER_ONBOARDING'),
   sitePlans: Symbol('SVC_SITE_PLANS'),
   feedback: Symbol('SVC_FEEDBACK'),
