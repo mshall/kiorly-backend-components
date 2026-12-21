@@ -5,7 +5,9 @@ import { isPortRemote, isPortServed, portSecrets } from './port-config';
 import { execIdempotent, IDEMPOTENCY_TTL_MS } from './idempotent-exec';
 import { HttpPortTransport } from './http-port-transport';
 import { MemoryPortStateStore } from './port-state-store';
-import { SERVICE_HANDLE_EXPOSURE } from './owner-port-catalogue';
+import { OWNER_TOKEN_PORTS, SERVICE_HANDLE_EXPOSURE } from './owner-port-catalogue';
+import { remoteBookingIntentTx } from './owner-port-clients';
+import { decodeWire } from './port-wire-codec';
 import { bodyHash, signPortRequest, verifyPortRequest } from './port-signing';
 
 const SECRET = 'unit-test-pair-secret-0123456789abcdef-xyz';
@@ -173,6 +175,26 @@ describe('http transport', () => {
     }
     expect(e.offers.command).toEqual(expect.arrayContaining(['approve', 'reject', 'rollback']));
     expect(e.planPriceProposals.command).toEqual(['propose', 'withdraw', 'reject', 'approve']);
+  });
+
+  it('booking intent token ports: defined, owned by the provider, default OFF; the tx port never sends the caller transaction and keys its state change', async () => {
+    for (const n of ['owner-booking-intent-reads', 'owner-booking-intent-tx'] as const) {
+      expect(PORT_DEFS[n]).toBeDefined();
+      expect(OWNER_TOKEN_PORTS[n].zone).toBe('PROVIDER');
+      expect(isPortRemote(n, {})).toBe(false);
+      expect(isPortServed(n, {})).toBe(false);
+    }
+    expect(OWNER_TOKEN_PORTS['owner-booking-intent-tx'].kind).toBe('tx');
+    expect(PORT_DEFS['owner-booking-intent-tx'].ops).toMatchObject({ count: { mutating: false }, updateMany: { mutating: true } });
+    const calls: Array<{ port: string; op: string; input: any; key?: string }> = [];
+    const tx = remoteBookingIntentTx({ call: async (port: string, op: string, input: any, key?: string) => { calls.push({ port, op, input, key }); return op === 'count' ? 3 : { count: 2 }; } } as any);
+    const FAKE_TX = { secretClient: true } as any;
+    expect(await tx.count(FAKE_TX, { where: { sub: 's' } })).toBe(3);
+    expect(await tx.updateMany(FAKE_TX, { where: { id: 'b1' }, data: { status: 'CANCELLED' } })).toEqual({ count: 2 });
+    expect(JSON.stringify(calls)).not.toContain('secretClient');
+    expect(decodeWire(calls[1].input.args)).toEqual({ where: { id: 'b1' }, data: { status: 'CANCELLED' } });
+    expect(calls[0].key).toBeUndefined();
+    expect(calls[1].key).toMatch(/^booking-intent:updateMany:/);
   });
 
   it('the stored copy never outlives the cap: ttlMs is clamped to the 24 h default and to at least 1 s', async () => {
