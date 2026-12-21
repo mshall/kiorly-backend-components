@@ -38,6 +38,7 @@ export const SVC = {
   fraudScorer: Symbol('FRAUD_SCORER'),
   records: Symbol('SVC_RECORDS'),
   patientData: Symbol('SVC_PATIENT_DATA'),
+  versionedConfig: Symbol('VERSIONED_CONFIG'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
 

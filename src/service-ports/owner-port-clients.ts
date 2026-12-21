@@ -262,6 +262,7 @@ export function remoteServiceHandle(remote: OwnerPortRemote, key: string): objec
   return new Proxy({}, {
     get: (_t, method) => {
       if (typeof method !== 'string' || isNonMethodProbe(method)) return undefined; // never look like a thenable, never answer Nest's lifecycle-hook probes
+      if (ex.localNoop?.includes(method)) return () => undefined;
       if (ex.read.includes(method)) return (...args: unknown[]) => remote.call(handlePort(ex.zone), 'read', { key, method, args: encodeWire(args) });
       if (ex.command.includes(method)) {
         const best = ex.bestEffort?.includes(method) === true;

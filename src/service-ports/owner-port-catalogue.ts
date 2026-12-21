@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { BOOKING_EVENT_READS, BOOKING_INTENT_READS, BOOKING_INTENT_TX, MARKETPLACE_OWNED_ACCESS_OPS, MARKETPLACE_OWNED_DELEGATES, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS_OPS, PROVIDER_OWNED_DELEGATES, READ_OPS } from '../common/ports/owner-reads.port';
 import type { ZoneReadModel } from '../prisma/zone-reads';
 import type { OwnerTokenPortName } from './port-contract';
@@ -48,7 +48,12 @@ export interface HandleExposure {
    * argument (a transaction never crosses services) and takes the key from the call itself, so a retry from another process replays instead of repeating. Without it the key is random per call.
    */
   wire?: Record<string, (args: unknown[]) => { args: unknown[]; businessKey: string }>;
+  /** methods that register a callback in the CALLER's own process (a function never crosses a wire): the remote client answers them with a local no-op instead of a typed 501 */
+  localNoop?: readonly string[];
 }
+const digest = (v: unknown): string => createHash('sha256').update(JSON.stringify(v ?? null)).digest('hex').slice(0, 40);
+/** Marketplace handle keys that are intentionally NOT exposed over a wire: they take a callback or are a plain function, so the provider keeps a local no-op or default. */
+export const MARKETPLACE_LOCAL_ONLY_HANDLES: readonly string[] = ['surgicalCare', 'policyNow', 'fraudScorer'];
 export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Stage 1 of the provider removal (docs/PROVIDER_PORTS_WIRE_CONTRACT.md): read methods the marketplace and shared zones call. Commands (track, updateRating, recordFromReview) follow in stage 2.
   // OPS_CATALOG (opsList, syncOnce, homeGateMetric) is the same owner service seen through the ops token: reads here, syncOnce a strict command with a key per call.
@@ -57,6 +62,18 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   waitlist: { zone: 'PROVIDER', read: [], command: ['join'] },
   // LAB_CLINIC_RELAY (the diagnostics webhook routes call it): forwardToClinic is keyed by the event id; without one the key is per call (never a hash that could replay two distinct events).
   // notePerformingLab is keyed by the order and the lab, so the same note replays. Both are strict commands.
+  // ── MARKETPLACE-owned handles the provider calls (DEFECT-07). The marketplace serves them on service-handle-marketplace; the provider binds a remote client (OwnerClientsModule) when
+  // SEPARATION_PORT_SERVICE_HANDLE_MARKETPLACE_REMOTE=true. Every method fails closed: an unreachable marketplace is a typed 503 for the caller, never a permissive default.
+  // Checks and reads are `read`; state changes are keyed commands (business key from the call itself, so a retry from any process replays). Callback registrations that take a function
+  // (feedback.registerGuard, surgicalCare.registerSchedule, policyNow); fraudScorer is optional widget telemetry that must not become a gate never cross a wire: see MARKETPLACE_LOCAL_ONLY_HANDLES.
+  availability: { zone: 'MARKETPLACE', read: ['publicDecision', 'assertBookingOpen'], command: [] },
+  passportLaunch: { zone: 'MARKETPLACE', read: ['assertAllowed'], command: [] },
+  trust: { zone: 'MARKETPLACE', read: [], command: ['complain'], wire: { complain: ([sub, input]) => ({ args: [sub, input], businessKey: `trust-complain:${digest([sub, input])}` }) } },
+  feedback: { zone: 'MARKETPLACE', read: ['receivedFor'], command: ['replyFor'], localNoop: ['registerGuard'], wire: { replyFor: ([type, ref, id, ...rest]) => ({ args: [type, ref, id, ...rest], businessKey: `feedback-reply:${String(type)}:${String(ref)}:${String(id)}:${digest(rest)}` }) } },
+  records: { zone: 'MARKETPLACE', read: [], command: ['upload'], wire: { upload: ([sub, doc]) => ({ args: [sub, doc], businessKey: `records-upload:${digest([sub, doc])}` }) } },
+  configReaders: { zone: 'MARKETPLACE', read: [], command: ['record'], bestEffort: ['record'], wire: { record: ([source, update]) => ({ args: [source, update], businessKey: `config-record:${digest([source, update])}` }) } },
+  // Read handle of the versioned config engine (VERSIONED_CONFIG is the same symbol): the pay control plane resolves its config from the marketplace. Drafts, approvals and activation stay marketplace-only.
+  versionedConfig: { zone: 'MARKETPLACE', read: ['resolve', 'get'], command: [] },
   // The provider's part of a patient export (read) and deletion (a command keyed by the data request id, so a retry of the same request replays and a new request runs).
   patientData: { zone: 'PROVIDER', read: ['exportFor'], command: ['anonymizeFor'],
     wire: { anonymizeFor: ([sub, requestId]) => { if (typeof sub !== 'string' || !sub || typeof requestId !== 'string' || !requestId) throw new Error('patientData.anonymizeFor needs sub and requestId'); return { args: [sub, requestId], businessKey: `dsar-anon:${requestId}` }; } } },
