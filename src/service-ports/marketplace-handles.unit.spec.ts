@@ -4,9 +4,12 @@ import { OwnerPortHandlers } from './owner-port-handlers';
 import { SVC } from '../common/ports/service-handles';
 import { VERSIONED_CONFIG } from '../common/ports/versioned-config.port';
 import { PortError } from './port-contract';
+import { AVAILABILITY_DECISIONS } from '../common/ports/availability.port';
+import { RECORDS_RELAY } from '../common/ports/records-relay.port';
+import { BOOKING_GROWTH } from '../common/ports/growth.port';
 
 /** Every marketplace-owned handle the provider bridge stands in for (apps/api/src/marketplace-bridge/marketplace-handles.ts in kiorly-provider-services). */
-const PROVIDER_BRIDGE_STUBS = ['availability', 'passportLaunch', 'trust', 'feedback', 'surgicalCare', 'records', 'configReaders', 'policyNow', 'fraudScorer', 'versionedConfig'];
+const PROVIDER_BRIDGE_STUBS = ['availability', 'passportLaunch', 'trust', 'feedback', 'surgicalCare', 'records', 'configReaders', 'policyNow', 'fraudScorer', 'versionedConfig', 'availabilityDecisions', 'recordsRelay', 'bookingGrowth', 'growthRevenue', 'opsTrust'];
 
 describe('marketplace-owned handles over the signed port', () => {
   it('catalogue completeness: every bridge stub is exposed or explicitly local-only', () => {
@@ -18,7 +21,7 @@ describe('marketplace-owned handles over the signed port', () => {
   });
 
   it('every exposed marketplace handle resolves to a real SVC token, and VERSIONED_CONFIG is the same symbol as SVC.versionedConfig', () => {
-    for (const [k, ex] of Object.entries(SERVICE_HANDLE_EXPOSURE)) if (ex.zone === 'MARKETPLACE') expect(typeof (SVC as Record<string, unknown>)[k]).toBe('symbol');
+    for (const [k, ex] of Object.entries(SERVICE_HANDLE_EXPOSURE)) if (ex.zone === 'MARKETPLACE') expect(['symbol', 'string']).toContain(typeof (ex.token ?? (SVC as Record<string, unknown>)[k]));
     expect(VERSIONED_CONFIG).toBe(SVC.versionedConfig);
   });
 
@@ -64,5 +67,35 @@ describe('marketplace-owned handles over the signed port', () => {
       await expect(read({ key: 'availability', method: 'hidden', args: [] })).rejects.toBeDefined();
       await expect(read({ key: 'trust', method: 'complain', args: ['s', {}] })).rejects.toBeDefined(); // a command is not a read
     } finally { if (prev === undefined) delete process.env.SEPARATION_PORT_SERVICE_HANDLE_MARKETPLACE_SERVE; else process.env.SEPARATION_PORT_SERVICE_HANDLE_MARKETPLACE_SERVE = prev; }
+  });
+
+  it('DEFECT-08: port tokens (RECORDS_RELAY, AVAILABILITY_DECISIONS, BOOKING_GROWTH) are served and bound under their own token', () => {
+    expect(SERVICE_HANDLE_EXPOSURE.recordsRelay.token).toBe(RECORDS_RELAY);
+    expect(SERVICE_HANDLE_EXPOSURE.availabilityDecisions.token).toBe(AVAILABILITY_DECISIONS);
+    expect(SERVICE_HANDLE_EXPOSURE.bookingGrowth.token).toBe(BOOKING_GROWTH);
+    const key = SERVICE_HANDLE_EXPOSURE.recordsRelay.wire!.storeLabResult([{ orderId: 'o1', reportId: 'r1', reportVersion: 2 }]).businessKey;
+    expect(key).toBe('lab-result:o1:r1:2');
+    expect(() => SERVICE_HANDLE_EXPOSURE.recordsRelay.wire!.storeLabResult([{}])).toThrow();
+  });
+
+  it('DEFECT-08: recordsRelay fails closed (503), bookingGrowth is explicitly soft and answers its documented default', async () => {
+    const down = { call: async () => { throw new PortError(503, 'PORT_NETWORK'); } } as unknown as OwnerPortRemote;
+    await expect((remoteServiceHandle(down, 'recordsRelay') as { storeLabResult(i: unknown): Promise<unknown> }).storeLabResult({ orderId: 'o', reportId: 'r', reportVersion: 1 })).rejects.toBeDefined();
+    await expect((remoteServiceHandle(down, 'recordsRelay') as { prescriptionForOrder(a: string, b: string): Promise<unknown> }).prescriptionForOrder('s', 'r')).rejects.toBeDefined();
+    const g = remoteServiceHandle(down, 'bookingGrowth') as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    await expect(g.forConfirm('b1')).resolves.toEqual({});
+    await expect(g.decide('b1')).resolves.toEqual({});
+    await expect(g.onIntent({ id: 'b1' }, 'EG')).resolves.toBeUndefined();
+    await expect(g.fact('BookingConfirmed', { id: 'b1' }, 'EG')).resolves.toBeUndefined();
+    await expect(g.onCompleted('b1')).resolves.toBeUndefined();
+    const soft = Object.entries(SERVICE_HANDLE_EXPOSURE).filter(([, e]) => e.soft).map(([k]) => k);
+    expect(soft).toEqual(['bookingGrowth']); // the only optional-enrichment handle; every other marketplace handle fails closed
+  });
+
+  it('DEFECT-08: a booking growth command is keyed by the booking', async () => {
+    const calls: Array<{ key?: string }> = [];
+    const up = { call: async (_p: string, _o: string, _i: unknown, key?: string) => { calls.push({ key }); return {}; } } as unknown as OwnerPortRemote;
+    await (remoteServiceHandle(up, 'bookingGrowth') as { onIntent(b: unknown, m: string): Promise<unknown> }).onIntent({ id: 'b9' }, 'EG');
+    expect(calls[0].key).toBe('handle:bookingGrowth.onIntent:growth-intent:b9');
   });
 });

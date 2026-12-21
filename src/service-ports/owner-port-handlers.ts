@@ -31,7 +31,7 @@ export function prismaToPortError(e: unknown): unknown {
 @Injectable()
 export class OwnerPortHandlers implements OnModuleInit {
   constructor(private readonly registry: PortRegistry, private readonly moduleRef: ModuleRef, @Optional() private readonly zoneReads?: ZoneReads) {}
-  private resolve<T>(token: symbol): T {
+  private resolve<T>(token: symbol | string): T {
     const v = this.moduleRef.get<T>(token, { strict: false });
     if (!v) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
     return v;
@@ -67,7 +67,7 @@ export class OwnerPortHandlers implements OnModuleInit {
             const ex = SERVICE_HANDLE_EXPOSURE[key];
             if (!ex || ex.zone !== zone || !ex[kind].includes(method)) throw refuse(`${key}.${method}`);
             if (!Array.isArray(i.args)) throw new PortError(400, 'INVALID_INPUT', 'args must be an array');
-            const target = this.resolve<Record<string, (...a: unknown[]) => Promise<unknown>>>(SVC[key as ServiceKey]);
+            const target = this.resolve<Record<string, (...a: unknown[]) => Promise<unknown>>>(ex.token ?? SVC[key as ServiceKey]);
             return encodeWire(await target[method](...(decodeWire(i.args) as unknown[])));
           }));
         }
