@@ -1,3 +1,4 @@
+import { isNonMethodProbe } from './owner-port-clients';
 import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { OutboxService } from '../outbox/outbox-public';
 import { PrismaService } from '../prisma/prisma.service';
@@ -40,7 +41,7 @@ export class PortClients implements OnModuleInit {
   get(port: PortName): PortClient {
     const def = PORT_DEFS[port];
     return new Proxy({} as PortClient, {
-      get: (_t, op: string) => (input?: unknown, opts: CallOptions = {}) => this.call(port, op, input, opts),
+      get: (_t, op: string | symbol) => (typeof op !== 'string' || isNonMethodProbe(op) ? undefined : (input?: unknown, opts: CallOptions = {}) => this.call(port, op, input, opts)),
       has: (_t, op: string) => op in def.ops,
     });
   }

@@ -245,13 +245,23 @@ export function remoteProviderIndexWrites(remote: OwnerPortRemote): ProviderInde
   return { updateMany: (args) => remote.call('owner-provider-index-writes', 'updateMany', { args: encodeWire(args) }, `provider-index:updateMany:${randomUUID()}`) as Promise<{ count: number }> };
 }
 
+/**
+ * Property names the framework or the runtime probes on any injected object. A handle answers `undefined` for them, so Nest sees no lifecycle hook (a function
+ * here would be CALLED as `onModuleInit` and the remote call refused at boot), `await handle` does not treat it as a thenable, and JSON/constructor probes are inert.
+ */
+export const NON_METHOD_PROBES: ReadonlySet<string> = new Set([
+  'onModuleInit', 'onApplicationBootstrap', 'onModuleDestroy', 'beforeApplicationShutdown', 'onApplicationShutdown',
+  'then', 'toJSON', 'constructor',
+]);
+export const isNonMethodProbe = (name: string): boolean => NON_METHOD_PROBES.has(name);
+
 /** A SERVICE_HANDLE (SVC token) of the owner over HTTP: only the methods the owner exposes; any other member is a typed 501, never a silent no-op. */
 export function remoteServiceHandle(remote: OwnerPortRemote, key: string): object {
   const ex = SERVICE_HANDLE_EXPOSURE[key];
   if (!ex) throw new Error(`service handle ${key} is not exposed over HTTP`);
   return new Proxy({}, {
     get: (_t, method) => {
-      if (typeof method !== 'string' || method === 'then') return undefined; // never look like a thenable
+      if (typeof method !== 'string' || isNonMethodProbe(method)) return undefined; // never look like a thenable, never answer Nest's lifecycle-hook probes
       if (ex.read.includes(method)) return (...args: unknown[]) => remote.call(handlePort(ex.zone), 'read', { key, method, args: encodeWire(args) });
       if (ex.command.includes(method)) {
         const best = ex.bestEffort?.includes(method) === true;
