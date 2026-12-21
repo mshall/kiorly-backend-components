@@ -51,6 +51,12 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   lab: { zone: 'PROVIDER', read: ['quoteFor', 'searchTests'], command: [] },
   pharmacy: { zone: 'PROVIDER', read: ['pharmacies', 'erxHandoffState'], command: [] },
   booking: { zone: 'PROVIDER', read: ['list', 'get', 'byId'], command: [] },
+  // Stage 3 intent (docs/PROVIDER_INTENTS_CONTRACT.md): the provider writes the enrolment in its OWN transaction; the caller never sends `db`. The one-time `code` stays out of the stored copy,
+  // a replay answers without it (the caller treats that as "already issued"). Business key: `enrol:<leadId>`.
+  partnerEnrolment: {
+    zone: 'PROVIDER', read: [], command: ['create'],
+    idempotency: { create: { redactStored: (b: any) => (b && typeof b === 'object' ? { ...b, code: null, shownOnce: false } : b), replayBody: (s: any) => (s && typeof s === 'object' ? { ...s, code: null, shownOnce: false, replayed: true } : s) } },
+  },
 };
 
 /**
