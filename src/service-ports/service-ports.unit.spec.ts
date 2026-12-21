@@ -197,6 +197,17 @@ describe('http transport', () => {
     expect(calls[1].key).toMatch(/^booking-intent:updateMany:/);
   });
 
+  it('the remaining stage 4 handles: one read, strict commands, and the lab relay is keyed by the event id', () => {
+    const e = SERVICE_HANDLE_EXPOSURE;
+    expect(e.professionalCalendar).toMatchObject({ read: ['entries'], command: [] });
+    expect(e.partnerOnboarding).toMatchObject({ read: [], command: ['pause', 'resume'] });
+    expect(e.labClient.command).toEqual(['relayResultDeliveryEvent']);
+    for (const k of ['professionalCalendar', 'partnerOnboarding', 'labClient']) expect(e[k].bestEffort).toBeUndefined();
+    const w = e.labClient.wire!.relayResultDeliveryEvent([{ eventId: 'ev1', x: 1 }, 'reg']);
+    expect(w).toEqual({ args: [{ eventId: 'ev1', x: 1 }, 'reg'], businessKey: 'lab-result:ev1' });
+    expect(() => e.labClient.wire!.relayResultDeliveryEvent([{}])).toThrow(/eventId/);
+  });
+
   it('the stored copy never outlives the cap: ttlMs is clamped to the 24 h default and to at least 1 s', async () => {
     let now = 0; const store = new MemoryPortStateStore(() => now);
     await execIdempotent(store, 's', 'short', 'h', async () => ({ ok: 1 }), { ttlMs: 5_000 });

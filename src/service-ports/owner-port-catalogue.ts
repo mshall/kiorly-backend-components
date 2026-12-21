@@ -83,6 +83,14 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
     wire: { create: ([actor, input]) => { const { idempotencyKey, ...rest } = (input ?? {}) as { idempotencyKey?: string }; if (typeof idempotencyKey !== 'string' || !idempotencyKey) throw new Error('partnerEnrolment.create over HTTP needs input.idempotencyKey (business key, for example enrol:<requestId>)'); return { args: [actor, rest], businessKey: idempotencyKey }; } },
     idempotency: { create: { redactStored: (b: any) => (b && typeof b === 'object' ? { ...b, code: null, shownOnce: false } : b), replayBody: (s: any) => (s && typeof s === 'object' ? { ...s, code: null, shownOnce: false, replayed: true } : s) } },
   },
+  // Stage 4 remaining roots. professionalCalendar: one read (the credential engine reads a practitioner's calendar entries). partnerOnboarding: pause and resume a partner connection (strict commands).
+  // labClient: the lab result-delivery relay, keyed by the event id so a retry from any process replays. productPlans is shared library code (ProductPlansModule), not an exposure.
+  professionalCalendar: { zone: 'PROVIDER', read: ['entries'], command: [] },
+  partnerOnboarding: { zone: 'PROVIDER', read: [], command: ['pause', 'resume'] },
+  labClient: {
+    zone: 'PROVIDER', read: [], command: ['relayResultDeliveryEvent'],
+    wire: { relayResultDeliveryEvent: (args) => { const eventId = (args[0] as { eventId?: unknown } | undefined)?.eventId; if (typeof eventId !== 'string' || !eventId) throw new Error('labClient.relayResultDeliveryEvent needs envelope.eventId (the business key)'); return { args, businessKey: `lab-result:${eventId}` }; } },
+  },
 };
 
 /**
