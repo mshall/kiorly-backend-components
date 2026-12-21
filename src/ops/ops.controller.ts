@@ -9,9 +9,9 @@ import { OPS_BOOKINGS, OPS_CATALOG, OPS_CLINIC_CIRCUITS, OPS_SAFETY_CONSOLE, OPS
 import { EngagementService } from '../engagement/engagement-public';
 import { OkDto } from '../common/dto';
 import { MessageLogDto, MessagingHub, MessagingStatsDto, DeliveryTickDto, MessageLogItemDto } from '../messaging/messaging-public';
-import { HeldDepositDto, HomeGateMetricDto, ReviewDecisionDto, AuditLogDto, CircuitDto, ComplaintDto, FeeStatementDto, ImportResultDto, LiquidityDto, ModerationCaseDto, OpsBookingDto, BookingTimelineOpsDto, OpsMessageDto, OpsOkDto, OpsProviderListDto, OutboxListDto, PaymentsDashboardDto, PayoutRunDto, ReconciliationRunDto, ReplayResultDto, SyncResultDto } from './ops.dto';
+import { HeldDepositDto, HomeGateMetricDto, ReviewDecisionDto, AuditLogDto, CircuitDto, ComplaintDto, FeeStatementDto, ImportResultDto, LiquidityDto, ModerationCaseDto, OpsBookingDto, BookingTimelineOpsDto, OpsMessageDto, OpsOkDto, OpsProviderListDto, OutboxListDto, PaymentsDashboardDto, PayoutRunDto, ReplayResultDto, SyncResultDto } from './ops.dto';
 import { OutboxService } from '../outbox/outbox-public';
-import { PayService } from '../pay/pay-public';
+import { PayService, ReconciliationRunDto } from '../pay/pay-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import { RESOURCE_PRODUCT, providerScopeWhere, resourceScopeTuplesFor, type ResourceFamily } from './control-center-resource-scope';

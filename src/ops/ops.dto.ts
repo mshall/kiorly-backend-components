@@ -156,13 +156,6 @@ export class HomeGateMetricDto {
   @ApiProperty({ type: 'object', additionalProperties: true, description: 'Human-recorded evidence state per gate (GHV1, GHV2): the metric never satisfies a gate' }) gates!: Record<string, unknown>;
   @ApiProperty({ description: 'Safety console (KXMOP12) is deployed in this API' }) safetyConsoleLive!: boolean;
 }
-export class RefundDto {
-  id!: string;
-  paymentId!: string;
-  amountMinor!: number;
-  reason!: string;
-  @ApiProperty({ enum: ['REQUESTED', 'SETTLED', 'FAILED'] }) status!: string;
-}
 export class FeeStatementLineDto {
   @ApiProperty({ description: 'Ledger partner account owner, e.g. ph:<pharmacyId> or lab:<labId>' }) partner!: string;
   orders!: number;
@@ -184,14 +177,6 @@ export class FeeStatementDto {
 export class PayoutRunDto {
   period!: string;
   @ApiProperty({ type: 'array', items: OBJ }) payouts!: Record<string, unknown>[];
-}
-export class ReconciliationRunDto {
-  id!: string;
-  @ApiProperty({ enum: ['PSP_DAILY', 'BOOKING_NIGHTLY'] }) kind!: string;
-  @ApiProperty({ enum: ['OK', 'DISCREPANCIES'] }) status!: string;
-  @ApiProperty({ type: 'array', items: OBJ }) discrepancies!: Record<string, unknown>[];
-  @ApiProperty({ ...OBJ, nullable: true }) stats!: Record<string, unknown> | null;
-  @ApiProperty({ format: 'date-time' }) createdAt!: string;
 }
 export class ImportResultDto { imported!: number }
 export class BookingReconcileDto { @ApiProperty({ ...OBJ, description: 'checked / corrected / missing / errors counters' }) result!: Record<string, unknown> }
