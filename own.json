@@ -23,7 +23,11 @@
   "site-plans-lib/price-checks.unit.spec.ts",
   "site-plans-lib/plan-inputs.ts",
   "site-plans-lib/site-plans-lib-public.ts",
-  "ops/ops-safety-console-presence.module.ts"
+  "ops/ops-safety-console-presence.module.ts",
+  "kiorly-link/kiorly.client.ts",
+  "kiorly-link/kiorly.module.ts",
+  "kiorly-link/kiorly-public.ts",
+  "kiorly-link/kiorly-busy.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
