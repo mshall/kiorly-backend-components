@@ -1,5 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { BOOKING_EVENT_READS, BOOKING_INTENT_READS, BOOKING_INTENT_TX, MARKETPLACE_OWNED_ACCESS_OPS, MARKETPLACE_OWNED_DELEGATES, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS_OPS, PROVIDER_OWNED_DELEGATES, READ_OPS } from '../common/ports/owner-reads.port';
+import { AVAILABILITY_DECISIONS } from '../common/ports/availability.port';
+import { RECORDS_RELAY } from '../common/ports/records-relay.port';
+import { BOOKING_GROWTH } from '../common/ports/growth.port';
+import { GROWTH_REVENUE } from '../common/ports/growth-revenue.port';
 import type { ZoneReadModel } from '../prisma/zone-reads';
 import type { OwnerTokenPortName } from './port-contract';
 import type { IdempotencyOptions } from './idempotent-exec';
@@ -50,10 +54,17 @@ export interface HandleExposure {
   wire?: Record<string, (args: unknown[]) => { args: unknown[]; businessKey: string }>;
   /** methods that register a callback in the CALLER's own process (a function never crosses a wire): the remote client answers them with a local no-op instead of a typed 501 */
   localNoop?: readonly string[];
+  /** the owner-side container token when it is not SVC[key] (a port token such as RECORDS_RELAY): the owner serves that binding, the caller binds its remote client to the same token */
+  token?: symbol | string;
+  /**
+   * explicitly optional enrichment (never a gate): when the owner is unreachable or refuses, the remote client answers this default instead of throwing (and logs). Everything NOT listed
+   * here fails closed with the typed 503.
+   */
+  soft?: Record<string, 'ignore' | 'empty'>;
 }
 const digest = (v: unknown): string => createHash('sha256').update(JSON.stringify(v ?? null)).digest('hex').slice(0, 40);
 /** Marketplace handle keys that are intentionally NOT exposed over a wire: they take a callback or are a plain function, so the provider keeps a local no-op or default. */
-export const MARKETPLACE_LOCAL_ONLY_HANDLES: readonly string[] = ['surgicalCare', 'policyNow', 'fraudScorer'];
+export const MARKETPLACE_LOCAL_ONLY_HANDLES: readonly string[] = ['surgicalCare', 'policyNow', 'fraudScorer', 'opsTrust'];
 export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Stage 1 of the provider removal (docs/PROVIDER_PORTS_WIRE_CONTRACT.md): read methods the marketplace and shared zones call. Commands (track, updateRating, recordFromReview) follow in stage 2.
   // OPS_CATALOG (opsList, syncOnce, homeGateMetric) is the same owner service seen through the ops token: reads here, syncOnce a strict command with a key per call.
@@ -65,13 +76,27 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // ── MARKETPLACE-owned handles the provider calls (DEFECT-07). The marketplace serves them on service-handle-marketplace; the provider binds a remote client (OwnerClientsModule) when
   // SEPARATION_PORT_SERVICE_HANDLE_MARKETPLACE_REMOTE=true. Every method fails closed: an unreachable marketplace is a typed 503 for the caller, never a permissive default.
   // Checks and reads are `read`; state changes are keyed commands (business key from the call itself, so a retry from any process replays). Callback registrations that take a function
-  // (feedback.registerGuard, surgicalCare.registerSchedule, policyNow); fraudScorer is optional widget telemetry that must not become a gate never cross a wire: see MARKETPLACE_LOCAL_ONLY_HANDLES.
+  // (feedback.registerGuard, surgicalCare.registerSchedule, policyNow); fraudScorer is optional widget telemetry that must not become a gate; opsTrust (OPS_TRUST) is injected only by the ops control centre controller, which the provider service does not load never cross a wire: see MARKETPLACE_LOCAL_ONLY_HANDLES.
   availability: { zone: 'MARKETPLACE', read: ['publicDecision', 'assertBookingOpen'], command: [] },
   passportLaunch: { zone: 'MARKETPLACE', read: ['assertAllowed'], command: [] },
   trust: { zone: 'MARKETPLACE', read: [], command: ['complain'], wire: { complain: ([sub, input]) => ({ args: [sub, input], businessKey: `trust-complain:${digest([sub, input])}` }) } },
   feedback: { zone: 'MARKETPLACE', read: ['receivedFor'], command: ['replyFor'], localNoop: ['registerGuard'], wire: { replyFor: ([type, ref, id, ...rest]) => ({ args: [type, ref, id, ...rest], businessKey: `feedback-reply:${String(type)}:${String(ref)}:${String(id)}:${digest(rest)}` }) } },
   records: { zone: 'MARKETPLACE', read: [], command: ['upload'], wire: { upload: ([sub, doc]) => ({ args: [sub, doc], businessKey: `records-upload:${digest([sub, doc])}` }) } },
   configReaders: { zone: 'MARKETPLACE', read: [], command: ['record'], bestEffort: ['record'], wire: { record: ([source, update]) => ({ args: [source, update], businessKey: `config-record:${digest([source, update])}` }) } },
+  // DEFECT-08: the port tokens the provider's bridge used to stand in for. Same owner-side binding the monolith injects (token), so the marketplace needs no new binding.
+  availabilityDecisions: { zone: 'MARKETPLACE', token: AVAILABILITY_DECISIONS, read: ['publicDecision'], command: [] },
+  recordsRelay: { zone: 'MARKETPLACE', token: RECORDS_RELAY, read: ['prescriptionForOrder'], command: ['storeLabResult'],
+    wire: { storeLabResult: ([i]) => { const d = (i ?? {}) as { orderId?: string; reportId?: string; reportVersion?: number }; if (!d.orderId || !d.reportId) throw new Error('storeLabResult needs orderId and reportId'); return { args: [i], businessKey: `lab-result:${d.orderId}:${d.reportId}:${d.reportVersion ?? 1}` }; } } },
+  // Growth attribution hooks: optional enrichment, never a gate (soft). A booking proceeds without an attribution decision when the marketplace is down; with it reachable the real decision is used.
+  bookingGrowth: { zone: 'MARKETPLACE', token: BOOKING_GROWTH, read: ['forConfirm'], command: ['onIntent', 'decide', 'fact', 'onCompleted'],
+    soft: { onIntent: 'ignore', decide: 'empty', forConfirm: 'empty', fact: 'ignore', onCompleted: 'ignore' },
+    wire: {
+      onIntent: ([b, market, ctx]) => ({ args: [b, market, ctx], businessKey: `growth-intent:${String((b as { id?: string })?.id)}` }),
+      decide: ([id, ctx]) => ({ args: [id, ctx], businessKey: `growth-decide:${String(id)}` }),
+      fact: ([name, b, market, props, at]) => ({ args: [name, b, market, props, at], businessKey: `growth-fact:${String(name)}:${String((b as { id?: string })?.id)}:${digest(props)}` }),
+      onCompleted: ([id]) => ({ args: [id], businessKey: `growth-completed:${String(id)}` }),
+    } },
+  growthRevenue: { zone: 'MARKETPLACE', token: GROWTH_REVENUE, read: [], command: ['recordFromEvent'], wire: { recordFromEvent: ([e]) => ({ args: [e], businessKey: `growth-revenue:${digest(e)}` }) } },
   // Read handle of the versioned config engine (VERSIONED_CONFIG is the same symbol): the pay control plane resolves its config from the marketplace. Drafts, approvals and activation stay marketplace-only.
   versionedConfig: { zone: 'MARKETPLACE', read: ['resolve', 'get'], command: [] },
   // The provider's part of a patient export (read) and deletion (a command keyed by the data request id, so a retry of the same request replays and a new request runs).

@@ -263,12 +263,17 @@ export function remoteServiceHandle(remote: OwnerPortRemote, key: string): objec
     get: (_t, method) => {
       if (typeof method !== 'string' || isNonMethodProbe(method)) return undefined; // never look like a thenable, never answer Nest's lifecycle-hook probes
       if (ex.localNoop?.includes(method)) return () => undefined;
-      if (ex.read.includes(method)) return (...args: unknown[]) => remote.call(handlePort(ex.zone), 'read', { key, method, args: encodeWire(args) });
+      const soft = ex.soft?.[method];
+      const softly = async <T>(run: () => Promise<T>): Promise<T | undefined | Record<string, never>> => {
+        if (!soft) return run();
+        try { return await run(); } catch (e) { log.warn(`${key}.${method} optional enrichment skipped, owner not reachable: ${(e as { message?: string })?.message ?? e}`); return soft === 'empty' ? {} : undefined; }
+      };
+      if (ex.read.includes(method)) return (...args: unknown[]) => softly(() => remote.call(handlePort(ex.zone), 'read', { key, method, args: encodeWire(args) }));
       if (ex.command.includes(method)) {
         const best = ex.bestEffort?.includes(method) === true;
         return async (...args: unknown[]) => {
           const w = ex.wire?.[method]?.(args);
-          try { return await remote.call(handlePort(ex.zone), 'command', { key, method, args: encodeWire(w?.args ?? args) }, w ? `handle:${key}.${method}:${w.businessKey}` : `handle:${key}.${method}:${randomUUID()}`); } catch (e) {
+          try { return await softly(() => remote.call(handlePort(ex.zone), 'command', { key, method, args: encodeWire(w?.args ?? args) }, w ? `handle:${key}.${method}:${w.businessKey}` : `handle:${key}.${method}:${randomUUID()}`)); } catch (e) {
             if (!best) throw e;
             log.warn(`${key}.${method} not delivered to the owning service (best effort, caller continues): ${(e as { message?: string })?.message ?? e}`);
             return undefined;

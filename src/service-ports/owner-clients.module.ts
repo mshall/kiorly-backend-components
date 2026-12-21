@@ -44,7 +44,7 @@ export class OwnerClientsModule implements OnModuleInit {
       const z = zoneSlug(zone);
       if (remoteOn(`owner-read-${z}`)) { bind(TOKENS[zone].reads, (r) => remoteOwnedReads(r, zone)); bind(TOKENS[zone].access, (r) => remoteAccess(r, zone)); }
     }
-    for (const [key, ex] of Object.entries(SERVICE_HANDLE_EXPOSURE)) if (remoteOn(`service-handle-${zoneSlug(ex.zone)}`)) bind(SVC[key as ServiceKey], (r) => remoteServiceHandle(r, key));
+    for (const [key, ex] of Object.entries(SERVICE_HANDLE_EXPOSURE)) if (remoteOn(`service-handle-${zoneSlug(ex.zone)}`)) bind(ex.token ?? SVC[key as ServiceKey], (r) => remoteServiceHandle(r, key));
     // LAB_CLINIC_RELAY is the same owner's lab handle seen through its own token: the two relay commands are exposed on the lab handle (keys in the catalogue).
     if (remoteOn('service-handle-provider')) {
       bind(LAB_CLINIC_RELAY, (r) => remoteServiceHandle(r, 'lab'));
