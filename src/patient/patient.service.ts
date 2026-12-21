@@ -15,7 +15,7 @@ import { ALL_CONSENT_PURPOSES, ConsentService, CORE_CONSENT_PURPOSES, type SetCo
 import { coerceLocale, invalidLocaleParams, isApiLocale } from '../common/locales';
 import { PROVIDER_OWNED_ACCESS, type ProviderOwnedAccess } from '../common/ports/owner-reads.port';
 import { SVC, type PatientDataHandle } from '../common/ports/service-handles';
-import { isPortRemote } from '../service-ports/service-ports-public';
+import { isPortRemote } from '../service-ports/port-config-public';
 
 /** The Rev 2.2 consent centre list (unchanged shape). The growth purposes (ANALYTICS_MEASUREMENT, MARKETING_*) live in the preference centre and are also accepted by setConsent. */
 export const CONSENT_PURPOSES = CORE_CONSENT_PURPOSES;
