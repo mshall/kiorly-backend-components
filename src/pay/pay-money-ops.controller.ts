@@ -3,7 +3,7 @@ import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, OpsOnly, StepUp } from '../common/auth';
 import { PrismaService } from '../prisma/prisma.service';
-import { ReconciliationRunDto, RefundDto } from '../ops/ops.dto';
+import { ReconciliationRunDto, RefundDto } from './pay.dto';
 import { PayService } from './pay.service';
 
 class RefundBody { @IsString() paymentId!: string; @IsString() @MinLength(3) @MaxLength(300) reason!: string; @IsOptional() @IsInt() @Min(1) @Max(2_147_483_647) amountMinor?: number }

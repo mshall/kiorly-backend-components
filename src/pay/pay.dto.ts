@@ -1,5 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 
+const OBJ = { type: 'object', additionalProperties: true } as const;
+
 export class PayIntentDto {
   id!: string;
   @ApiProperty({ nullable: true, type: String }) bookingId!: string | null;
@@ -22,4 +24,20 @@ export class PayLinkCheckoutDto {
   paymentId!: string;
   @ApiProperty({ nullable: true, type: String }) checkoutUrl!: string | null;
   status!: string;
+}
+
+export class RefundDto {
+  id!: string;
+  paymentId!: string;
+  amountMinor!: number;
+  reason!: string;
+  @ApiProperty({ enum: ['REQUESTED', 'SETTLED', 'FAILED'] }) status!: string;
+}
+export class ReconciliationRunDto {
+  id!: string;
+  @ApiProperty({ enum: ['PSP_DAILY', 'BOOKING_NIGHTLY'] }) kind!: string;
+  @ApiProperty({ enum: ['OK', 'DISCREPANCIES'] }) status!: string;
+  @ApiProperty({ type: 'array', items: OBJ }) discrepancies!: Record<string, unknown>[];
+  @ApiProperty({ ...OBJ, nullable: true }) stats!: Record<string, unknown> | null;
+  @ApiProperty({ format: 'date-time' }) createdAt!: string;
 }
