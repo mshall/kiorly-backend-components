@@ -208,6 +208,19 @@ describe('http transport', () => {
     expect(() => e.labClient.wire!.relayResultDeliveryEvent([{}])).toThrow(/eventId/);
   });
 
+  it('LAB_CLINIC_RELAY: both relay commands are strict, keyed by event id or order+lab, and an event without an id never shares a key', () => {
+    const lab = SERVICE_HANDLE_EXPOSURE.lab;
+    expect(lab.command).toEqual(['forwardToClinic', 'notePerformingLab']);
+    expect(lab.bestEffort).toBeUndefined();
+    expect(lab.wire!.forwardToClinic(['LabResultReleased', { orderId: 'o1' }, 'ev9']).businessKey).toBe('lab-relay:LabResultReleased:ev9');
+    const a = lab.wire!.forwardToClinic(['LabOrderStatusChanged', { orderId: 'o1' }, undefined]).businessKey;
+    const b = lab.wire!.forwardToClinic(['LabOrderStatusChanged', { orderId: 'o1' }, undefined]).businessKey;
+    expect(a).toMatch(/^lab-relay:LabOrderStatusChanged:/);
+    expect(a).not.toBe(b);
+    expect(lab.wire!.notePerformingLab(['o1', 'labA']).businessKey).toBe('lab-note:o1:labA');
+    expect(() => lab.wire!.notePerformingLab(['o1', ''])).toThrow(/performingLabId/);
+  });
+
   it('the stored copy never outlives the cap: ttlMs is clamped to the 24 h default and to at least 1 s', async () => {
     let now = 0; const store = new MemoryPortStateStore(() => now);
     await execIdempotent(store, 's', 'short', 'h', async () => ({ ok: 1 }), { ttlMs: 5_000 });

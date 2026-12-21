@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { BOOKING_EVENT_READS, BOOKING_INTENT_READS, BOOKING_INTENT_TX, MARKETPLACE_OWNED_ACCESS_OPS, MARKETPLACE_OWNED_DELEGATES, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS_OPS, PROVIDER_OWNED_DELEGATES, READ_OPS } from '../common/ports/owner-reads.port';
 import type { ZoneReadModel } from '../prisma/zone-reads';
 import type { OwnerTokenPortName } from './port-contract';
@@ -53,7 +54,18 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   catalog: { zone: 'PROVIDER', read: ['getRow', 'search', 'slots', 'careTypeEnabled'], command: ['track', 'updateRating'], bestEffort: ['track', 'updateRating'] },
   surveys: { zone: 'PROVIDER', read: ['verify', 'displayName'], command: ['recordFromReview'] },
   waitlist: { zone: 'PROVIDER', read: [], command: ['join'] },
-  lab: { zone: 'PROVIDER', read: ['quoteFor', 'searchTests'], command: [] },
+  // LAB_CLINIC_RELAY (the diagnostics webhook routes call it): forwardToClinic is keyed by the event id; without one the key is per call (never a hash that could replay two distinct events).
+  // notePerformingLab is keyed by the order and the lab, so the same note replays. Both are strict commands.
+  lab: {
+    zone: 'PROVIDER', read: ['quoteFor', 'searchTests'], command: ['forwardToClinic', 'notePerformingLab'],
+    wire: {
+      forwardToClinic: ([type, data, eventId]) => ({ args: [type, data, eventId], businessKey: `lab-relay:${String(type)}:${typeof eventId === 'string' && eventId ? eventId : randomUUID()}` }),
+      notePerformingLab: ([orderId, performingLabId]) => {
+        if (typeof orderId !== 'string' || !orderId || typeof performingLabId !== 'string' || !performingLabId) throw new Error('lab.notePerformingLab needs orderId and performingLabId (the business key)');
+        return { args: [orderId, performingLabId], businessKey: `lab-note:${orderId}:${performingLabId}` };
+      },
+    },
+  },
   pharmacy: { zone: 'PROVIDER', read: ['pharmacies', 'erxHandoffState'], command: [] },
   booking: { zone: 'PROVIDER', read: ['list', 'get', 'byId'], command: [] },
   // Stage 3 intent 2 (docs/PROVIDER_INTENTS_CONTRACT.md): the registry methods that took the caller's transaction run in the PROVIDER's own transaction. Commands are strict (never best effort).
