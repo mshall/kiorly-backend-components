@@ -162,6 +162,19 @@ describe('http transport', () => {
     expect(() => w(['actor', { kind: 'CLINIC', label: 'Lab One' }, db])).toThrow(/idempotencyKey/);
   });
 
+  it('the site plan handles expose named reads and strict commands only (no generic proxy, no best effort)', () => {
+    const e = SERVICE_HANDLE_EXPOSURE;
+    expect(e.sitePlans.read).toContain('clinicPlans');
+    for (const k of ['sitePlans', 'offers', 'planPriceProposals']) {
+      expect(e[k].zone).toBe('PROVIDER');
+      expect(e[k].bestEffort).toBeUndefined();
+      expect([...e[k].read, ...e[k].command]).not.toContain('call');
+      expect(e[k].read.filter((m) => e[k].command.includes(m))).toEqual([]);
+    }
+    expect(e.offers.command).toEqual(expect.arrayContaining(['approve', 'reject', 'rollback']));
+    expect(e.planPriceProposals.command).toEqual(['propose', 'withdraw', 'reject', 'approve']);
+  });
+
   it('the stored copy never outlives the cap: ttlMs is clamped to the 24 h default and to at least 1 s', async () => {
     let now = 0; const store = new MemoryPortStateStore(() => now);
     await execIdempotent(store, 's', 'short', 'h', async () => ({ ok: 1 }), { ttlMs: 5_000 });
