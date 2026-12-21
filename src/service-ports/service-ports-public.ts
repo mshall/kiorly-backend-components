@@ -5,6 +5,7 @@ export { PORT_DEFS, PORT_NAMES } from './port-definitions';
 export { PortError, PortUnavailableError, PortNotWiredError, PORT_PATH_PREFIX, portPath, wire, type PortName, type PortDef, type OpDef, type PortHandler } from './port-contract';
 export { isPortRemote, isPortServed, portTransportMode, assertPortTransportConfig, type PortTransportMode } from './port-config';
 export { OwnerClientsModule } from './owner-clients.module';
+export { remoteProviderRegistry } from './provider-registry-remote';
 export { OwnerPortRemote, remoteZoneReader, remoteOwnedReads, remoteAccess, remoteServiceHandle, remoteBookingEventReads, remoteProviderDirectoryReads, remoteProviderIndexWrites, ownerPortHttpError, ownerAccessCompensationRunner } from './owner-port-clients';
 export { OwnerPortHandlers } from './owner-port-handlers';
 export { OWNER_ACCESS_FLOW, OwnerAccessFlow, runOwnerAccessFlow, runOwnerAccessTx, ownerAccessScope, type OwnerAccessScope } from './owner-access-flow';
