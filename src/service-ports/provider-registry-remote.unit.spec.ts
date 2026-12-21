@@ -34,13 +34,31 @@ describe('remoteProviderRegistry (intent 2, caller side)', () => {
     expect(JSON.stringify(calls[2])).not.toContain('must not cross');
   });
 
-  it('create-like commands replay by a business hash; state changes that can repeat use a key per logical call', async () => {
-    await reg.registerFacility(u, { market: 'EG' }); await reg.registerFacility(u, { market: 'EG' }); await reg.registerFacility(u, { market: 'AE' });
+  it('a duplicate registration reaches the owner: identical register calls get distinct keys (the unique key answers 409), only linkAccount replays by hash', async () => {
+    calls.length = 0;
+    await reg.registerPractitioner(u, { licenceNumber: 'L1' } as never); await reg.registerPractitioner(u, { licenceNumber: 'L1' } as never);
+    await reg.registerFacility(u, { market: 'EG' } as never); await reg.registerFacility(u, { market: 'EG' } as never);
+    expect(calls[0].key).not.toBe(calls[1].key);
+    expect(calls[2].key).not.toBe(calls[3].key);
+    expect(calls[0].key).toMatch(/^registry:registerPractitioner:[0-9a-f-]{36}$/);
+    calls.length = 0;
+    await reg.linkAccount(undefined as never, 'p1', 's1'); await reg.linkAccount(undefined as never, 'p1', 's1');
     expect(calls[0].key).toBe(calls[1].key);
-    expect(calls[0].key).not.toBe(calls[2].key);
-    expect(calls[0].key).toMatch(/^registry:registerFacility:[0-9a-f]{40}$/);
+    expect(calls[0].key).toMatch(/^registry:linkAccount:[0-9a-f]{40}$/);
     calls.length = 0;
     await reg.setStatus(u, 'facility', 'f1', 'VERIFIED', 'r'); await reg.setStatus(u, 'facility', 'f1', 'VERIFIED', 'r');
     expect(calls[0].key).not.toBe(calls[1].key); // VERIFIED, SUSPENDED, VERIFIED again must execute each time
+  });
+
+  it('with an owner that replays by idempotency key, two identical registrations from two clients: the second is refused with 409', async () => {
+    const stored = new Map<string, unknown>(); const rows = new Set<string>();
+    const owner: any = { call: async (_p: string, _o: string, input: any, key?: string) => {
+      if (key && stored.has(key)) return stored.get(key);
+      const lic = JSON.stringify(input.args); if (rows.has(lic)) throw Object.assign(new Error('PRACTITIONER_ALREADY_REGISTERED'), { status: 409 });
+      rows.add(lic); const out = { id: `pr_${rows.size}` }; if (key) stored.set(key, out); return out;
+    } };
+    const a = remoteProviderRegistry(owner); const b = remoteProviderRegistry(owner);
+    await expect(a.registerPractitioner(u, { licenceNumber: 'L1' } as never)).resolves.toMatchObject({ id: 'pr_1' });
+    await expect(b.registerPractitioner(u, { licenceNumber: 'L1' } as never)).rejects.toMatchObject({ status: 409 });
   });
 });
