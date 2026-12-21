@@ -36,6 +36,8 @@ export const isPortRemote = (port: PortName, env: Env = process.env) => {
 export const isPortServed = (port: PortName, env: Env = process.env) => on(env[`SEPARATION_PORT_${envName(port)}_SERVE`]);
 export const peerUrl = (zone: string, env: Env = process.env) => (env[`SEPARATION_PEER_${zone}_URL`] ?? '').trim().replace(/\/$/, '') || undefined;
 export const portSecrets = (env: Env = process.env) => [env.SEPARATION_PORT_SECRET, env.SEPARATION_PORT_SECRET_PREVIOUS].map((s) => (s ?? '').trim()).filter((s) => s.length >= 32);
+/** Optional caller allow-list of a SERVING process (SEPARATION_PORT_ALLOWED_CALLERS, comma separated, e.g. `marketplace`). Unset or empty keeps today's behaviour (any holder of the pair secret); set, a signed call from any other caller name is refused with 403 CALLER_NOT_ALLOWED. */
+export const allowedCallers = (env: Env = process.env): string[] => (env.SEPARATION_PORT_ALLOWED_CALLERS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 export const callerName = (env: Env = process.env) => (env.SEPARATION_PORT_CALLER ?? env.KIORLY_SERVICE_ROLE ?? 'all').trim() || 'all';
 
 /**

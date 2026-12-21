@@ -2,7 +2,7 @@ import { Controller, Param, Post, Req, Res } from '@nestjs/common';
 import { Public } from '../common/auth';
 import { PORT_DEFS } from './port-definitions';
 import { PortError, wire, type PortName } from './port-contract';
-import { isPortServed, portSecrets } from './port-config';
+import { allowedCallers, isPortServed, portSecrets } from './port-config';
 import { PortRegistry } from './port-registry';
 import { PortStateStore } from './port-state-store';
 import { execIdempotent } from './idempotent-exec';
@@ -27,6 +27,7 @@ export class PortServerController {
     const path = `/api/v1/internal/ports/${port}/${op}`;
     const v = verifyPortRequest({ headers: req.headers, method: 'POST', path, body: raw, secrets: portSecrets() });
     if (!v.ok) return send(401, { code: v.reason === 'stale_timestamp' ? 'STALE_TIMESTAMP' : 'BAD_SIGNATURE' });
+    { const allow = allowedCallers(); if (allow.length && !allow.includes(v.caller)) return send(403, { code: 'CALLER_NOT_ALLOWED' }); }
     if (!(await this.store.claim(`nonce:${v.nonce}`, PORT_MAX_SKEW_MS * 2 + 5000, { state: 'DONE', bodyHash: '', status: 200, body: null }))) return send(409, { code: 'REPLAYED' });
     const keyHeader = req.headers[IDEMPOTENCY_HEADER];
     const key = (Array.isArray(keyHeader) ? keyHeader[0] : keyHeader)?.toString().trim() || undefined;
