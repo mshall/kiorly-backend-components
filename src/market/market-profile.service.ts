@@ -18,9 +18,12 @@ export class MarketProfileService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly prisma: PrismaService, private readonly zoneReads: ZoneReads) {}
 
   async onModuleInit() {
-    await this.refresh().catch((e) => this.log.warn(`first load failed: ${(e as Error).message}`));
+    let firstLoadFailed = false;
+    await this.refresh().catch((e) => { firstLoadFailed = true; this.log.warn(`first load failed: ${(e as Error).message}`); });
     const ms = Number(process.env.MARKET_PROFILE_REFRESH_MS ?? 15_000);
-    if (process.env.NODE_ENV !== 'test' && Number.isFinite(ms) && ms > 0) { this.timer = setInterval(() => void this.refresh().catch(() => undefined), ms); this.timer.unref(); }
+    // The periodic refresh is skipped under NODE_ENV=test (jest open handles), EXCEPT when the first load failed: a service started before its peer (the provider reads the
+    // market configuration from the marketplace over a port) would otherwise keep an empty snapshot for its whole life.
+    if ((process.env.NODE_ENV !== 'test' || firstLoadFailed) && Number.isFinite(ms) && ms > 0) { this.timer = setInterval(() => void this.refresh().catch(() => undefined), ms); this.timer.unref(); }
   }
   onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
 
