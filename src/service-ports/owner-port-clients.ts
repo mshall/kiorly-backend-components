@@ -236,7 +236,16 @@ export function remoteServiceHandle(remote: OwnerPortRemote, key: string): objec
     get: (_t, method) => {
       if (typeof method !== 'string' || method === 'then') return undefined; // never look like a thenable
       if (ex.read.includes(method)) return (...args: unknown[]) => remote.call(handlePort(ex.zone), 'read', { key, method, args: encodeWire(args) });
-      if (ex.command.includes(method)) return (...args: unknown[]) => remote.call(handlePort(ex.zone), 'command', { key, method, args: encodeWire(args) }, `handle:${key}.${method}:${randomUUID()}`);
+      if (ex.command.includes(method)) {
+        const best = ex.bestEffort?.includes(method) === true;
+        return async (...args: unknown[]) => {
+          try { return await remote.call(handlePort(ex.zone), 'command', { key, method, args: encodeWire(args) }, `handle:${key}.${method}:${randomUUID()}`); } catch (e) {
+            if (!best) throw e;
+            log.warn(`${key}.${method} not delivered to the owning service (best effort, caller continues): ${(e as { message?: string })?.message ?? e}`);
+            return undefined;
+          }
+        };
+      }
       return () => { throw new HttpException({ code: 'SERVICE_HANDLE_METHOD_NOT_EXPOSED', message: `${key}.${method} is not exposed over HTTP` }, 501); };
     },
   });

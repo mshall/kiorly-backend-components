@@ -37,15 +37,17 @@ export const ACCESS_OPS: Record<OwnerZone, Record<string, readonly string[]>> = 
  * adding it here with the owner. `read` methods are safe to repeat; `command` methods change state and need an idempotency key (generated per logical call).
  * The first batch exposes read methods only (the catalogue and booking lookups the marketplace uses); commands stay on the booking/pay/notify ports.
  */
+/** `bestEffort` lists COMMAND methods whose remote failure must never break the caller (pure telemetry or a derived value that heals on the next write): the client logs a warning and answers `undefined`. */
 export interface HandleExposure {
-  zone: OwnerZone; read: readonly string[]; command: readonly string[];
+  zone: OwnerZone; read: readonly string[]; command: readonly string[]; bestEffort?: readonly string[];
   /** per command method: how its idempotent answer is stored (a one-time secret stays out of the stored copy, see IdempotencyOptions) */
   idempotency?: Record<string, IdempotencyOptions>;
 }
 export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Stage 1 of the provider removal (docs/PROVIDER_PORTS_WIRE_CONTRACT.md): read methods the marketplace and shared zones call. Commands (track, updateRating, recordFromReview) follow in stage 2.
-  catalog: { zone: 'PROVIDER', read: ['getRow', 'search', 'slots', 'careTypeEnabled'], command: [] },
-  surveys: { zone: 'PROVIDER', read: ['verify', 'displayName'], command: [] },
+  catalog: { zone: 'PROVIDER', read: ['getRow', 'search', 'slots', 'careTypeEnabled'], command: ['track', 'updateRating'], bestEffort: ['track', 'updateRating'] },
+  surveys: { zone: 'PROVIDER', read: ['verify', 'displayName'], command: ['recordFromReview'] },
+  waitlist: { zone: 'PROVIDER', read: [], command: ['join'] },
   lab: { zone: 'PROVIDER', read: ['quoteFor', 'searchTests'], command: [] },
   pharmacy: { zone: 'PROVIDER', read: ['pharmacies', 'erxHandoffState'], command: [] },
   booking: { zone: 'PROVIDER', read: ['list', 'get', 'byId'], command: [] },

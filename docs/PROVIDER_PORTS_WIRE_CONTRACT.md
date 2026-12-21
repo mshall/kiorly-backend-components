@@ -19,7 +19,9 @@ Agreed between the marketplace side (owner of callers, clients, adapters, contra
 | `lab` | `quoteFor`, `searchTests` (new) | diagnostics |
 | `pharmacy` | `pharmacies`, `erxHandoffState` (new) | rx-choice |
 
-- Stage 2 (commands, idempotency key per logical call, default OFF): `catalog.track`, `catalog.updateRating`, `surveys.recordFromReview`, `waitlist.join` (WhatsApp booking), `partnerEnrolment.create` (lead reveal and lead onboarding).
+- Stage 2 (this release): `catalog.track`, `catalog.updateRating` (BEST EFFORT: a failure is logged and answered `undefined`, the caller continues; track is telemetry, the rating self-heals on the next review of that provider), `surveys.recordFromReview` and `waitlist.join` (strict: an unreachable provider is `503 OWNER_PORT_UNAVAILABLE`). Each command call carries a fresh idempotency key reused across its own retries.
+- Still not exposed: `partnerEnrolment.create` (takes the caller's transaction delegates, like PROVIDER_REGISTRY).
+- Stage 2 plan as first written (commands, idempotency key per logical call, default OFF): `catalog.track`, `catalog.updateRating`, `surveys.recordFromReview`, `waitlist.join` (WhatsApp booking), `partnerEnrolment.create` (lead reveal and lead onboarding).
 - `catalog.slots(p, typeId, from, to, opts)` takes the Provider row the caller got from `getRow`; Dates and Decimals cross wire-encoded. The provider calls the Clinic from `slots`, so an unreachable Clinic is a provider 5xx, not an empty list.
 - `SVC_PROFESSIONAL_CALENDAR` has no handle-method callers in the marketplace (table reads only, through `PROVIDER_OWNED_ACCESS`), so it is not in the handle list.
 - Callee setup: `SEPARATION_PORT_SERVICE_HANDLE_PROVIDER_SERVE=true` and `SEPARATION_PORT_SECRET` must be set before the app boots (handlers register at module init).
