@@ -51,6 +51,7 @@
     "prisma-client": "node tools/gen-prisma-client.mjs --schema .dev/schema.prisma --out .dev/prisma-client",
     "build": "node tools/build.mjs",
     "lint:tree": "node tools/tree-gate.mjs",
+    "test:tools": "node --test tools/",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects unit",
     "pack:vendor": "node tools/pack-vendor.mjs",
