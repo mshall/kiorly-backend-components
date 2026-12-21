@@ -1,6 +1,7 @@
 import { DynamicModule, Global, Inject, Module, OnModuleInit, Optional, type Provider } from '@nestjs/common';
 import { BOOKING_EVENT_READS, BOOKING_INTENT_READS, BOOKING_INTENT_TX, MARKETPLACE_OWNED_ACCESS, MARKETPLACE_OWNED_READS, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS, PROVIDER_OWNED_READS } from '../common/ports/owner-reads.port';
 import { SVC, type ServiceKey } from '../common/ports/service-handles';
+import { LAB_CLINIC_RELAY } from '../common/ports/lab-clinic-relay.port';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads, type ZoneReadModel } from '../prisma/zone-reads';
 import { HttpPortTransport } from './http-port-transport';
@@ -43,6 +44,8 @@ export class OwnerClientsModule implements OnModuleInit {
       if (remoteOn(`owner-read-${z}`)) { bind(TOKENS[zone].reads, (r) => remoteOwnedReads(r, zone)); bind(TOKENS[zone].access, (r) => remoteAccess(r, zone)); }
     }
     for (const [key, ex] of Object.entries(SERVICE_HANDLE_EXPOSURE)) if (remoteOn(`service-handle-${zoneSlug(ex.zone)}`)) bind(SVC[key as ServiceKey], (r) => remoteServiceHandle(r, key));
+    // LAB_CLINIC_RELAY is the same owner's lab handle seen through its own token: the two relay commands are exposed on the lab handle (keys in the catalogue).
+    if (remoteOn('service-handle-provider')) bind(LAB_CLINIC_RELAY, (r) => remoteServiceHandle(r, 'lab'));
     // DS-5c: the three single-token owner ports switch independently (each has its own REMOTE flag, default OFF = the local binding stays in use).
     if (remoteOn('owner-booking-event-reads')) bind(BOOKING_EVENT_READS, (r) => remoteBookingEventReads(r));
     if (remoteOn('owner-booking-intent-reads')) bind(BOOKING_INTENT_READS, (r) => remoteBookingIntentReads(r));
