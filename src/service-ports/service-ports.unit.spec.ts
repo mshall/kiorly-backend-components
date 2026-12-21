@@ -224,7 +224,7 @@ describe('http transport', () => {
   it('ops tokens: OPS_BOOKINGS and OPS_CATALOG methods are exposed on the booking and catalog handles, writes are strict', () => {
     const e = SERVICE_HANDLE_EXPOSURE;
     expect(e.booking.read).toEqual(expect.arrayContaining(['opsList', 'opsTimeline', 'liquidity']));
-    expect(e.booking.command).toEqual(['reconcileNightly']);
+    expect(e.booking.command).toEqual(['reconcileNightly', 'applyAttributionCorrection']);
     expect(e.catalog.read).toEqual(expect.arrayContaining(['opsList', 'homeGateMetric']));
     expect(e.catalog.command).toEqual(expect.arrayContaining(['syncOnce']));
     expect(e.catalog.bestEffort).toEqual(['track', 'updateRating']); // syncOnce is NOT best effort
