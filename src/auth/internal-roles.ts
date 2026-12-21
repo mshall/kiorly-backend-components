@@ -486,7 +486,7 @@ export function canAccessWorkspace(
 export const isBusinessFamilyRole = (r: string): boolean =>
   r === 'business_super_admin' || r.startsWith('kiorly_') || r === 'kiorly_ops' || r === 'kiorly_admin';
 export const hasBusinessFamilyRole = (roles: readonly string[]): boolean => roles.some(isBusinessFamilyRole);
-/** Marketplace-family roles (marketplace supers + kiorex-brand non-global department roles that are not break-glass). */
+/** Marketplace-family roles (marketplace supers + kiorly-brand non-global department roles that are not break-glass). */
 export const isMarketplaceFamilyRole = (r: string): boolean => {
   if (PLATFORM_OWNER_ROLES.includes(r) || isBusinessFamilyRole(r)) return false;
   const ir = internalRole(r);
@@ -530,7 +530,7 @@ export function dashboardsOf(roles: readonly string[]): Array<{ key: DashboardKe
   return out;
 }
 export const canOpenDashboard = (roles: readonly string[], key: string, brand: string): boolean => dashboardsOf(roles).some((d) => d.key === key && d.brand === brand);
-/** Departments whose actions need a fresh MFA step-up (acr=urn:kiorex:acr:mfa, auth_time within 5 minutes). */
+/** Departments whose actions need a fresh MFA step-up (acr=urn:kiorly:acr:mfa, auth_time within 5 minutes). */
 export const STEP_UP_ROLES: readonly string[] = INTERNAL_ROLES.filter((r) => r.stepUp).map((r) => r.role);
 
 /**

@@ -6,7 +6,7 @@ import { cfg } from './config';
  * No new secret to provision: every key is derived from FIELD_ENCRYPTION_KEY with a domain label, so a value hashed for one purpose can never be
  * matched against another. Nothing here stores or logs an IP address, phone number or e-mail address: callers keep only the hash.
  */
-export const growthKey = (label: string): Buffer => createHmac('sha256', cfg().fieldKey).update(`kiorex-growth:${label}`).digest();
+export const growthKey = (label: string): Buffer => createHmac('sha256', cfg().fieldKey).update(`kiorly-growth:${label}`).digest();
 
 /** Daily-rotating keyed hash of the client IP (rate limits, fraud rules and the consent audit; blanked from touches after 24 h by growth_purge_expired). */
 export function ipHashOf(ip: string | undefined, now = new Date()): string {

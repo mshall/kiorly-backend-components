@@ -53,7 +53,7 @@ export interface PushSettings {
   androidChannels?: Record<string, string>;
   badge?: boolean;
   ttlSeconds?: number;
-  /** Deep-link schemes by product, e.g. { kiorex: 'kiorex', kiorly: 'kiorly' }. */
+  /** Deep-link schemes by product, e.g. { patient: 'kiorly-patient', kiorly: 'kiorly' } (app ids: patient app, business app). */
   deepLinkSchemes?: Record<string, string>;
   apns?: { teamId?: string; keyId?: string; bundleId?: string; production?: boolean };
 }
@@ -76,12 +76,12 @@ export const MESSAGING_CHANNELS_DEFAULT = (): MessagingChannelsConfig => ({
   failoverOrder: { TRANSACTIONAL: ['WHATSAPP', 'SMS', 'EMAIL'], SECURITY: ['SMS', 'WHATSAPP'], REMINDER: ['WHATSAPP', 'SMS'], MARKETING: [] },
   quietHours: { start: '21:00', end: '09:00', timezone: 'Africa/Cairo', channels: ['WHATSAPP', 'SMS', 'PUSH'] },
   whatsapp: { windowHours: 24, requireApprovedTemplates: true, templates: {}, throttleBackoffSeconds: [30, 120, 600, 1800] },
-  push: { androidChannels: { bookings: 'kiorex-bookings', reminders: 'kiorex-reminders', orders: 'kiorex-orders', default: 'kiorex-default' }, badge: true, ttlSeconds: 86_400, deepLinkSchemes: { kiorex: 'kiorex', kiorly: 'kiorly' } },
+  push: { androidChannels: { bookings: 'kiorly-bookings', reminders: 'kiorly-reminders', orders: 'kiorly-orders', default: 'kiorly-default' }, badge: true, ttlSeconds: 86_400, deepLinkSchemes: { patient: 'kiorly-patient', kiorly: 'kiorly' } },
 });
 
 // ───────────────────────── validation ─────────────────────────
 
-/** `/{product}/{env}/{purpose}` in lower case, e.g. `/kiorex/staging/whatsapp_token`. */
+/** `/{product}/{env}/{purpose}` in lower case, e.g. `/kiorly/staging/whatsapp_token`. */
 export const SECRET_PATH = /^\/[a-z0-9][a-z0-9-]{0,30}\/[a-z0-9][a-z0-9-]{0,30}\/[a-z0-9][a-z0-9_-]{0,60}$/;
 const CREDENTIAL_KEY = /(^|_|-)(api_?key|token|password|passwd|secret|private_?key|credential|bearer|authorization|access_?key)s?$/i;
 const SECRET_LIKE_VALUE = /(AKIA[0-9A-Z]{16}|-----BEGIN|EAA[A-Za-z0-9]{40,}|sk_(live|test)_|^eyJ[A-Za-z0-9_-]{20,}\.)/;
@@ -200,7 +200,7 @@ function validateBlock(p: Record<string, unknown>, at: string, errors: string[],
       if (pu.badge !== undefined && typeof pu.badge !== 'boolean') errors.push(`${w}.badge must be boolean`);
       if (pu.deepLinkSchemes !== undefined) {
         if (!isObj(pu.deepLinkSchemes)) errors.push(`${w}.deepLinkSchemes must be an object`);
-        else for (const [prod, sch] of Object.entries(pu.deepLinkSchemes)) if (!['kiorex', 'kiorly'].includes(prod) || !(typeof sch === 'string' && /^[a-z][a-z0-9+.-]{1,30}$/.test(sch))) errors.push(`${w}.deepLinkSchemes.${prod}: product must be kiorex or kiorly and the scheme a URL scheme`);
+        else for (const [prod, sch] of Object.entries(pu.deepLinkSchemes)) if (!['patient', 'kiorly'].includes(prod) || !(typeof sch === 'string' && /^[a-z][a-z0-9+.-]{1,30}$/.test(sch))) errors.push(`${w}.deepLinkSchemes.${prod}: product must be patient or kiorly and the scheme a URL scheme`);
       }
       if (pu.apns !== undefined) {
         const a = pu.apns; if (!isObj(a)) errors.push(`${w}.apns must be an object`);

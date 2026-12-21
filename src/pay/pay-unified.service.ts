@@ -19,7 +19,7 @@ const FINANCE_MAX_PAGE = 200;
 const linkSecret = (): string => {
   const s = paySecretEnv().PAY_LINK_SECRET ?? ''; // resolved through the secret store when one is bound (scenario J)
   if (s.length >= 32) return s;
-  if (cfg().isProd) throw new Error('NEEDS_HUMAN: PAY_LINK_SECRET (32+ characters, Secrets Manager /kiorex/<env>/pay-link-secret) is required in production');
+  if (cfg().isProd) throw new Error('NEEDS_HUMAN: PAY_LINK_SECRET (32+ characters, Secrets Manager /kiorly/<env>/pay-link-secret) is required in production');
   return 'dev-only-pay-link-secret-not-for-production-0000';
 };
 

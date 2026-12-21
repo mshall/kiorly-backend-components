@@ -5,7 +5,7 @@ import { isSafetyControlKey, SAFETY_CONTROL_TOKENS } from './safety-controls';
 
 describe('ADR-025: safety controls can never be registered as flags', () => {
   const svc = new FlagsService({} as never, { register: () => undefined } as never);
-  const bad = ['rx_safety_checks', 'clinic.encounter_signoff', 'audit_logging', 'kiorex.consent_enforcement', 'lab.qc_block', 'pharmacy.lot_expiry_block', 'pharmacy.recall_block', 'privileged_mfa', 'tenant_isolation', 'breach_response', 'kiorex.emergency_routing', 'lab.critical_value_escalation', 'pharmacist_signoff', 'clinic.record_export'];
+  const bad = ['rx_safety_checks', 'clinic.encounter_signoff', 'audit_logging', 'kiorly.consent_enforcement', 'lab.qc_block', 'pharmacy.lot_expiry_block', 'pharmacy.recall_block', 'privileged_mfa', 'tenant_isolation', 'breach_response', 'kiorly.emergency_routing', 'lab.critical_value_escalation', 'pharmacist_signoff', 'clinic.record_export'];
   it.each(bad)('registry refuses %s', async (key) => {
     expect(isSafetyControlKey(key)).toBe(true);
     await expect(svc.registerDefinition('admin', { key, product: 'kiorly', class: 'MODULE', scopes: ['GLOBAL'], dependsOn: [], description: 'x', whenOff: 'x' })).rejects.toMatchObject({ response: { code: 'SAFETY_CONTROL_NOT_A_FLAG' } });
@@ -21,9 +21,9 @@ describe('ADR-025: safety controls can never be registered as flags', () => {
     const mine = new Map(FLAG_CATALOGUE.map((f) => [f.key, f]));
     for (const c of CONTRACT_CATALOGUE as readonly any[]) {
       if (String(c.key).includes('<')) continue; // patterns
-      const m = mine.get(c.key); // contracts still publish the legacy kiorex.* names
+      const m = mine.get(c.key); // contracts still publish the legacy kiorly.* names
       expect(m ? 'present' : `missing ${c.key}`).toBe('present');
-      expect(m!.product).toBe(c.product === 'kiorex' ? 'kiorly' : c.product === 'kiorex-account' ? 'kiorly-account' : c.product); // contracts still publish the old product names
+      expect(m!.product).toBe(c.product === 'kiorly' ? 'kiorly' : c.product === 'kiorly-account' ? 'kiorly-account' : c.product); // contracts still publish the old product names
     }
   });
 });

@@ -18,7 +18,7 @@ export const cfg = () => ({
   nodeEnv: env('NODE_ENV', 'development'),
   isProd: env('NODE_ENV') === 'production',
   oidcIssuer: env('OIDC_ISSUER', 'http://localhost:4400'),
-  oidcAudience: env('OIDC_AUDIENCE', 'kiorex-api'),
+  oidcAudience: env('OIDC_AUDIENCE', 'kiorly-api'),
   /** Staff sign-in pool where MFA is required for every sign-in (founder decision 10 Dec 2026); empty = none. Only its tokens may carry the namespaced MFA claims. */
   oidcPrivilegedIssuer: env('OIDC_PRIVILEGED_ISSUER', ''),
   kiorlyBaseUrl: env('KIORLY_BASE_URL', 'http://localhost:3010/marketplace/v1'),
@@ -81,7 +81,7 @@ export const cfg = () => ({
   /** G-XP-01: the imaging port talks to the real Kiorly Radiology API of each linked facility (Passport service token). Default false: the mock centre (unchanged). */
   imagingHttpEnabled: bool('KX_IMAGING_HTTP_ENABLED', false),
   /** G-XP-01 2b-A: the Passport client-credentials identity of this platform; its secret by REFERENCE only (env:NAME or an injected aws-sm/huawei-csms path). */
-  passportServiceClientId: env('PASSPORT_SERVICE_CLIENT_ID', 'kiorex-platform-service'),
+  passportServiceClientId: env('PASSPORT_SERVICE_CLIENT_ID', 'kiorly-platform-service'),
   /** Passport issuer for the service identity; empty = OIDC_ISSUER (the same Passport that signs patient tokens). */
   passportServiceIssuer: env('PASSPORT_SERVICE_ISSUER', ''),
   passportServiceSecretRef: env('PASSPORT_SERVICE_CLIENT_SECRET_REF', 'env:KX_SECRET_PASSPORT_KIORLY_PLATFORM_SERVICE'),

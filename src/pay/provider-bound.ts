@@ -84,12 +84,12 @@ export const PROVIDER_WIRE_FIELDS: Record<string, string[]> = {
     'signature', 'chargeRequest', 'referenceNumber', 'paymentMethod', 'amount', 'cardToken', 'customerProfileId', 'currencyCode', 'refundAmount', 'fawryRefNumber', 'reason', 'merchantRefNumber', 'enable3DS',
     'authCaptureModePayment', 'returnUrl3DS', 'cvv', 'paymentType', 'description', 'customerMobile', 'customerEmail', 'customerName'],
   stripe: ['mode', 'client_reference_id', 'success_url', 'cancel_url', 'line_items[0][quantity]', 'line_items[0][price_data][currency]', 'line_items[0][price_data][unit_amount]',
-    'line_items[0][price_data][product_data][name]', 'payment_intent_data[metadata][kiorex_payment_id]', 'metadata[kiorex_payment_id]', 'payment_intent_data[metadata][kiorly_payment_id]', 'metadata[kiorly_payment_id]', 'payment_intent_data[capture_method]',
-    'payment_intent', 'amount', 'metadata[kiorex_refund_id]', 'metadata[kiorly_refund_id]', 'amount_to_capture', 'expand[]'],
+    'line_items[0][price_data][product_data][name]', 'payment_intent_data[metadata][kiorly_payment_id]', 'metadata[kiorly_payment_id]', 'payment_intent_data[capture_method]',
+    'payment_intent', 'amount', 'metadata[kiorly_refund_id]', 'amount_to_capture', 'expand[]'],
   gateway: ['reference', 'amountMinor', 'currency', 'capture', 'threeDs', 'returnUrl', 'webhookUrl', 'paymentRef'],
   kashier: ['merchantId', 'order', 'amount', 'currency', 'allowedMethods', 'merchantRedirect', 'serverWebhook', 'manualCapture', 'enable3DS', 'apiOperation', 'reason', 'transaction.amount'],
 };
 /** The only free texts a provider ever receives in a name, description, person or reason field: fixed labels, or `refund <refundId>`. */
-export const PROVIDER_FIXED_TEXT = ['Kiorly payment', 'Kiorly', 'noreply@kiorly.com', 'kiorly-payment', 'Kiorly payment', 'Kiorly', 'Patient', 'NA', 'noreply@kiorex.com', 'kiorex-payment', 'ar-eg', 'en-gb'];
+export const PROVIDER_FIXED_TEXT = ['Kiorly payment', 'Kiorly', 'noreply@kiorly.com', 'kiorly-payment', 'Patient', 'NA', 'ar-eg', 'en-gb'];
 export const FIXED_TEXT_FIELDS = /(^|\.|\[)(name|description|first_name|last_name|email|phone_number|street|building|city|state|apartment|floor|reason|customerName|customerEmail|customerMobile|itemId)(\]|$)/;
 export const isFixedProviderText = (v: string) => PROVIDER_FIXED_TEXT.includes(v) || /^refund [A-Za-z0-9_:.\-]{1,160}$/.test(v);

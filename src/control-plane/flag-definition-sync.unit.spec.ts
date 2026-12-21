@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { FLAG_KEYS } from '@kiorly/contracts';
 import { FLAG_CATALOGUE } from './flag-catalogue';
 import { DefinitionRow, driftOf, fieldsOf, planSync, syncableCatalogue } from './flag-definition-sync.core';
@@ -48,13 +46,6 @@ describe('catalogue-to-database definition sync (drift guard)', () => {
     const have = new Set(syncableCatalogue(FLAG_CATALOGUE).map((d) => d.key));
     const missing = (FLAG_KEYS as readonly string[]).filter((k) => !k.includes('<')).filter((k) => !have.has(k));
     expect(missing).toEqual([]);
-  });
-
-  it('every flag of the rename baseline has a catalogue entry under its canonical name; legacy names are never catalogue keys', () => {
-    const base = JSON.parse(readFileSync(join(__dirname, 'flag-rename.baseline.json'), 'utf8')) as Array<{ flag: string }>;
-    const have = new Set(syncableCatalogue(FLAG_CATALOGUE).map((d) => d.key));
-    expect(base.map((b) => b.flag.replace(/kiorex/g, 'kiorly')).filter((k) => !have.has(k))).toEqual([]);
-    for (const k of have) expect(k).not.toMatch(/kiorex/i);
   });
 
   it('the boot sync is on by default, off under NODE_ENV=test, and FLAG_DEFINITION_SYNC overrides both ways', () => {

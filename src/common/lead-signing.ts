@@ -3,7 +3,7 @@ import { deriveIntakeSigningKey } from '@kiorly/contracts';
 type Env = Record<string, string | undefined>;
 
 /** Fixed value used ONLY outside production (local dev, tests, e2e). Never accepted in production. */
-export const DEV_LEAD_SIGNING_SECRET = 'kiorex-dev-lead-signing-secret';
+export const DEV_LEAD_SIGNING_SECRET = 'kiorly-dev-lead-signing-secret';
 /** Production floor: the setup script writes 64 hex characters (256 bits). */
 export const MIN_PROD_LEAD_SECRET_LENGTH = 32;
 

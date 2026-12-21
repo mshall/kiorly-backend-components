@@ -114,19 +114,18 @@ export class FailoverAdapter implements MessagingAdapter {
 /** Android notification channel (created by the app at start, see apps/mobile/src/lib/notificationChannels.ts) per template family; ids come from config `push.androidChannels`. */
 export function pushChannelFor(templateId: string, channels: Record<string, string> = {}): string {
   const pick = (k: string, d: string) => channels[k] || d;
-  if (/^(BOOKING|WAITLIST|DEPOSIT|TELE_SESSION)/.test(templateId)) return pick('bookings', 'kiorex-bookings');
-  if (/^(FOLLOW_UP|REVIEW|CARE_PLAN)/.test(templateId)) return pick('reminders', 'kiorex-reminders');
-  if (/^(PHARMACY|LAB|HOME_VISIT|RECORD)/.test(templateId)) return pick('orders', 'kiorex-orders');
-  return process.env.PUSH_ANDROID_CHANNEL_ID || pick('default', 'kiorex-default');
+  if (/^(BOOKING|WAITLIST|DEPOSIT|TELE_SESSION)/.test(templateId)) return pick('bookings', 'kiorly-bookings');
+  if (/^(FOLLOW_UP|REVIEW|CARE_PLAN)/.test(templateId)) return pick('reminders', 'kiorly-reminders');
+  if (/^(PHARMACY|LAB|HOME_VISIT|RECORD)/.test(templateId)) return pick('orders', 'kiorly-orders');
+  return process.env.PUSH_ANDROID_CHANNEL_ID || pick('default', 'kiorly-default');
 }
 
 /** Deep link for a push: explicit `data.deepLink` wins (validated against the configured schemes), else derived from the ids the app already routes on. */
-/** The patient app and the staff app keep the schemes their installed builds register (config `push.deepLinkSchemes` overrides). */
-const DEFAULT_DEEP_LINK_SCHEMES: Record<string, string> = { kiorex: 'kiorex', kiorly: 'kiorly' };
-export function pushDeepLink(data: Record<string, unknown> | undefined, schemes: Record<string, string> = DEFAULT_DEEP_LINK_SCHEMES): string | undefined {
-  const product = data?.product === 'kiorly' ? 'kiorly' : 'kiorex';
+export function pushDeepLink(data: Record<string, unknown> | undefined, schemesIn?: Record<string, string>): string | undefined {
+  const product = data?.product === 'kiorly' ? 'kiorly' : 'patient';
+  const schemes: Record<string, string> = { kiorly: 'kiorly', ...(schemesIn ?? {}) }; if (!schemes.patient) schemes.patient = 'kiorly-patient'; // patient app kiorly-patient://, business app kiorly://
   const explicit = typeof data?.deepLink === 'string' ? data.deepLink : undefined;
-  if (explicit) { const m = /^([a-z][a-z0-9+.-]*):\/\/(.+)$/.exec(explicit); return m && m[1] === (schemes?.[product] ?? product) ? buildDeepLink(product, m[2], schemes) ?? undefined : undefined; }
+  if (explicit) { const m = /^([a-z][a-z0-9+.-]*):\/\/(.+)$/.exec(explicit); return m && m[1] === (schemes[product] ?? product) ? buildDeepLink(product, m[2], schemes) ?? undefined : undefined; }
   const id = (k: string) => (typeof data?.[k] === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(data[k] as string) ? (data[k] as string) : '');
   const booking = id('bookingId') || id('appointmentId'); const order = id('pharmacyOrderId') || id('orderId'); const lab = id('labBookingId');
   const path = booking ? `appointment/${booking}` : lab ? `lab/booking/${lab}` : order ? `pharmacy/order/${order}` : '';

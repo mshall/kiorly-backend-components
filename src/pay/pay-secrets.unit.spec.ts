@@ -7,22 +7,22 @@ describe('pay secrets on the engines secret store', () => {
   afterEach(() => __resetPaySecrets());
 
   it('a payment reference must name its store: bare paths and cloud-pinned references are refused', () => {
-    expect(payRefProblem('/kiorex/test/paymob-secret-key')).toBe('BARE_PATH');
-    expect(payRefProblem('aws-sm:/kiorex/test/paymob-secret-key')).toBe('CLOUD_PINNED');
-    expect(payRefProblem('huawei-csms:/kiorex/test/paymob-secret-key')).toBe('CLOUD_PINNED');
-    expect(isPayRef('secret:/kiorex/test/paymob-secret-key')).toBe(true);
+    expect(payRefProblem('/kiorly/test/paymob-secret-key')).toBe('BARE_PATH');
+    expect(payRefProblem('aws-sm:/kiorly/test/paymob-secret-key')).toBe('CLOUD_PINNED');
+    expect(payRefProblem('huawei-csms:/kiorly/test/paymob-secret-key')).toBe('CLOUD_PINNED');
+    expect(isPayRef('secret:/kiorly/test/paymob-secret-key')).toBe(true);
     expect(isPayRef('env:PAYMOB_SECRET_KEY')).toBe(true);
-    expect(payRefFor({ purpose: 'paymob-secret-key', env: 'PAYMOB_SECRET_KEY' }, 'sandbox', BOUND)).toBe('secret:/kiorex/test/paymob-secret-key');
+    expect(payRefFor({ purpose: 'paymob-secret-key', env: 'PAYMOB_SECRET_KEY' }, 'sandbox', BOUND)).toBe('secret:/kiorly/test/paymob-secret-key');
     expect(payRefFor({ purpose: 'paymob-secret-key', env: 'PAYMOB_SECRET_KEY' }, 'sandbox', {})).toBe('env:PAYMOB_SECRET_KEY'); // nothing bound: explicit env route, never an implied AWS
   });
 
   it('without a bound store a secret: reference fails NO_STORE (it never reaches a cloud by default)', async () => {
     const r = paySecretResolver({} as NodeJS.ProcessEnv);
-    expect((await r.describe('secret:/kiorex/test/paymob-secret-key')).state).toBe('NO_STORE');
+    expect((await r.describe('secret:/kiorly/test/paymob-secret-key')).state).toBe('NO_STORE');
   });
 
   it('a bound store resolves the catalogue, gates readiness per PSP, and keeps the previous webhook secret during a rotation', async () => {
-    const seed = { '/kiorex/test/paymob-secret-key': 'egy_sk_test_fixture', '/kiorex/test/paymob-public-key': 'egy_pk_test_fixture', '/kiorex/test/paymob-hmac-secret': 'hmac-v1', '/kiorex/test/paymob-integration-ids': '11', '/kiorex/test/payment-fingerprint-pepper': 'pepper-fixture', '/kiorex/test/pay-link-secret': 'l'.repeat(40) };
+    const seed = { '/kiorly/test/paymob-secret-key': 'egy_sk_test_fixture', '/kiorly/test/paymob-public-key': 'egy_pk_test_fixture', '/kiorly/test/paymob-hmac-secret': 'hmac-v1', '/kiorly/test/paymob-integration-ids': '11', '/kiorly/test/payment-fingerprint-pepper': 'pepper-fixture', '/kiorly/test/pay-link-secret': 'l'.repeat(40) };
     const r = paySecretResolver(BOUND, { transport: (async () => ({ status: 500, headers: {}, body: '' })) as never, localSeed: seed });
     const rep = await loadPaySecrets(['paymob'], { env: BOUND, resolver: r });
     expect(rep.ok).toBe(true);

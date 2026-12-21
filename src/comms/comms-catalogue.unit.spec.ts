@@ -8,7 +8,7 @@ describe('hub template registry vs the contract catalogue', () => {
     for (const product of Object.keys(COMMS_TEMPLATE_PREFIX)) for (const p of COMMS_PURPOSES) {
       const contractKey = templateKeyFor(product, p.code);
       if (!contractKey) continue;
-      const key = contractKey.replace(/^kiorex\./, 'kiorly.'); // the vendored contract still names the hub's own product with the old word
+      const key = contractKey.replace(/^kiorly\./, 'kiorly.'); // the vendored contract still names the hub's own product with the old word
       n++;
       const hub = templateOf(key); const cat = COMMS_TEMPLATE_CATALOGUE.find((t) => t.purpose === p.code)!;
       if (!hub) { missing.push(key); continue; }
@@ -21,7 +21,7 @@ describe('hub template registry vs the contract catalogue', () => {
   it('review invitation: the survey link goes to the Kiorly survey host, else the product host, else the in-app wording (never a bare token)', () => {
     const t = templateOf('pharmacy.review_invitation')!;
     const v = { org: 'Demo Pharmacy', link: 'svy_abcdef123456' };
-    expect(render(t, 'en', withLinks(t.key, v, { COMMS_SURVEY_BASE_URL: 'https://kiorex.example/survey/', COMMS_LINK_BASE_URL_PHARMACY: 'https://pharmacy.example/o/' })).text).toBe('How was your visit to Demo Pharmacy? Share your rating here: https://kiorex.example/survey/svy_abcdef123456');
+    expect(render(t, 'en', withLinks(t.key, v, { COMMS_SURVEY_BASE_URL: 'https://kiorly.example/survey/', COMMS_LINK_BASE_URL_PHARMACY: 'https://pharmacy.example/o/' })).text).toBe('How was your visit to Demo Pharmacy? Share your rating here: https://kiorly.example/survey/svy_abcdef123456');
     expect(render(t, 'en', withLinks(t.key, v, { COMMS_LINK_BASE_URL_PHARMACY: 'https://pharmacy.example/o/' })).text).toContain('https://pharmacy.example/o/svy_abcdef123456');
     const none = render(t, 'ar', withLinks(t.key, v, {})).text;
     expect(none).toContain('شارك تقييمك في التطبيق'); expect(none).not.toContain('svy_');

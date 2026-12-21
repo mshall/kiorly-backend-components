@@ -274,23 +274,23 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * A booking deposit, nurse home deposit, pharmacy or lab order created by the EXISTING PayService code (rewards, sponsored and corporate reservations, purpose, booking and order
-   * refs: unchanged) whose provider step is orchestrated: merchant (product `kiorex`, tenantRef = the clinic or partner org, MARKETPLACE), routing, attempts, UNKNOWN handling and the
+   * refs: unchanged) whose provider step is orchestrated: merchant (product `kiorly`, tenantRef = the clinic or partner org, MARKETPLACE), routing, attempts, UNKNOWN handling and the
    * checkout action. Capture, refund, release, payout, rewards and refund-to-credit then follow today's purpose path, so the accounting is exactly the legacy accounting.
    * Returns null when no marketplace merchant is configured for the org (the caller keeps the legacy PSP path: a partial rollout is safe).
    */
   async createBoundIntent(b: { purpose: 'DEPOSIT' | 'PHARMACY' | 'LAB'; bookingId?: string; orderRef?: string; sub?: string | null; clinicId: string; amountMinor: number; currency: string; rewardMinor?: number; sponsoredMinor?: number; corporateMinor?: number; subjectType: string; subjectId: string; method?: MethodFamily; channel?: PaymentContext['channel'] }): Promise<PaymentIntent | null> {
     if (!payOrchestrationOn()) return null;
     const cp = await this.cp.inForce();
-    const m = cp.doc.merchants.find((x) => x.tenantRef === b.clinicId && x.product === 'kiorex' && x.operatingModel === 'MARKETPLACE' && x.status === 'ACTIVE');
+    const m = cp.doc.merchants.find((x) => x.tenantRef === b.clinicId && x.product === 'kiorly' && x.operatingModel === 'MARKETPLACE' && x.status === 'ACTIVE');
     if (!m) return null;
     const scope = b.bookingId ? `booking:${b.bookingId}` : `order:${b.purpose}:${b.orderRef}`;
     const n = await this.prisma.paymentIntent.count({ where: b.bookingId ? { bookingId: b.bookingId } : { orderRef: b.orderRef, purpose: b.purpose } });
-    const key = `kiorex:${b.clinicId}:${scope}:${n + 1}`;
+    const key = `kiorly:${b.clinicId}:${scope}:${n + 1}`;
     try {
-      await this.prisma.paymentIntent.create({ data: { id: newId('pay'), clinicId: b.clinicId, bookingId: b.bookingId ?? null, orderRef: b.orderRef ?? null, purpose: b.purpose, sub: b.sub ?? null, merchantId: m.id, operatingModel: 'MARKETPLACE', product: 'kiorex', productRef: `${b.subjectType}:${b.subjectId}`.slice(0, 200), amountMinor: b.amountMinor, currency: b.currency, psp: 'unrouted', captureMode: 'AUTO', method: b.method ?? 'card', configVersion: cp.version, idempotencyKey: key, requestHash: scope, rewardMinor: b.rewardMinor ?? 0, sponsoredMinor: b.sponsoredMinor ?? 0, corporateMinor: b.corporateMinor ?? 0, status: 'CREATED' } });
+      await this.prisma.paymentIntent.create({ data: { id: newId('pay'), clinicId: b.clinicId, bookingId: b.bookingId ?? null, orderRef: b.orderRef ?? null, purpose: b.purpose, sub: b.sub ?? null, merchantId: m.id, operatingModel: 'MARKETPLACE', product: 'kiorly', productRef: `${b.subjectType}:${b.subjectId}`.slice(0, 200), amountMinor: b.amountMinor, currency: b.currency, psp: 'unrouted', captureMode: 'AUTO', method: b.method ?? 'card', configVersion: cp.version, idempotencyKey: key, requestHash: scope, rewardMinor: b.rewardMinor ?? 0, sponsoredMinor: b.sponsoredMinor ?? 0, corporateMinor: b.corporateMinor ?? 0, status: 'CREATED' } });
     } catch (e) { if ((e as { code?: string }).code !== 'P2002') throw e; } // a concurrent checkout of the same booking or order won: use its payment
     const p = await this.prisma.paymentIntent.findUniqueOrThrow({ where: { idempotencyKey: key } });
-    return this.confirm(p.id, { method: (b.method ?? 'card') as MethodFamily, channel: b.channel, tenantRef: b.clinicId, product: 'kiorex' });
+    return this.confirm(p.id, { method: (b.method ?? 'card') as MethodFamily, channel: b.channel, tenantRef: b.clinicId, product: 'kiorly' });
   }
 
   private readonly subjectHandlers = new Map<string, Array<(e: SubjectEvent) => Promise<void>>>();

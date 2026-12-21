@@ -88,7 +88,7 @@ describe('D-37 hierarchy through FlagsService (fake Prisma)', () => {
     expect(await svc.evaluate(KEY, { role: 'clinician' })).toEqual({ effective: false, reason: 'OFF_ROLE', scope: 'ROLE' });
     expect(await svc.evaluate(KEY, { userId: 'User-1' })).toEqual({ effective: false, reason: 'OFF_USER', scope: 'USER' });
     // wrong values inherit
-    expect(await svc.evaluate(KEY, { product: 'kiorex', plan: 'lite', branchId: 'Br_2', role: 'admin', userId: 'user-1' })).toEqual({ effective: true, reason: 'ON' });
+    expect(await svc.evaluate(KEY, { product: 'kiorly', plan: 'lite', branchId: 'Br_2', role: 'admin', userId: 'user-1' })).toEqual({ effective: true, reason: 'ON' });
   });
 
   it('keeps the signed product snapshot wire format unchanged: local layers are never serialised', async () => {

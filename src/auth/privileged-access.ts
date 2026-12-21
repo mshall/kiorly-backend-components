@@ -19,7 +19,7 @@ import {
 } from './break-glass';
 
 /** Keep this module Nest-free (unit tests load without @nestjs/common ESM). Mirrors `common/auth` KA-10 constants. */
-export const STEP_UP_ACR = 'urn:kiorex:acr:mfa';
+export const STEP_UP_ACR = 'urn:kiorly:acr:mfa';
 export const STEP_UP_MAX_AGE_S = 300;
 export const STEP_UP_CLOCK_SKEW_S = 60;
 
@@ -84,7 +84,7 @@ export type MfaAssurance = {
 };
 
 /**
- * Trusted MFA from signed claims only. Patient-pool `kiorex:acr` stamps are ignored by `mfaClaims`
+ * Trusted MFA from signed claims only. Patient-pool `kiorly:acr` stamps are ignored by `mfaClaims`
  * (privileged issuer only) — provider switching must not mint step-up.
  */
 export function trustedMfaAssurance(
@@ -106,7 +106,7 @@ export function trustedMfaAssurance(
 
 /**
  * MFA claims when the token is NOT from the privileged issuer: only standard `acr`/`amr` count.
- * Cognito-style `kiorex:acr` / `kiorex:amr` on a patient / other pool must never mint step-up (provider switch ≠ MFA).
+ * Cognito-style `kiorly:acr` / `kiorly:amr` on a patient / other pool must never mint step-up (provider switch ≠ MFA).
  */
 /** Minimal token payload shape for issuer MFA claim extraction (no jose dependency). */
 export type MfaTokenPayload = {
@@ -114,8 +114,8 @@ export type MfaTokenPayload = {
   acr?: string;
   amr?: unknown;
   auth_time?: number;
-  'kiorex:acr'?: string;
-  'kiorex:amr'?: unknown;
+  'kiorly:acr'?: string;
+  'kiorly:amr'?: unknown;
   [key: string]: unknown;
 };
 
@@ -128,8 +128,8 @@ export function mfaClaimsForIssuer(
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
   if (privileged && iss === privileged) {
     return {
-      acr: typeof payload['kiorex:acr'] === 'string' ? payload['kiorex:acr'] : undefined,
-      amr: strings(payload['kiorex:amr']),
+      acr: typeof payload['kiorly:acr'] === 'string' ? payload['kiorly:acr'] : undefined,
+      amr: strings(payload['kiorly:amr']),
     };
   }
   return {
@@ -140,7 +140,7 @@ export function mfaClaimsForIssuer(
 
 /**
  * True when MFA looks trusted for this payload under the privileged-issuer rule.
- * For a non-privileged issuer presenting only `kiorex:*` stamps this must stay false (provider switch ≠ MFA).
+ * For a non-privileged issuer presenting only `kiorly:*` stamps this must stay false (provider switch ≠ MFA).
  */
 export function providerSwitchWouldBypassMfa(
   payload: MfaTokenPayload,

@@ -477,7 +477,7 @@ export class InternalDashboardsService {
 
   // ── HR actions ──
   private hrBrandOf(u: AuthUser, brand: string): Brand {
-    if (brand !== 'marketplace' && brand !== 'kiorly') throw badRequest('BRAND_INVALID', 'brand must be kiorex or kiorly');
+    if (brand !== 'marketplace' && brand !== 'kiorly') throw badRequest('BRAND_INVALID', 'brand must be kiorly or kiorly');
     if (!canOpenDashboard(u.roles, 'hr', brand)) throw forbidden('FORBIDDEN_BRAND', 'Not your brand');
     return brand;
   }

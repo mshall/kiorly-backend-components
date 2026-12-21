@@ -130,7 +130,7 @@ describe('D-37 hierarchy: inheritance and overrides', () => {
     // wrong value for the same dimension inherits
     const wrong: Record<LocalHierarchyScope, EvalContext> = {
       ENVIRONMENT: { environment: 'test' },
-      PRODUCT: { product: 'kiorex' },
+      PRODUCT: { product: 'kiorly' },
       PLAN: { plan: 'lite' },
       BRANCH: { branchId: 'BR_1' }, // case-sensitive id
       ROLE: { role: 'admin' },
@@ -211,7 +211,7 @@ describe('D-37 hierarchy: inheritance and overrides', () => {
       if (scope === 'COHORT') remainingCohort = false;
       else remaining = remaining.filter((s) => s !== scope);
     }
-    expect(evaluateFlag(mapOf(flag(KEY, { hierarchyOff: ALL_OFF, cohortOff: { pilot: 'OFF' } })), KEY, { ...ctx, environment: 'prod', product: 'kiorex', plan: 'lite', cohort: 'ga', branchId: 'br_2', role: 'admin', userId: 'user_2' })).toEqual({ effective: true, reason: 'ON' });
+    expect(evaluateFlag(mapOf(flag(KEY, { hierarchyOff: ALL_OFF, cohortOff: { pilot: 'OFF' } })), KEY, { ...ctx, environment: 'prod', product: 'kiorly', plan: 'lite', cohort: 'ga', branchId: 'br_2', role: 'admin', userId: 'user_2' })).toEqual({ effective: true, reason: 'ON' });
   });
 });
 

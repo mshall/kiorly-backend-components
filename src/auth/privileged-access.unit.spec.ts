@@ -56,14 +56,14 @@ describe('SEC-05 privileged MFA assurance (FIXTURE_TESTED)', () => {
     });
   });
 
-  it('provider switching must not bypass MFA: kiorex:* stamps on a non-privileged issuer stay untrusted', () => {
+  it('provider switching must not bypass MFA: kiorly:* stamps on a non-privileged issuer stay untrusted', () => {
     const staff = 'https://staff.example.test/pool';
     const patient = 'https://patient.example.test/pool';
     const stamped = {
       iss: patient,
       auth_time: freshAuth,
-      'kiorex:acr': STEP_UP_ACR,
-      'kiorex:amr': ['mfa'],
+      'kiorly:acr': STEP_UP_ACR,
+      'kiorly:amr': ['mfa'],
     };
     expect(mfaClaimsForIssuer(stamped, { privilegedIssuer: staff, tokenIssuer: patient })).toEqual({
       acr: undefined,
@@ -74,8 +74,8 @@ describe('SEC-05 privileged MFA assurance (FIXTURE_TESTED)', () => {
     const fromStaff = {
       iss: staff,
       auth_time: freshAuth,
-      'kiorex:acr': STEP_UP_ACR,
-      'kiorex:amr': ['mfa'],
+      'kiorly:acr': STEP_UP_ACR,
+      'kiorly:amr': ['mfa'],
     };
     expect(mfaClaimsForIssuer(fromStaff, { privilegedIssuer: staff, tokenIssuer: staff })).toEqual({
       acr: STEP_UP_ACR,

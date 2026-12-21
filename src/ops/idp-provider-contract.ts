@@ -199,7 +199,7 @@ export function buildMultiProviderConfigSummary(env: NodeJS.ProcessEnv = process
       },
     ],
     trustedIssuers: [cognitoIssuer, environment === 'local' ? localIssuer : null].filter((x): x is string => !!x),
-    audiences: ['kiorex-api'],
+    audiences: ['kiorly-api'],
     notes: [
       'Cognito continues until a separately approved migration (no forced cutover).',
       'Keycloak is supported but disabled by default in this projection.',

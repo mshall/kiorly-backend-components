@@ -4,12 +4,12 @@ import * as assert from 'node:assert/strict';
 const prod = (o: Record<string, string> = {}) => ({ NODE_ENV: "production", ...o }) as NodeJS.ProcessEnv;
 
 test("production: only the listed hosts and the configured pay hosts; https only; no credentials in the URL", () => {
-  const env = prod({ PAY_REDIRECT_HOSTS: "accept.psp.example, *.pay.example", PUBLIC_BASE_URL: "https://api.kiorex.example" });
-  assert.deepEqual(payRedirectHosts(env), ["accept.psp.example", "*.pay.example", "api.kiorex.example"]);
+  const env = prod({ PAY_REDIRECT_HOSTS: "accept.psp.example, *.pay.example", PUBLIC_BASE_URL: "https://api.kiorly.example" });
+  assert.deepEqual(payRedirectHosts(env), ["accept.psp.example", "*.pay.example", "api.kiorly.example"]);
   assert.equal(payRedirectAllowed("https://accept.psp.example/checkout?id=1", env), true);
   assert.equal(payRedirectAllowed("https://eu.pay.example/x", env), true);
   assert.equal(payRedirectAllowed("https://pay.example/x", env), false, "the wildcard needs a subdomain");
-  assert.equal(payRedirectAllowed("https://api.kiorex.example/checkout/abc", env), true);
+  assert.equal(payRedirectAllowed("https://api.kiorly.example/checkout/abc", env), true);
   assert.equal(payRedirectAllowed("https://evil.example/checkout", env), false);
   assert.equal(payRedirectAllowed("https://accept.psp.example.evil.example/", env), false);
   assert.equal(payRedirectAllowed("http://accept.psp.example/", env), false, "https only");

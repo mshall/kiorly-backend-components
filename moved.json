@@ -1,7 +1,7 @@
 {
  "source": {
   "repo": "https://github.com/mshall/kiorly-marketplace.git",
-  "sha": "6d2ac0ade56e81edcf240d2a930f8de1531549f8"
+  "sha": "f8d5368ec1f7d06d67dfcece0e411586ee26bda2"
  },
  "dirs": [
   "address",
@@ -331,7 +331,6 @@
   "control-plane/flag-hierarchy.ts",
   "control-plane/flag-hierarchy.unit.spec.ts",
   "control-plane/flag-ownership-reconcile.unit.spec.ts",
-  "control-plane/flag-rename.baseline.json",
   "control-plane/flag.guard.ts",
   "control-plane/flags.service.ts",
   "control-plane/gate-catalogue.ts",
@@ -476,10 +475,6 @@
   "ops/admin-operation-inventory.ts",
   "ops/audit-integrity.controller.ts",
   "ops/audit-integrity.service.ts",
-  "ops/audit-rechain.cli.ts",
-  "ops/audit-rechain.store.ts",
-  "ops/audit-rechain.ts",
-  "ops/audit-rechain.unit.spec.ts",
   "ops/billing-read-contracts.ts",
   "ops/billing-read-contracts.unit.spec.ts",
   "ops/billing-read.controller.ts",

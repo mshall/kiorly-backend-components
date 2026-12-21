@@ -30,7 +30,7 @@ describe('Control Center actionable approvals helpers', () => {
 
   it('binds flag / partner / plan / seo / campaign rows to exact domain decide paths', () => {
     const flag = flagItem({
-      id: 'fcr1', flagKey: 'kiorex.demo', scope: 'GLOBAL', scopeId: '', requestedBy: 'alice', createdAt: '2026-12-13T00:00:00.000Z',
+      id: 'fcr1', flagKey: 'kiorly.demo', scope: 'GLOBAL', scopeId: '', requestedBy: 'alice', createdAt: '2026-12-13T00:00:00.000Z',
     }, now);
     expect(flag.type).toBe('flag_request');
     expect(flag.decide.paths.approve).toBe('admin/flags/requests/fcr1/approve');

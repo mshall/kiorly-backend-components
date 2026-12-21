@@ -17,7 +17,7 @@ export type TestSend = 'SMS' | 'EMAIL' | 'WHATSAPP' | 'PUSH';
 
 export interface IntegrationDef {
   key: IntegrationKey; group: IntegrationGroup; label: { en: string; ar: string };
-  /** Who runs the code that talks to the vendor. `kiorex` rows are fully observable from this API. */
+  /** Who runs the code that talks to the vendor. `kiorly` rows are fully observable from this API. */
   owner: 'kiorly' | 'clinic' | 'passport' | 'aws';
   observable: boolean;
   /** Variable names (never values) that must be present for REAL mode, and optional ones. */
@@ -78,7 +78,7 @@ export const INTEGRATIONS: readonly IntegrationDef[] = [
   { key: 'KIORLY_PAY', group: 'payments', label: { en: 'Kiorly Pay gateway (neutral contract)', ar: 'بوابة كيورلي باي' }, owner: 'kiorly', observable: true,
     requiredEnv: ['PAYMENT_MODE', 'PAYMENT_PROVIDER', 'PAYMENT_ENABLED_PSPS', 'KIORLYPAY_API_URL', 'KIORLYPAY_API_KEY', 'KIORLYPAY_WEBHOOK_SECRET', 'PUBLIC_BASE_URL'], optionalEnv: [],
     modeOf: pspMode('kiorly_pay'), problems: pspProblems('kiorly_pay'), webhook: { path: '/api/v1/pay/webhooks/kiorly_pay', secretEnv: 'KIORLYPAY_WEBHOOK_SECRET', note: 'X-Webhook-Timestamp + X-Webhook-Signature (HMAC-SHA256)' },
-    runbook: { file: 'INTEGRATION_RUNBOOK_PAYMENTS.md', anchor: 'kiorex-pay' }, needsHuman: ['NH-PSP'] },
+    runbook: { file: 'INTEGRATION_RUNBOOK_PAYMENTS.md', anchor: 'kiorly-pay' }, needsHuman: ['NH-PSP'] },
   { key: 'SMS', group: 'messaging', label: { en: 'SMS', ar: 'الرسائل النصية' }, owner: 'kiorly', observable: true, testSend: 'SMS',
     requiredEnv: ['SMS_MODE', 'SMS_API_URL', 'SMS_API_KEY', 'SMS_SENDER_ID', 'SMS_WEBHOOK_SECRET'], optionalEnv: ['SMS_PROVIDER', 'SMS_WEBHOOK_PUBLIC_URL', 'SMS_TIMEOUT_MS', 'SMS_MAX_RETRIES'],
     ...msgKind('SMS'), webhook: { path: '/api/v1/messaging/webhooks/sms', secretEnv: 'SMS_WEBHOOK_SECRET', note: 'Delivery status; HMAC (gateway) or the vendor signature (Twilio)' },

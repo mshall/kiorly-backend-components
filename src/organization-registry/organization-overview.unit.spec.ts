@@ -12,7 +12,7 @@ describe('organization overview: pure rules', () => {
     const l = partnerLookups([
       mapping({ id: 'a' }),
       mapping({ id: 'b', status: 'SUSPENDED' }),
-      mapping({ id: 'c', product: 'KIOREX' }),
+      mapping({ id: 'c', product: 'KIORLY' }),
       mapping({ id: 'd', product: 'KIORLY_LAB', entityType: 'FACILITY', localId: 'lab_3' }),
     ]);
     expect(l).toEqual([
@@ -32,7 +32,7 @@ describe('organization overview: pure rules', () => {
     expect(verificationOf({ status: 'DRAFT', createdBy: 'a', verifiedBy: null })).toEqual({ status: 'DRAFT', verified: false, makerChecker: null });
   });
   it('subscriptions are owned by the products: the section lists tenants to look up, never a made-up plan', () => {
-    const s = subscriptionSection([mapping({}), mapping({ id: 'x', product: 'KIOREX', localId: 'p1' }), mapping({ id: 'y', status: 'SUSPENDED', product: 'KIORLY_LAB' })]);
+    const s = subscriptionSection([mapping({}), mapping({ id: 'x', product: 'KIORLY', localId: 'p1' }), mapping({ id: 'y', status: 'SUSPENDED', product: 'KIORLY_LAB' })]);
     expect(s).toEqual({ state: 'needs_domain_api', owner: 'product', tenants: [{ product: 'KIORLY_CLINIC', localId: 'clinic_9' }] });
   });
   it('facility licence health buckets existing licenceValidTo without inventing dates', () => {

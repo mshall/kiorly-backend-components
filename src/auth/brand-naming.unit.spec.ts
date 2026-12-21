@@ -12,13 +12,13 @@ describe('NX-CC-BRAND-KIORX-ALIAS normalizeBrandKey', () => {
   });
 
   it('rejects unknown brand keys (fail closed for query params)', () => {
-    expect(normalizeBrandKey('kiorex-patient')).toBeUndefined();
+    expect(normalizeBrandKey('kiorly-patient')).toBeUndefined();
     expect(normalizeBrandKey('')).toBeUndefined();
     expect(normalizeBrandKey(null)).toBeUndefined();
     expect(normalizeBrandKey(1)).toBeUndefined();
   });
 
-  it('maps wire keys to product labels (never show kiorex to operators)', () => {
+  it('maps wire keys to product labels (never show kiorly to operators)', () => {
     expect(brandProductLabel('marketplace')).toBe('Marketplace');
     expect(brandProductLabel('kiorly')).toBe('Business');
     expect(BRAND_WIRE_ALIASES.marketplace).toBe('marketplace');

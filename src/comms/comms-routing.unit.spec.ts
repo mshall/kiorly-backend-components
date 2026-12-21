@@ -55,7 +55,7 @@ describe('ADR-101 built-in templates equal the contracts catalogue (1.33.0)', ()
     const mine = new Map<string, any>(COMMS_TEMPLATES.map((t: any) => [t.key, t]));
     const expected = new Set<string>();
     for (const c of COMMS_TEMPLATE_CATALOGUE as any[]) for (const contractPre of Object.values(COMMS_TEMPLATE_PREFIX) as string[]) {
-      const pre = contractPre === 'kiorex' ? 'kiorly' : contractPre; // the vendored contract still names the hub's own product with the old word
+      const pre = contractPre === 'kiorly' ? 'kiorly' : contractPre; // the vendored contract still names the hub's own product with the old word
       const k = `${pre}.${c.template}`; expected.add(k);
       const m = mine.get(k); expect(m).toBeDefined();
       expect(m.variables).toEqual(c.variables); expect([...m.required].sort()).toEqual([...c.required].sort()); expect(m.purposes).toEqual([c.purpose]);

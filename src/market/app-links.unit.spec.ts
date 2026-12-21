@@ -30,9 +30,9 @@ describe('app link association files (GRW-P1-H)', () => {
     const d = JSON.parse(readFileSync(join(dir, 'domains.json'), 'utf8')).appLinks.patient;
     expect(d.iosPaths).toEqual([...IOS_APP_LINK_PATHS]);
     expect(d.iosBundleId).toBe('com.kiorly.app');
-    const tpl = JSON.parse(readFileSync(join(dir, 'app-links/apple-app-site-association.kiorex.json'), 'utf8'));
+    const tpl = JSON.parse(readFileSync(join(dir, 'app-links/apple-app-site-association.kiorly.json'), 'utf8'));
     expect(tpl.applinks).toEqual(buildAppleAppSiteAssociation(resolveAppLinksConfig({})).applinks);
-    const al = JSON.parse(readFileSync(join(dir, 'app-links/assetlinks.kiorex.json'), 'utf8'));
+    const al = JSON.parse(readFileSync(join(dir, 'app-links/assetlinks.kiorly.json'), 'utf8'));
     expect(al).toEqual(buildAssetLinks(resolveAppLinksConfig({})));
   });
 });

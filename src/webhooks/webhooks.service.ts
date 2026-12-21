@@ -19,7 +19,7 @@ export class WebhooksService implements OnModuleInit {
   private readonly log = new Logger('webhooks');
   /** G-P1-05: the shared E46 inbox runner over Postgres (InboundEventInbox). Used only while KX_INBOUND_DLQ_ENABLED is on. */
   private runner!: inboxRunner.InboxRunner<undefined>;
-  static readonly CONSUMER = 'kiorex.webhooks';
+  static readonly CONSUMER = 'kiorly.webhooks';
   constructor(private readonly prisma: PrismaService, private readonly partners: PartnerRegistry, private readonly registry: WebhookRouteRegistry, @Optional() @Inject(CROSS_PRODUCT_EVENTS) private readonly crossProduct?: CrossProductEventPort) {}
 
   onModuleInit() {

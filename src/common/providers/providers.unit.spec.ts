@@ -32,7 +32,7 @@ afterAll(() => new Promise<void>((r) => server.close(() => r())));
 beforeEach(() => { hits = []; script = []; });
 
 const realEnv = (kind: 'SMS' | 'EMAIL' | 'WHATSAPP' | 'PAYMENT', extra: Record<string, string> = {}) => ({
-  [`${kind}_MODE`]: 'real', [`${kind}_API_URL`]: base, [`${kind}_API_KEY`]: 'key_test_123', [`${kind}_SENDER_ID`]: 'KIOREX', [`${kind}_WEBHOOK_SECRET`]: 'whsec_test_0123456789', [`${kind}_MAX_RETRIES`]: '2', ...extra,
+  [`${kind}_MODE`]: 'real', [`${kind}_API_URL`]: base, [`${kind}_API_KEY`]: 'key_test_123', [`${kind}_SENDER_ID`]: 'KIORLY', [`${kind}_WEBHOOK_SECRET`]: 'whsec_test_0123456789', [`${kind}_MAX_RETRIES`]: '2', ...extra,
 });
 const withEnv = async (e: Record<string, string>, fn: () => Promise<void>) => {
   const prev: Record<string, string | undefined> = {};
@@ -139,7 +139,7 @@ describe('messaging real adapters (mapping + wiring)', () => {
       expect(hits[0].url).toBe('/messages');
       expect(hits[0].headers.authorization).toBe('Bearer key_test_123');
       expect(hits[0].headers['idempotency-key']).toBe('msg_1');
-      expect(hits[0].body.to).toBe('+201000000001'); expect(hits[0].body.from).toBe('KIOREX'); expect(hits[0].body.reference).toBe('msg_1');
+      expect(hits[0].body.to).toBe('+201000000001'); expect(hits[0].body.from).toBe('KIORLY'); expect(hits[0].body.reference).toBe('msg_1');
       expect(hits[0].body[expectField]).toBeDefined();
       if (kind === 'WHATSAPP') expect(hits[0].body.template).toMatchObject({ name: 'approved_a', language: 'en', variables: { body: 'hello' } });
     }

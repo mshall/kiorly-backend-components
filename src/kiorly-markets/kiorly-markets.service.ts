@@ -27,7 +27,7 @@ const FIELDS = {
 @Injectable()
 export class KiorlyMarketsService {
   private readonly log = new Logger('kiorly-markets');
-  constructor(@Inject(CLINIC_LINK) private readonly kiorly: ClinicLinkPort, private readonly prisma: PrismaService, private readonly markets: MarketService) {}
+  constructor(@Inject(CLINIC_LINK) private readonly clinic: ClinicLinkPort, private readonly prisma: PrismaService, private readonly markets: MarketService) {}
 
   private id(raw: string): string { if (!ID.test(raw)) throw badRequest('INVALID_ID', 'Invalid identifier'); return raw; }
 
@@ -39,7 +39,7 @@ export class KiorlyMarketsService {
   /** Clinic answers pass through with their own code; an unreachable Clinic is a clear 503, never a hang or a 500. */
   private async call<T>(method: string, path: string, opts: { body?: unknown; query?: Record<string, string | number | undefined> } = {}): Promise<T> {
     try {
-      return (await this.kiorly.request<T>({ method, path: `/markets${path}`, body: opts.body, query: opts.query })).data;
+      return (await this.clinic.request<T>({ method, path: `/markets${path}`, body: opts.body, query: opts.query })).data;
     } catch (e) {
       if (e instanceof KiorlyHttpError) {
         const b = (e.body ?? {}) as { code?: string; message?: unknown; [k: string]: unknown };
@@ -52,27 +52,27 @@ export class KiorlyMarketsService {
     }
   }
 
-  private async kiorex(): Promise<Map<string, KiorlyMarketState>> {
+  private async marketState(): Promise<Map<string, KiorlyMarketState>> {
     const out = new Map<string, KiorlyMarketState>();
     try {
       for (const m of await this.markets.list()) out.set(m.code, { known: true, live: m.live, state: m.state, flag: m.flag });
-    } catch (e) { this.log.warn(`kiorex market state unavailable: ${(e as Error).name}`); }
+    } catch (e) { this.log.warn(`kiorly market state unavailable: ${(e as Error).name}`); }
     return out;
   }
-  private withKiorex<T extends { code: string }>(m: T, state: Map<string, KiorlyMarketState>): T & { kiorex: KiorlyMarketState } {
-    return { ...m, kiorex: state.get(m.code.toUpperCase()) ?? { known: false, live: false, state: 'NOT_CONFIGURED', flag: null } };
+  private withKiorly<T extends { code: string }>(m: T, state: Map<string, KiorlyMarketState>): T & { kiorly: KiorlyMarketState } {
+    return { ...m, kiorly: state.get(m.code.toUpperCase()) ?? { known: false, live: false, state: 'NOT_CONFIGURED', flag: null } };
   }
 
   async list(u: AuthUser) {
-    const [items, state] = await Promise.all([this.call<Array<{ code: string }>>('GET', ''), this.kiorex()]);
-    return { items: items.map((m) => this.withKiorex(m, state)), canChange: this.canChange(u) };
+    const [items, state] = await Promise.all([this.call<Array<{ code: string }>>('GET', ''), this.marketState()]);
+    return { items: items.map((m) => this.withKiorly(m, state)), canChange: this.canChange(u) };
   }
   canChange(u: AuthUser): boolean { return u.roles.includes('super_admin'); }
   defaults() { return this.call<unknown[]>('GET', '/country-defaults'); }
   async one(rawId: string) {
     const id = this.id(rawId);
-    const [r, state] = await Promise.all([this.call<{ market: { code: string } }>('GET', `/${id}`), this.kiorex()]);
-    return { ...r, market: this.withKiorex(r.market, state) };
+    const [r, state] = await Promise.all([this.call<{ market: { code: string } }>('GET', `/${id}`), this.marketState()]);
+    return { ...r, market: this.withKiorly(r.market, state) };
   }
   audit(rawId: string, q: { limit?: string; before?: string }) {
     const n = Number(q.limit);

@@ -324,15 +324,15 @@ const MATRIX: readonly Case[] = [
   {
     id: 'CC-SEC-P2',
     owasp: 'A07:2021-Identification and Authentication Failures (provider switch)',
-    title: 'SEC-05: provider switch cannot mint step-up from kiorex:* stamps on a non-privileged issuer',
+    title: 'SEC-05: provider switch cannot mint step-up from kiorly:* stamps on a non-privileged issuer',
     deny: () => {
       const now = Math.floor(Date.now() / 1000);
       const staff = 'https://staff.example.test';
       const stamped = {
         iss: 'https://patient.example.test',
         auth_time: now,
-        'kiorex:acr': STEP_UP_ACR,
-        'kiorex:amr': ['mfa'],
+        'kiorly:acr': STEP_UP_ACR,
+        'kiorly:amr': ['mfa'],
       };
       return providerSwitchWouldBypassMfa(stamped, staff) === false;
     },

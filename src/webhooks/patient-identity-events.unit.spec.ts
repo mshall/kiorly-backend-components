@@ -37,7 +37,7 @@ describe('Clinic patient identity events (contracts 1.21.0)', () => {
     const routeFiles = (dir: string): string[] => readdirSync(dir).flatMap((n) => { const p = join(dir, n); return statSync(p).isDirectory() ? routeFiles(p) : /webhook.*\.routes\.ts$/.test(n) ? [p] : []; });
     const src = [join(__dirname, 'webhooks.service.ts'), ...routeFiles(join(__dirname, '..'))].map((p) => readFileSync(p, 'utf8')).join('\n');
     const routed = [...PATIENT_IDENTITY_EVENT_TYPES].filter((t) => src.includes(`case '${t}'`) || new RegExp(`\\.on\\((\\[[^\\]]*)?'${t}'`).test(src)).sort();
-    expect(routed).toEqual(Object.entries(KIORLY_IDENTITY_DISPOSITION).filter(([, d]) => d.kiorex === 'ACTS').map(([t]) => t).sort());
+    expect(routed).toEqual(Object.entries(KIORLY_IDENTITY_DISPOSITION).filter(([, d]) => d.kiorly === 'ACTS').map(([t]) => t).sort());
   });
   it.each(Object.keys(DATA))('%s: a contract-valid envelope is accepted and kept as is', (type) => {
     expect(validateEvent(type, env(type)).valid).toBe(true); // the fixture itself matches the contract

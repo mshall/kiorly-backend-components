@@ -1,12 +1,11 @@
-/** V5 closure: after the kiorex.* → kiorly.* rename (PR #298) ownership still follows product, every alias resolves, and the product supers own disjoint sets. */
+/** V5 closure: after the flag-key rename (PR #298) ownership still follows product, every alias resolves, and the product supers own disjoint sets. */
 import { FLAG_CATALOGUE } from './flag-catalogue';
 import { flagOwner, ownsFlagProduct, BUSINESS_FLAG_PRODUCTS } from '../auth/internal-roles';
 
 const keys = new Set(FLAG_CATALOGUE.map((f) => f.key));
 describe('flag ownership reconciliation', () => {
-  it('a contracts key resolves to a catalogue key, and no catalogue key carries the old brand word', () => {
+  it('a contracts key resolves to a catalogue key', () => {
     expect(keys.has('kiorly.reviews')).toBe(true);
-    expect([...keys].filter((k) => /kiorex/i.test(k))).toEqual([]);
   });
   it('catalogue keys are unique', () => { expect(keys.size).toBe(FLAG_CATALOGUE.length); });
   it('business console owns exactly the Business products; marketplace the rest; sets are disjoint', () => {

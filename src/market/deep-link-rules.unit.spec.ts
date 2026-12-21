@@ -1,8 +1,8 @@
 import { chooseMarket, isProviderLinkCode, isRefCode, isSafeSegment, looksLikeUrlOrTraversal, normalizeCc, normalizeLocale, normalizeProviderCode, URL_VALUED_PARAMS } from './deep-link-rules';
 
 const MALICIOUS = [
-  'https://evil.example', 'http://evil.example/x', '//evil.example', '/\\evil.example', '\\\\evil.example', 'javascript:alert(1)', 'data:text/html,<script>1</script>', 'kiorex://evil',
-  '../../etc/passwd', '..%2f..%2fx', '%2e%2e/%2e%2e', '%252e%252e%252f', 'a/b', 'a\\b', 'a b', 'a%00b', 'a\u0000b', 'a\nb', 'a?x=1', 'a#frag', 'a@evil.example', 'kiorex.com@evil.example', '<script>', '"><img src=x>', "' OR 1=1 --", ''.padEnd(500, 'a'), '.', '..', '-abc', '‮abc', 'ａｂｃ',
+  'https://evil.example', 'http://evil.example/x', '//evil.example', '/\\evil.example', '\\\\evil.example', 'javascript:alert(1)', 'data:text/html,<script>1</script>', 'kiorly-patient://evil',
+  '../../etc/passwd', '..%2f..%2fx', '%2e%2e/%2e%2e', '%252e%252e%252f', 'a/b', 'a\\b', 'a b', 'a%00b', 'a\u0000b', 'a\nb', 'a?x=1', 'a#frag', 'a@evil.example', 'kiorly.com@evil.example', '<script>', '"><img src=x>', "' OR 1=1 --", ''.padEnd(500, 'a'), '.', '..', '-abc', '‮abc', 'ａｂｃ',
 ];
 
 describe('link parameter validators (GRW-P1-H)', () => {
@@ -41,7 +41,7 @@ describe('link parameter validators (GRW-P1-H)', () => {
     expect(chooseMarket('sa', ['AE'], 'EG')).toBe('AE'); // default not live: first live market
   });
   it('detects URL-like and traversal values including double encoding', () => {
-    for (const m of ['https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)', 'data:text/html,x', 'kiorex://evil', '../../etc/passwd', '..%2f..%2fx', '%2e%2e/%2e%2e', '%252e%252e%252f', 'a/b', 'a\\b', 'a%00b', 'a\u0000b', 'a\nb', '%zz']) expect({ m, v: looksLikeUrlOrTraversal(m) }).toEqual({ m, v: true });
+    for (const m of ['https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)', 'data:text/html,x', 'kiorly-patient://evil', '../../etc/passwd', '..%2f..%2fx', '%2e%2e/%2e%2e', '%252e%252e%252f', 'a/b', 'a\\b', 'a%00b', 'a\u0000b', 'a\nb', '%zz']) expect({ m, v: looksLikeUrlOrTraversal(m) }).toEqual({ m, v: true });
     expect(looksLikeUrlOrTraversal('dr-amira-samy')).toBe(false);
   });
   it('the URL-valued parameter list covers the usual redirect names', () => { for (const n of ['to', 'url', 'redirect', 'next', 'returnTo', 'continue']) expect(URL_VALUED_PARAMS).toContain(n); });

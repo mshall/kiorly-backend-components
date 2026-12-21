@@ -8,7 +8,7 @@ import { COMMS_PURPOSES } from '@kiorly/contracts';
  *
  *   { "version": 1, "environment": "staging",
  *     "channels": {
- *       "payments": { "mode": "sandbox", "order": ["stripe"], "providers": { "stripe": { "secretKey": "aws-sm:/kiorex/staging/stripe-secret-key", "webhookSecret": "aws-sm:/kiorex/staging/stripe-webhook-secret", "publicBaseUrl": "https://api.example.org" } } },
+ *       "payments": { "mode": "sandbox", "order": ["stripe"], "providers": { "stripe": { "secretKey": "aws-sm:/kiorly/staging/stripe-secret-key", "webhookSecret": "aws-sm:/kiorly/staging/stripe-webhook-secret", "publicBaseUrl": "https://api.example.org" } } },
  *       "email":    { "mode": "simulated", "order": ["ses"] } } }
  *
  * Environment policy: dev and test: simulated or sandbox; staging: simulated or sandbox (a real vendor is rehearsed with test credentials, never live); prod: live (simulated = warning, sandbox refused).

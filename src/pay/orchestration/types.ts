@@ -74,7 +74,7 @@ export interface CapabilityGrant { capability: Capability; methods: MethodFamily
 export interface ProviderAccount {
   id: string; providerId: string; legalEntityId: string; environment: PayEnvironment; lifecycle: LifecycleState;
   countries: string[]; currencies: string[]; operatingModels: OperatingModel[]; ownership: 'PLATFORM' | 'MERCHANT';
-  /** Secret references by NAME only (for example `/kiorex/test/paymob-api-key`); never a value. */
+  /** Secret references by NAME only (for example `/kiorly/test/paymob-api-key`); never a value. */
   secretRefs: Record<string, string>;
   capabilities: CapabilityGrant[];
   limits?: { minAmountMinor?: number; maxAmountMinor?: number };

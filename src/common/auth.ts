@@ -13,9 +13,9 @@ export const OpsOnly = () => Roles(...OPS_ROLES);
 /** Privileged writes: legacy super_admin plus Control Center supers (API workspace tag enforces isolation). */
 export const SUPER_ADMIN_ROLES = ['super_admin', 'platform_owner', 'marketplace_super_admin', 'business_super_admin'];
 export const SuperAdminOnly = () => Roles(...SUPER_ADMIN_ROLES);
-/** KA-10 step-up: the route needs a token with acr=urn:kiorex:acr:mfa and auth_time within STEP_UP_MAX_AGE_S (401 STEP_UP_REQUIRED otherwise). */
+/** KA-10 step-up: the route needs a token with acr=urn:kiorly:acr:mfa and auth_time within STEP_UP_MAX_AGE_S (401 STEP_UP_REQUIRED otherwise). */
 export const STEP_UP_KEY = 'kx:step-up';
-export const STEP_UP_ACR = 'urn:kiorex:acr:mfa';
+export const STEP_UP_ACR = 'urn:kiorly:acr:mfa';
 export const STEP_UP_MAX_AGE_S = 300;
 export const StepUp = () => SetMetadata(STEP_UP_KEY, true);
 /** Tolerated difference between Passport's clock and ours for an `auth_time` slightly ahead of now. */

@@ -4,7 +4,7 @@ import { PayWebhookInboxService } from './pay-webhook-inbox.service';
 
 /**
  * Kiorly Pay metrics (mandate sections 29 and 38), WS2. Aggregates only: no payer, card, booking or clinical data, no amounts per person. Labels are provider ACCOUNT ids, states,
- * failure classes and currencies. The alert rules that read these are in kiorex-v2 `_docs/payments/PAY_METRICS_AND_ALERTS.md` (WS4 wires them into the monitoring stack).
+ * failure classes and currencies. The alert rules that read these are in kiorly-v2 `_docs/payments/PAY_METRICS_AND_ALERTS.md` (WS4 wires them into the monitoring stack).
  */
 @Injectable()
 export class PayMetricsService {

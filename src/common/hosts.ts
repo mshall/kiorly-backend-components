@@ -13,14 +13,14 @@ const pick = (name: string, fallback: string): string => {
   return v !== undefined && v.trim() !== '' ? v.trim() : fallback;
 };
 
-/** Production fallbacks. Keep this table tiny and registry-aligned. Patient/SEO hosts are Kiorly; widget + creative CDN keep kiorex dual-read aliases until those DNS cutovers. */
+/** Production fallbacks. Keep this table tiny and registry-aligned. Patient/SEO hosts are Kiorly; widget + creative CDN are Kiorly hosts too; legacy aliases are retired. */
 export const HOST_FALLBACKS = {
   siteCanonical: 'https://kiorly.com',
   appLinkBase: 'https://kiorly.com/app',
   rxVerifyBase: 'https://kiorly.com/rx/verify',
   widgetHost: 'book.kiorly.com',
   widgetEmbed: 'https://book.kiorly.com',
-  creativeCdnHost: 'cdn.kiorex.com',
+  creativeCdnHost: 'cdn.kiorly.com',
   bookingLinkBase: 'https://kiorly.link',
 } as const;
 
@@ -32,10 +32,10 @@ export const HOST_FALLBACKS = {
  */
 export interface EnvOriginSet { canonical: string; legacy: readonly string[] }
 export const ENV_ORIGINS: Record<'test' | 'staging' | 'pilot' | 'prod', { api: EnvOriginSet; web: EnvOriginSet }> = {
-  test: { api: { canonical: 'https://api.test.kiorly.com', legacy: ['https://api.test.kiorex.com'] }, web: { canonical: 'https://test.kiorly.com', legacy: ['https://test.kiorex.com'] } },
-  staging: { api: { canonical: 'https://api.staging.kiorly.com', legacy: ['https://api.staging.kiorex.com'] }, web: { canonical: 'https://staging.kiorly.com', legacy: ['https://staging.kiorex.com'] } },
-  pilot: { api: { canonical: 'https://api.pilot.kiorly.com', legacy: ['https://api.pilot.kiorex.com'] }, web: { canonical: 'https://pilot.kiorly.com', legacy: ['https://pilot.kiorex.com'] } },
-  prod: { api: { canonical: 'https://api.kiorly.com', legacy: ['https://api.kiorex.com'] }, web: { canonical: 'https://kiorly.com', legacy: ['https://kiorex.com'] } },
+  test: { api: { canonical: 'https://api.test.kiorly.com', legacy: [] }, web: { canonical: 'https://test.kiorly.com', legacy: [] } },
+  staging: { api: { canonical: 'https://api.staging.kiorly.com', legacy: [] }, web: { canonical: 'https://staging.kiorly.com', legacy: [] } },
+  pilot: { api: { canonical: 'https://api.pilot.kiorly.com', legacy: [] }, web: { canonical: 'https://pilot.kiorly.com', legacy: [] } },
+  prod: { api: { canonical: 'https://api.kiorly.com', legacy: [] }, web: { canonical: 'https://kiorly.com', legacy: [] } },
 };
 
 /** `https://<canonical site>` (SITE_CANONICAL_HOST), no trailing slash. */

@@ -3,20 +3,20 @@ import { PARTNER_DEV_DEFAULTS } from '@kiorly/contracts';
 
 /** Pentest 2026-11 regression tests: CORS allow-list, security headers, swagger gating, published-dev-secret refusal, trusted proxy hops. */
 describe('http hardening (security)', () => {
-  const prod = { NODE_ENV: 'production', WEB_BASE_URL: 'https://kiorex.com', CORS_ORIGINS: 'https://ops.kiorex.com/' };
+  const prod = { NODE_ENV: 'production', WEB_BASE_URL: 'https://kiorly.com', CORS_ORIGINS: 'https://ops.kiorly.com/' };
   it('CORS never reflects an arbitrary origin in production, nor in development', () => {
     expect(corsOriginAllowed('https://evil.example', prod)).toBe(false);
     expect(corsOriginAllowed('https://evil.example', { NODE_ENV: 'development' })).toBe(false);
     expect(corsOriginAllowed('null', prod)).toBe(false);
-    expect(corsOriginAllowed('https://kiorex.com', prod)).toBe(true);
-    expect(corsOriginAllowed('https://ops.kiorex.com', prod)).toBe(true);
-    expect(corsOriginAllowed('https://kiorex.com.evil.example', prod)).toBe(false);
+    expect(corsOriginAllowed('https://kiorly.com', prod)).toBe(true);
+    expect(corsOriginAllowed('https://ops.kiorly.com', prod)).toBe(true);
+    expect(corsOriginAllowed('https://kiorly.com.evil.example', prod)).toBe(false);
     expect(corsOriginAllowed(undefined, prod)).toBe(true);
   });
   it('localhost origins are allowed only outside production', () => {
     expect(corsOriginAllowed('http://localhost:5180', { NODE_ENV: 'development' })).toBe(true);
     expect(corsOriginAllowed('http://localhost:5180', prod)).toBe(false);
-    expect(allowedCorsOrigins(prod)).toEqual(['https://ops.kiorex.com', 'https://kiorex.com']);
+    expect(allowedCorsOrigins(prod)).toEqual(['https://ops.kiorly.com', 'https://kiorly.com']);
   });
   it('security headers on the API; frame denial excludes the docs UI; HSTS only in production', () => {
     const api = securityHeaderMap('/api/v1/bookings', prod);

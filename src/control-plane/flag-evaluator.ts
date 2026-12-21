@@ -86,7 +86,7 @@ const shapes = new WeakMap<Map<string, SnapshotFlag>, FlagSnapshotShape>();
 export function evaluateFlag(flags: Map<string, SnapshotFlag>, key: string, ctx: EvalContext = {}): EvalResult {
   let shape = shapes.get(flags);
   if (!shape) {
-    shape = { product: 'kiorex', version: 0, generatedAt: new Date(0).toISOString(), flags: [...flags.values()] as FlagSnapshotShape['flags'] };
+    shape = { product: 'kiorly', version: 0, generatedAt: new Date(0).toISOString(), flags: [...flags.values()] as FlagSnapshotShape['flags'] };
     shapes.set(flags, shape);
   }
   // `entitled` is forwarded to the contracts rule 4: an unentitled plan stays OFF whatever any scope says.

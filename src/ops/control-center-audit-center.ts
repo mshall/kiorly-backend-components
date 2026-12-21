@@ -33,7 +33,7 @@ export const SAFE_AUDIT_META_KEYS = new Set([
   'route',
   'count',
   'status',
-  'kiorexMarket',
+  'kiorlyMarket',
   'kiorlyMarket',
   'itemCount',
   'total',

@@ -57,7 +57,7 @@ const T = {
 export function renderLanding(i: LandingInput): string {
   const t = T[i.locale];
   const code = esc(i.value);
-  const scheme = i.kind === 'referral' ? `kiorex://r/${i.value}` : i.kind === 'provider' ? `kiorex://q/${i.value}` : `kiorex://appointment/${i.value}`;
+  const scheme = i.kind === 'referral' ? `kiorly-patient://r/${i.value}` : i.kind === 'provider' ? `kiorly-patient://q/${i.value}` : `kiorly-patient://appointment/${i.value}`;
   const schemeUrl = esc(i.cc ? `${scheme}?cc=${i.cc}` : scheme);
   const attributable = i.kind !== 'appointment';
   const landingKind = i.kind === 'provider' ? 'PROVIDER_LINK' : 'REFERRAL';

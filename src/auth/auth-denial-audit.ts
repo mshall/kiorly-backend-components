@@ -11,7 +11,7 @@ const SAFE_DETAIL_KEYS = new Set([
   'class',
   'market',
   'allowed',
-  'kiorexMarket',
+  'kiorlyMarket',
   'kiorlyMarket',
   'claimState',
   'claimError',

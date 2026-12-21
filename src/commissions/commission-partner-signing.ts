@@ -4,7 +4,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  * LG-COM-19 hardening of the partner settlement-statement route (read only).
  *
  * 1. Per-organisation Clinic credentials. Pharmacy and Lab already sign with a secret registered per partner. The Clinic used ONE shared secret for every tenant, so a leak of it
- *    exposed every tenant's statement. A Clinic tenant's signing secret can now be DERIVED: HMAC-SHA256(master, "kiorex-statement-org-v1|" + orgRef), hex. The master never leaves
+ *    exposed every tenant's statement. A Clinic tenant's signing secret can now be DERIVED: HMAC-SHA256(master, "kiorly-statement-org-v1|" + orgRef), hex. The master never leaves
  *    Kiorly; the Clinic (or the operator provisioning it) gets only the per-organisation value. An explicit per-organisation map can pin a value instead (for rotation of one tenant).
  *    Both are configuration (secrets by reference in the environment, never committed). The shared secret keeps working while COMMISSION_STATEMENT_CLINIC_AUTH is `either` (default).
  * 2. Signed query string. The contract HMAC covers method, path (query stripped) and body hash, so `from`/`to`/`orgRef` could be altered in transit. A second HMAC,
@@ -32,7 +32,7 @@ export function clinicOrgSecret(orgRef: string): string | null {
   if (m) return m;
   const master = process.env.COMMISSION_STATEMENT_ORG_KEY_MASTER;
   if (!master || master.length < 16) return null;
-  return createHmac('sha256', master).update(`kiorex-statement-org-v1|${orgRef}`).digest('hex');
+  return createHmac('sha256', master).update(`kiorly-statement-org-v1|${orgRef}`).digest('hex');
 }
 
 /** Sorted `key=value` pairs, percent-encoded, repeated keys sorted by value; empty query = empty string. Stable whatever the order the client sent. */

@@ -187,7 +187,7 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
           where: { product: p },
           create: {
             product: p, keyId: `ff_${p}_dev`, secretEnc: encryptField(DEV_PRODUCT_SECRET),
-            webhookUrl: p === 'kiorly-clinic' ? 'http://localhost:3010/api/v1/feature-flags/kiorex/changed' : null,
+            webhookUrl: p === 'kiorly-clinic' ? 'http://localhost:3010/api/v1/feature-flags/kiorly/changed' : null,
             webhookSecretEnc: encryptField(DEV_PRODUCT_SECRET),
           },
           update: {},
@@ -306,7 +306,7 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
     const gateId = g.gateId.trim();
     if (gateId.startsWith(DEV_GATE_PREFIX) && cfg().isProd) throw badRequest('DEV_GATE_IN_PRODUCTION', 'DEV-ONLY gate evidence is never accepted in production');
     if (d.gateIds.length && !d.gateIds.includes(baseGateId(gateId))) throw badRequest('GATE_ID_NOT_REQUIRED', `${key} is unlocked by gate(s) ${d.gateIds.join(' + ')}, not ${gateId}`, { required: d.gateIds });
-    key = d.key; // a legacy (kiorex.*) name is stored under the canonical key
+    key = d.key; // a legacy (kiorly.*) name is stored under the canonical key
     const ev = { approver: g.approver, approvedOn: g.approvedOn, documentUrl: g.documentUrl?.trim() ?? '', approvalTicketId: ticket?.id ?? null };
     await this.prisma.flagGateEvidence.upsert({ where: { flagKey_gateId: { flagKey: key, gateId } }, create: { flagKey: key, ...ev, gateId, recordedBy: actor }, update: { ...ev, gateId, recordedBy: actor } });
     await this.auditRow({ flagKey: key, scope: 'GLOBAL', newValue: 'GATE_SATISFIED', oldValue: 'AWAITING_GATE', actor, reason: `${gateId} approved by ${g.approver}${ticket ? ` (ticket ${ticket.ticketNo})` : ''}`, event: 'GATE' });

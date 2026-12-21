@@ -8,9 +8,9 @@ import { PSP_SECRETS, secretEnvSegment, type PspName } from './psp-config';
  * Kiorly Pay secret resolution on the shared cloud-neutral secret store (@kiorly/engines 0.11.1 `secretStore`; scenario J, G15; agreed with WS4 on 3 Dec 2026).
  *
  * Reference policy for payment secrets (stricter than the engine):
- *  - `secret:/kiorex/<env>/<purpose>`  the store the DEPLOYMENT binds (SECRET_STORE = aws-sm | huawei-csms | local), environment-pinned by SECRET_ENVIRONMENT;
+ *  - `secret:/kiorly/<env>/<purpose>`  the store the DEPLOYMENT binds (SECRET_STORE = aws-sm | huawei-csms | local), environment-pinned by SECRET_ENVIRONMENT;
  *  - `env:NAME`                        a variable the runtime injected (ECS task secrets, CCE secret volume): the transitional route while no store is bound;
- *  - a BARE path (`/kiorex/...`) is REFUSED (BAD_REF): nothing is ever read from a cloud store the configuration did not name, so there is no silent AWS fallback;
+ *  - a BARE path (`/kiorly/...`) is REFUSED (BAD_REF): nothing is ever read from a cloud store the configuration did not name, so there is no silent AWS fallback;
  *  - `aws-sm:` / `huawei-csms:` (cloud-pinned) are refused in payment code (cloud portability).
  * Values are fetched only through the resolver, cached with its TTL (rotation, expiry), handed to the vendor adapters through `paySecretEnv()`, and never logged.
  * Real mode is refused (fail closed) until every reference of every real-mode PSP resolves (`assertAll`).
@@ -32,7 +32,7 @@ export const secretStoreBound = (env: NodeJS.ProcessEnv = process.env) => ['aws-
 
 /** The reference of a catalogued payment secret: neutral `secret:` when a store is bound, explicit `env:` otherwise. */
 export function payRefFor(spec: { purpose: string; env: string }, mode: 'sandbox' | 'live' | string = 'sandbox', env: NodeJS.ProcessEnv = process.env): string {
-  return secretStoreBound(env) ? secretStore.neutralRef('kiorex', secretEnvSegment(mode, env), spec.purpose) : `env:${spec.env}`;
+  return secretStoreBound(env) ? secretStore.neutralRef('kiorly', secretEnvSegment(mode, env), spec.purpose) : `env:${spec.env}`;
 }
 
 type Resolver = ReturnType<typeof secretStore.createSecretResolver>;

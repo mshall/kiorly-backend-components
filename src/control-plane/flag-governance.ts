@@ -138,7 +138,7 @@ const rec = (
 });
 
 /**
- * EXPLICIT governance records for the 24 S19 live-unlisted flags. Owner is the console that owns the `kiorex`
+ * EXPLICIT governance records for the 24 S19 live-unlisted flags. Owner is the console that owns the `kiorly`
  * product; purpose comes from the owning module; lifecycle mirrors the launch lock in FLAG_CATALOGUE.
  * None of these records changes a flag value or a gate: the evaluator is untouched.
  */

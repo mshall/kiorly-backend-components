@@ -10,8 +10,8 @@ import {
 
 const ID = /^[a-z0-9][a-z0-9_.:-]{1,79}$/;
 const CC = /^[A-Z]{2}$/;
-/** Payment secret references name their store: `secret:/kiorex/<env>/<name>` (the deployment's bound store) or `env:NAME` (an injected variable). A bare path is refused (the store would be implicit); `aws-sm:` and `huawei-csms:` are refused (cloud-pinned). */
-const SECRET_REF = /^(secret:\/kiorex\/[a-z0-9-]+\/[a-z0-9/_-]+|env:[A-Z][A-Z0-9_]{1,127})$/;
+/** Payment secret references name their store: `secret:/kiorly/<env>/<name>` (the deployment's bound store) or `env:NAME` (an injected variable). A bare path is refused (the store would be implicit); `aws-sm:` and `huawei-csms:` are refused (cloud-pinned). */
+const SECRET_REF = /^(secret:\/kiorly\/[a-z0-9-]+\/[a-z0-9/_-]+|env:[A-Z][A-Z0-9_]{1,127})$/;
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
@@ -44,7 +44,7 @@ export function validateControlPlane(raw: unknown): string[] {
     if (!arr(a.operatingModels).length || !arr(a.operatingModels).every((m) => (OPERATING_MODELS as readonly string[]).includes(String(m)))) e.push(`${p}/operatingModels must be STANDALONE, MARKETPLACE or SAAS`);
     if (!['PLATFORM', 'MERCHANT'].includes(a.ownership)) e.push(`${p}/ownership must be PLATFORM or MERCHANT`);
     if (!isObj(a.secretRefs)) e.push(`${p}/secretRefs must be an object of secret reference names`);
-    else for (const [k, v] of Object.entries(a.secretRefs)) if (typeof v !== 'string' || !SECRET_REF.test(v)) e.push(`${p}/secretRefs/${k} must be a secret reference with its store (secret:/kiorex/<env>/<name> or env:NAME); never a value, a bare path or a cloud-pinned reference`);
+    else for (const [k, v] of Object.entries(a.secretRefs)) if (typeof v !== 'string' || !SECRET_REF.test(v)) e.push(`${p}/secretRefs/${k} must be a secret reference with its store (secret:/kiorly/<env>/<name> or env:NAME); never a value, a bare path or a cloud-pinned reference`);
     if (arr(a.capabilities).some((c) => (c as { capability?: string }).capability === 'MARKETPLACE_SPLIT' && (c as { layers?: { productionApproved?: boolean } }).layers?.productionApproved)) e.push(`${p} MARKETPLACE_SPLIT cannot be production-approved in configuration: it needs the counsel-approved funds flow (G23, LG-INT-PAY-19)`);
     arr(a.capabilities).forEach((c0, j) => {
       const c = c0 as ProviderAccount['capabilities'][number];

@@ -14,14 +14,14 @@ describe('MESSAGING_CHANNELS config: validation', () => {
       channels: {
         WHATSAPP: { providers: ['meta'], secretRefs: { meta: '/kiorly/prod/whatsapp_token', verifyToken: '/kiorly/prod/whatsapp_verify' }, senderId: '106540352242922', wabaId: '102290129340398', apiVersion: 'v21.0', rateBudget: { perSecond: 40, perDay: 1000 } },
         SMS: { providers: ['aggregator', 'twilio'], secretRefs: { aggregator: '/kiorly/prod/sms_aggregator', twilio: '/kiorly/prod/sms_twilio' }, senderId: 'Kiorly', retry: { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 8000 }, aggregator: { path: '/api/SMS/', encoding: 'form' } },
-        EMAIL: { providers: ['ses'], senderId: 'Kiorly <no-reply@kiorex.com>', unsubscribe: { baseUrl: 'https://kiorex.com/u', mailto: 'unsubscribe@kiorex.com' } },
+        EMAIL: { providers: ['ses'], senderId: 'Kiorly <no-reply@kiorly.com>', unsubscribe: { baseUrl: 'https://kiorly.com/u', mailto: 'unsubscribe@kiorly.com' } },
         PUSH: { providers: ['fcm', 'apns', 'expo'], secretRefs: { apns: '/kiorly/prod/apns_p8' } },
       },
       failoverOrder: { TRANSACTIONAL: ['WHATSAPP', 'SMS', 'EMAIL'], SECURITY: ['SMS', 'WHATSAPP'], MARKETING: ['WHATSAPP'] },
       quietHours: { start: '22:00', end: '08:00', timezone: 'Africa/Cairo', channels: ['WHATSAPP', 'SMS', 'PUSH'] },
       whatsapp: { templates: { BOOKING_CONFIRMED: { ar: { name: 'kx_booking_confirmed_v2' } } }, throttleBackoffSeconds: [30, 120] },
-      push: { badge: true, ttlSeconds: 3600, deepLinkSchemes: { kiorex: 'kiorex', kiorly: 'kiorly' }, apns: { teamId: 'ABCDE12345', keyId: 'ZYXWV98765', bundleId: 'com.kiorex.app', production: true } },
-      markets: { SA: { channels: { SMS: { senderId: 'KiorexSA' } }, quietHours: { start: '23:00', end: '09:00', timezone: 'Asia/Riyadh' } } },
+      push: { badge: true, ttlSeconds: 3600, deepLinkSchemes: { patient: 'kiorly-patient', kiorly: 'kiorly' }, apns: { teamId: 'ABCDE12345', keyId: 'ZYXWV98765', bundleId: 'com.kiorly.app', production: true } },
+      markets: { SA: { channels: { SMS: { senderId: 'KiorlySA' } }, quietHours: { start: '23:00', end: '09:00', timezone: 'Asia/Riyadh' } } },
     });
   });
   it('refuses credential values and credential-looking keys (configuration holds secretRefs only)', () => {
@@ -34,7 +34,7 @@ describe('MESSAGING_CHANNELS config: validation', () => {
   it('secretRefs must be /product/env/purpose paths (a bare value or a ref with other shapes is refused)', () => {
     bad({ channels: { SMS: { secretRefs: { twilio: 'AC123:token' } } } }, 'Secrets Manager path');
     bad({ channels: { SMS: { secretRefs: { twilio: '/only/two' } } } }, 'Secrets Manager path');
-    bad({ channels: { SMS: { secretRefs: { twilio: '/Kiorex/Prod/Token' } } } }, 'Secrets Manager path');
+    bad({ channels: { SMS: { secretRefs: { twilio: '/Kiorly/Prod/Token' } } } }, 'Secrets Manager path');
     expect(SECRET_PATH.test('/kiorly/staging/whatsapp_token')).toBe(true);
   });
   it('structure and bounds: unknown keys, providers per channel, retry, rate budget, quiet hours, templates, deep links', () => {
@@ -45,7 +45,7 @@ describe('MESSAGING_CHANNELS config: validation', () => {
     bad({ quietHours: { start: '21:30', end: '09:00' } }, 'whole hour'); bad({ quietHours: { timezone: 'Mars/Base' } }, 'IANA');
     bad({ whatsapp: { windowHours: 48 } }, 'windowHours'); bad({ whatsapp: { templates: { booking: { ar: {} } } } }, 'notification kind');
     bad({ whatsapp: { templates: { BOOKING_CONFIRMED: { ar: { name: 'Has Spaces' } } } } }, 'Meta template name');
-    bad({ push: { deepLinkSchemes: { evil: 'x' } } }, 'kiorex or kiorly'); bad({ push: { apns: { teamId: 'short' } } }, 'teamId');
+    bad({ push: { deepLinkSchemes: { evil: 'x' } } }, 'product must be patient or kiorly'); bad({ push: { apns: { teamId: 'short' } } }, 'teamId');
     bad({ markets: { egypt: {} } }, 'two-letter'); bad({ markets: { EG: { markets: {} } } }, 'unknown key'); bad({ channels: { EMAIL: { unsubscribe: { baseUrl: 'http://x' } } } }, 'https');
     bad('x', 'must be an object');
   });
@@ -53,10 +53,10 @@ describe('MESSAGING_CHANNELS config: validation', () => {
 
 describe('MESSAGING_CHANNELS config: resolution', () => {
   it('per-market overrides deep-merge over the global payload over the defaults; arrays replace', () => {
-    const p = { channels: { SMS: { senderId: 'Kiorly', rateBudget: { perSecond: 5 } } }, failoverOrder: { TRANSACTIONAL: ['WHATSAPP', 'SMS', 'EMAIL'] }, markets: { SA: { channels: { SMS: { senderId: 'KiorexSA' } }, failoverOrder: { TRANSACTIONAL: ['SMS'] } } } } as never;
+    const p = { channels: { SMS: { senderId: 'Kiorly', rateBudget: { perSecond: 5 } } }, failoverOrder: { TRANSACTIONAL: ['WHATSAPP', 'SMS', 'EMAIL'] }, markets: { SA: { channels: { SMS: { senderId: 'KiorlySA' } }, failoverOrder: { TRANSACTIONAL: ['SMS'] } } } } as never;
     const eg = effectiveMessagingConfig(p, 'EG'); const sa = effectiveMessagingConfig(p, 'SA');
     expect(eg.channels!.SMS).toMatchObject({ senderId: 'Kiorly', rateBudget: { perSecond: 5 }, enabled: true, retry: { maxRetries: 2 } });
-    expect(sa.channels!.SMS).toMatchObject({ senderId: 'KiorexSA', rateBudget: { perSecond: 5 } });
+    expect(sa.channels!.SMS).toMatchObject({ senderId: 'KiorlySA', rateBudget: { perSecond: 5 } });
     expect(failoverOrderFor(sa, 'TRANSACTIONAL')).toEqual(['SMS']); expect(failoverOrderFor(eg, 'TRANSACTIONAL')).toEqual(['WHATSAPP', 'SMS', 'EMAIL']); expect(failoverOrderFor(eg, 'MARKETING')).toEqual([]);
     expect(effectiveMessagingConfig(null).whatsapp!.windowHours).toBe(24); expect(retryFor(eg, 'EMAIL')).toEqual({ maxRetries: 2, baseDelayMs: 250, maxDelayMs: 5000 });
   });
@@ -78,7 +78,7 @@ describe('MESSAGING_CHANNELS config: resolution', () => {
 });
 
 describe('provider selection (env-only mode, configurable order, secretRef credentials)', () => {
-  const env = { SMS_MODE: 'real', SMS_PROVIDER: 'aggregator', SMS_API_URL: 'https://sms.agg.example', SMS_API_KEY: 'envuser:envpass', SMS_SENDER_ID: 'Kiorly', SMS_WEBHOOK_SECRET: 'dlr_secret_0123456789', SMS_TWILIO_API_URL: '', _KIORLY_PROD_SMS_TWILIO: 'ACabc:authtoken', SMS_TWILIO_WEBHOOK_SECRET: 'twilio_secret_0123456', SMS_TWILIO_WEBHOOK_PUBLIC_URL: 'https://api.kiorex.test/api/v1/messaging/webhooks/sms/twilio' };
+  const env = { SMS_MODE: 'real', SMS_PROVIDER: 'aggregator', SMS_API_URL: 'https://sms.agg.example', SMS_API_KEY: 'envuser:envpass', SMS_SENDER_ID: 'Kiorly', SMS_WEBHOOK_SECRET: 'dlr_secret_0123456789', SMS_TWILIO_API_URL: '', _KIORLY_PROD_SMS_TWILIO: 'ACabc:authtoken', SMS_TWILIO_WEBHOOK_SECRET: 'twilio_secret_0123456', SMS_TWILIO_WEBHOOK_PUBLIC_URL: 'https://api.kiorly.test/api/v1/messaging/webhooks/sms/twilio' };
   const cfg = effectiveMessagingConfig({ channels: { SMS: { providers: ['aggregator', 'twilio'], secretRefs: { twilio: '/kiorly/prod/sms_twilio' } } } } as never);
   it('order comes from config, defaults to the env provider; credentials from the secretRef win over env; a secondary provider reads its own variables', () => {
     expect(providerOrder('SMS', cfg, env)).toEqual(['aggregator', 'twilio']); expect(providerOrder('SMS', effectiveMessagingConfig(null), env)).toEqual(['aggregator']);
@@ -111,9 +111,9 @@ describe('adapter chains and failover', () => {
   it('createMessagingAdapter: mock by default; real with config order builds a chain, drops unconfigured providers, and fails closed with none', () => {
     const saved = { ...process.env };
     try {
-      for (const k of Object.keys(process.env)) if (/^(SMS|EMAIL|WHATSAPP|PUSH)_|^MESSAGING_MODE$|^_KIOREX/.test(k)) delete process.env[k];
+      for (const k of Object.keys(process.env)) if (/^(SMS|EMAIL|WHATSAPP|PUSH)_|^MESSAGING_MODE$|^_KIORLY/.test(k)) delete process.env[k];
       expect(createMessagingAdapter('SMS')).toBeInstanceOf(MockAdapter);
-      Object.assign(process.env, { SMS_MODE: 'real', SMS_PROVIDER: 'aggregator', SMS_API_URL: 'https://sms.agg.example', SMS_API_KEY: 'u:p', SMS_SENDER_ID: 'Kiorly', SMS_WEBHOOK_SECRET: 'dlr_secret_0123456789', _KIORLY_PROD_SMS_TWILIO: 'ACabc:tok', SMS_TWILIO_WEBHOOK_SECRET: 'twilio_secret_0123456', SMS_TWILIO_WEBHOOK_PUBLIC_URL: 'https://api.kiorex.test/x' });
+      Object.assign(process.env, { SMS_MODE: 'real', SMS_PROVIDER: 'aggregator', SMS_API_URL: 'https://sms.agg.example', SMS_API_KEY: 'u:p', SMS_SENDER_ID: 'Kiorly', SMS_WEBHOOK_SECRET: 'dlr_secret_0123456789', _KIORLY_PROD_SMS_TWILIO: 'ACabc:tok', SMS_TWILIO_WEBHOOK_SECRET: 'twilio_secret_0123456', SMS_TWILIO_WEBHOOK_PUBLIC_URL: 'https://api.kiorly.test/x' });
       const chain = effectiveMessagingConfig({ channels: { SMS: { providers: ['aggregator', 'twilio'], secretRefs: { twilio: '/kiorly/prod/sms_twilio' } } } } as never);
       const un = (x: unknown) => (x instanceof ApprovalGatedAdapter ? x.unwrapped : x);
       const a = un(createMessagingAdapter('SMS', { config: chain })); expect(a).toBeInstanceOf(FailoverAdapter); expect((a as FailoverAdapter).providers).toEqual(['aggregator', 'twilio']);

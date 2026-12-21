@@ -18,7 +18,7 @@ export function intentStateOf(p: { status: string; checkoutUrl?: string | null; 
   }
 }
 /** Product key (control-plane product registry) -> the contract's merchantRef.product code. A product without a code gets no event (never an invalid one). */
-export const CONTRACT_PRODUCT: Record<string, string> = { 'kiorly-clinic': 'CLINIC', 'kiorly-pharmacy': 'PHARMACY', 'kiorly-lab': 'LAB', 'kiorly-radiology': 'RADIOLOGY', 'kiorly-dental': 'DENTAL', 'kiorly-nurse': 'NURSE', kiorex: 'KIOREX' };
+export const CONTRACT_PRODUCT: Record<string, string> = { 'kiorly-clinic': 'CLINIC', 'kiorly-pharmacy': 'PHARMACY', 'kiorly-lab': 'LAB', 'kiorly-radiology': 'RADIOLOGY', 'kiorly-dental': 'DENTAL', 'kiorly-nurse': 'NURSE', kiorly: 'KIORLY' };
 const METHOD_FAMILIES = ['card', 'wallet', 'cash_reference', 'bank_transfer', 'qr', 'pos', 'link', 'instalments', 'bnpl', 'offline_cash', 'corporate'];
 
 type Intent = { id: string; status: string; checkoutUrl: string | null; captureMode: string | null; amountMinor: number; refundedMinor: number; currency: string; method: string | null; product: string | null; clinicId: string; merchantId: string | null; productRef: string | null; capturedAt: Date | null };
