@@ -19,9 +19,11 @@ function hasStepUpOn(method: string, file: string): boolean {
 describe('Control Center privileged StepUp declarations', () => {
   it('requires fresh MFA on ops refund / held-deposit review / payouts', () => {
     const f = src('ops.controller.ts');
-    for (const m of ['refund', 'reviewRelease', 'reviewRefund', 'runPayouts']) {
+    for (const m of ['reviewRelease', 'reviewRefund', 'runPayouts']) {
       expect(hasStepUpOn(m, f)).toBe(true);
     }
+    expect(hasStepUpOn('refund', src('../pay/pay-money-ops.controller.ts'))).toBe(true); // moved to the pay module: the service that owns the payment rows executes it
+    expect(f).not.toMatch(/Post\('payments\/refund'\)/);
   });
 
   it('requires fresh MFA on commission approve/decide paths', () => {
