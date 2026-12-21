@@ -98,4 +98,16 @@ describe('marketplace-owned handles over the signed port', () => {
     await (remoteServiceHandle(up, 'bookingGrowth') as { onIntent(b: unknown, m: string): Promise<unknown> }).onIntent({ id: 'b9' }, 'EG');
     expect(calls[0].key).toBe('handle:bookingGrowth.onIntent:growth-intent:b9');
   });
+
+  it('DEFECT-08: the config maker-checker commands are keyed, activateDue is not exposed', () => {
+    const e = SERVICE_HANDLE_EXPOSURE.versionedConfig;
+    expect([...e.command]).toEqual(['createDraft', 'submit', 'approve', 'reject']);
+    const actor = { sub: 'u1', roles: ['super_admin'] };
+    expect(e.wire!.approve([actor, 'v1']).businessKey).toBe('cfg-approve:v1:u1');
+    expect(e.wire!.submit([actor, 'v1']).businessKey).toBe('cfg-submit:v1');
+    const a = e.wire!.createDraft([actor, { kind: 'K', payload: { x: 1 } }]).businessKey;
+    expect(a).toBe(e.wire!.createDraft([actor, { kind: 'K', payload: { x: 1 } }]).businessKey);
+    expect(a).not.toBe(e.wire!.createDraft([actor, { kind: 'K', payload: { x: 2 } }]).businessKey);
+    expect(e.command).not.toContain('activateDue');
+  });
 });

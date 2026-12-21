@@ -98,7 +98,15 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
     } },
   growthRevenue: { zone: 'MARKETPLACE', token: GROWTH_REVENUE, read: [], command: ['recordFromEvent'], wire: { recordFromEvent: ([e]) => ({ args: [e], businessKey: `growth-revenue:${digest(e)}` }) } },
   // Read handle of the versioned config engine (VERSIONED_CONFIG is the same symbol): the pay control plane resolves its config from the marketplace. Drafts, approvals and activation stay marketplace-only.
-  versionedConfig: { zone: 'MARKETPLACE', read: ['resolve', 'get'], command: [] },
+  // Maker-checker commands: the provider's pay control-plane routes propose and approve through the engine the marketplace owns. The actor is the already authenticated admin of the calling service
+  // (signed port); the engine still enforces maker != checker. activateDue stays marketplace-only (its own job).
+  versionedConfig: { zone: 'MARKETPLACE', read: ['resolve', 'get'], command: ['createDraft', 'submit', 'approve', 'reject'],
+    wire: {
+      createDraft: ([actor, i]) => ({ args: [actor, i], businessKey: `cfg-draft:${digest([(actor as { sub?: string })?.sub, i])}` }),
+      submit: ([actor, id, now]) => ({ args: [actor, id, now], businessKey: `cfg-submit:${String(id)}` }),
+      approve: ([actor, id, now]) => ({ args: [actor, id, now], businessKey: `cfg-approve:${String(id)}:${String((actor as { sub?: string })?.sub)}` }),
+      reject: ([actor, id, reason]) => ({ args: [actor, id, reason], businessKey: `cfg-reject:${String(id)}:${String((actor as { sub?: string })?.sub)}` }),
+    } },
   // The provider's part of a patient export (read) and deletion (a command keyed by the data request id, so a retry of the same request replays and a new request runs).
   patientData: { zone: 'PROVIDER', read: ['exportFor'], command: ['anonymizeFor'],
     wire: { anonymizeFor: ([sub, requestId]) => { if (typeof sub !== 'string' || !sub || typeof requestId !== 'string' || !requestId) throw new Error('patientData.anonymizeFor needs sub and requestId'); return { args: [sub, requestId], businessKey: `dsar-anon:${requestId}` }; } } },
