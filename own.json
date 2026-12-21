@@ -8,7 +8,11 @@
   "prisma/data-split/data-clients.ts",
   "prisma/data-split/data-split-config.ts",
   "prisma/data-split/replica.ts",
-  "prisma/data-split/data-split-runtime.unit.spec.ts"
+  "prisma/data-split/data-split-runtime.unit.spec.ts",
+  "product-plans/product-plans.client.ts",
+  "product-plans/product-plans.client.unit.spec.ts",
+  "product-plans/product-plans.module.ts",
+  "product-plans/product-plans-public.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
