@@ -242,3 +242,37 @@ describe('http transport', () => {
     expect(await store.read('idem:s:long')).toBeUndefined();
   });
 });
+
+describe('HttpPortTransport breaker environment tuning', () => {
+  const stateAfter = (env: Record<string, string>, failures: number) => {
+    const t = new HttpPortTransport({ env: env as never });
+    const b = t.breaker('owner-read-marketplace' as never);
+    for (let i = 0; i < failures; i++) b.failure();
+    return b.state;
+  };
+  it('defaults are unchanged: opens after 5 failures', () => {
+    expect(stateAfter({}, 4)).toBe('closed');
+    expect(stateAfter({}, 5)).toBe('open');
+  });
+  it('SEPARATION_PORT_BREAKER_THRESHOLD makes the breaker lenient, still fail-closed once reached', () => {
+    expect(stateAfter({ SEPARATION_PORT_BREAKER_THRESHOLD: '50' }, 49)).toBe('closed');
+    expect(stateAfter({ SEPARATION_PORT_BREAKER_THRESHOLD: '50' }, 50)).toBe('open');
+  });
+  it('SEPARATION_PORT_BREAKER_RESET_MS sets the half-open delay', () => {
+    let now = 0;
+    const t = new HttpPortTransport({ env: { SEPARATION_PORT_BREAKER_RESET_MS: '200' } as never, now: () => now });
+    const b = t.breaker('owner-read-marketplace' as never);
+    for (let i = 0; i < 5; i++) b.failure();
+    now = 199; expect(b.state).toBe('open');
+    now = 200; expect(b.state).toBe('half-open');
+  });
+  it('an invalid value keeps the default (never disables the breaker)', () => {
+    for (const v of ['0', '-1', 'abc', '', '1.5', '1e3']) expect(stateAfter({ SEPARATION_PORT_BREAKER_THRESHOLD: v }, 5)).toBe('open');
+  });
+  it('an explicit option wins over the environment', () => {
+    const t = new HttpPortTransport({ env: { SEPARATION_PORT_BREAKER_THRESHOLD: '50' } as never, breakerThreshold: 2 });
+    const b = t.breaker('owner-read-marketplace' as never); b.failure(); b.failure();
+    expect(b.state).toBe('open');
+  });
+});
+
