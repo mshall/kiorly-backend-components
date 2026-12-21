@@ -19,4 +19,6 @@ export interface VersionedConfigPort {
   activateDue(now?: Date): Promise<number>;
   get(id: string): Promise<GrowthConfigVersion>;
 }
-export const VERSIONED_CONFIG = Symbol('VERSIONED_CONFIG');
+import { SVC } from './service-handles';
+/** The same symbol as SVC.versionedConfig: the marketplace serves it over the signed handle port and the provider's remote client is bound to it. */
+export const VERSIONED_CONFIG = SVC.versionedConfig;
