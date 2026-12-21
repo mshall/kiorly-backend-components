@@ -63,7 +63,8 @@ export class PayControlPlaneService {
   async check(next: PayControlPlaneDoc): Promise<{ errors: string[]; current: InForce }> {
     const current = await this.inForce();
     const errors = [...validateControlPlane(next)];
-    if (!errors.length) errors.push(...transitionErrors(current.doc, next, await this.usedAccounts()));
+    if (errors.length) return { errors, current }; // a malformed document is refused as a whole (400), before anything reads its collections
+    errors.push(...transitionErrors(current.doc, next, await this.usedAccounts()));
     for (const a of next.providerAccounts) {
       const before = current.doc.providerAccounts.find((x) => x.id === a.id);
       if (a.lifecycle === 'RETIRED' && before && before.lifecycle !== 'RETIRED') {
@@ -77,6 +78,7 @@ export class PayControlPlaneService {
   /** Dry run with impact analysis. `contexts` default to the last 200 orchestrated payments (their country, currency, method, product, amount and merchant only). */
   async dryRun(next: PayControlPlaneDoc, contexts?: PaymentContext[]) {
     const { errors, current } = await this.check(next);
+    if (errors.length) return { valid: false, errors, currentVersion: current.version, lifecycle: [], simulated: 0, changed: 0, newlyRejected: 0, samples: [] };
     const lifecycle = next.providerAccounts.map((a) => ({ id: a.id, from: current.doc.providerAccounts.find((x) => x.id === a.id)?.lifecycle ?? null, to: a.lifecycle })).filter((x) => x.from !== x.to);
     const ctx = contexts ?? (await this.prisma.paymentIntent.findMany({ where: { product: { not: null } }, orderBy: { createdAt: 'desc' }, take: 200 })).map((p) => ({ product: p.product!, tenantRef: p.clinicId, merchantId: p.merchantId ?? undefined, country: countryOf(current.doc, p.currency), currency: p.currency, amountMinor: p.amountMinor, method: (p.method ?? 'card') as PaymentContext['method'], environment: envOf(current.doc, p.providerAccountId), bucketKey: p.id }));
     const suspended = await this.suspendedTargets();
