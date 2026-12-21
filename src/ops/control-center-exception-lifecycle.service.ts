@@ -100,30 +100,31 @@ export class ControlCenterExceptionLifecycleService {
     const d = this.def(queueId, u);
     if (action === 'ASSIGN' && typeof input.assigneeSub === 'string' && input.assigneeSub.trim()) await this.assertAssignee(u, input.assigneeSub.trim(), d);
 
-    let row = await this.prisma.$transaction(async (tx) => {
-      // Concurrency: serialize find-or-create per dedupeKey. Two concurrent first touches on the same queue used to both see "no row" and
-      // both create a live record (ws-c-data "two concurrent first touches create exactly one live record"). pg_advisory_xact_lock is held
-      // until this transaction ends, so the second caller waits, then re-reads and takes the row the first caller created.
-      const dedupeKey = dedupeKeyFor(d.id);
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${dedupeKey}))`;
-      let r = await tx.controlCenterExceptionRecord.findFirst({ where: { dedupeKey, state: { not: 'VERIFIED' } } });
-      if (!r) {
-        if (action === 'VERIFY') throw conflict('EXCEPTION_NOT_FOUND', 'No live exception for this queue');
-        // The first touch creates the record, but only for an exception the rules currently detect for this caller (never for a healthy queue).
-        const c = await this.candidate(u, d, now);
-        if (!c) throw conflict('NOT_AN_ACTIVE_EXCEPTION', 'This queue has no active exception for the caller');
-        try {
-          r = await tx.controlCenterExceptionRecord.create({
-            data: { dedupeKey: c.dedupeKey, queueId: d.id, kind: QUEUE_KIND[d.id], severity: c.severity, state: 'OPEN', caseRef: c.caseRef, slaDueAt: new Date(now.getTime() + DEFAULT_RULES.slaHours[c.severity] * HOUR) },
-          });
-          await tx.controlCenterExceptionEvent.create({ data: { recordId: r.id, action: 'OPENED', actorSub: u.sub, toState: 'OPEN', detail: { severity: c.severity, reasons: c.reasons } as never, at: now } });
-        } catch (e) {
-          r = await tx.controlCenterExceptionRecord.findFirst({ where: { dedupeKey, state: { not: 'VERIFIED' } } });
-          if (!r) throw e;
+    let row = await this.prisma.controlCenterExceptionRecord.findFirst({ where: { dedupeKey: dedupeKeyFor(d.id), state: { not: 'VERIFIED' } } });
+    if (!row) {
+      if (action === 'VERIFY') throw conflict('EXCEPTION_NOT_FOUND', 'No live exception for this queue');
+      // Compute the candidate BEFORE taking the per-dedupeKey advisory lock so the serialized transaction stays short
+      // (10 concurrent first touches used to sit on the lock long enough to hit Prisma's interactive transaction timeout).
+      const c = await this.candidate(u, d, now);
+      if (!c) throw conflict('NOT_AN_ACTIVE_EXCEPTION', 'This queue has no active exception for the caller');
+      row = await this.prisma.$transaction(async (tx) => {
+        const dedupeKey = dedupeKeyFor(d.id);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${dedupeKey}))`;
+        let r = await tx.controlCenterExceptionRecord.findFirst({ where: { dedupeKey, state: { not: 'VERIFIED' } } });
+        if (!r) {
+          try {
+            r = await tx.controlCenterExceptionRecord.create({
+              data: { dedupeKey: c.dedupeKey, queueId: d.id, kind: QUEUE_KIND[d.id], severity: c.severity, state: 'OPEN', caseRef: c.caseRef, slaDueAt: new Date(now.getTime() + DEFAULT_RULES.slaHours[c.severity] * HOUR) },
+            });
+            await tx.controlCenterExceptionEvent.create({ data: { recordId: r.id, action: 'OPENED', actorSub: u.sub, toState: 'OPEN', detail: { severity: c.severity, reasons: c.reasons } as never, at: now } });
+          } catch (e) {
+            r = await tx.controlCenterExceptionRecord.findFirst({ where: { dedupeKey, state: { not: 'VERIFIED' } } });
+            if (!r) throw e;
+          }
         }
-      }
-      return r!;
-    }, { timeout: 60_000, maxWait: 30_000 });
+        return r!;
+      }, { timeout: 60_000, maxWait: 30_000 });
+    }
 
     const plan = planTransition(toStored(row as unknown as Row), action, u.sub, input, now);
     if (!plan.ok) {
