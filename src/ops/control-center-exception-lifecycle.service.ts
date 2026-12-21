@@ -123,7 +123,7 @@ export class ControlCenterExceptionLifecycleService {
         }
       }
       return r!;
-    });
+    }, { timeout: 60_000, maxWait: 30_000 });
 
     const plan = planTransition(toStored(row as unknown as Row), action, u.sub, input, now);
     if (!plan.ok) {
