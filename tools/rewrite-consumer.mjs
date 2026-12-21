@@ -19,7 +19,7 @@ const SRC = 'apps/api/src/';
 const movedSet = new Set(manifest.moved.map((f) => SRC + f));
 const tracked = execFileSync('git', ['-C', ROOT, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 1 << 29 }).split('\0').filter(Boolean);
 const trackedSet = new Set(tracked);
-const exists = (p) => trackedSet.has(p) || p.includes('/prisma/generated/');
+const exists = (p) => trackedSet.has(p) || movedSet.has(p) || p.includes('/prisma/generated/');
 const stripExt = (p) => p.replace(/\.(ts|tsx|js|mjs|cjs)$/, '').replace(/\/index$/, '/index');
 let files = 0, changedSpecs = 0; const touched = [];
 for (const f of tracked) {
