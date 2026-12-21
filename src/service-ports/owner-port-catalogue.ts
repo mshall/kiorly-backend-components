@@ -57,6 +57,9 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   waitlist: { zone: 'PROVIDER', read: [], command: ['join'] },
   // LAB_CLINIC_RELAY (the diagnostics webhook routes call it): forwardToClinic is keyed by the event id; without one the key is per call (never a hash that could replay two distinct events).
   // notePerformingLab is keyed by the order and the lab, so the same note replays. Both are strict commands.
+  // The provider's part of a patient export (read) and deletion (a command keyed by the data request id, so a retry of the same request replays and a new request runs).
+  patientData: { zone: 'PROVIDER', read: ['exportFor'], command: ['anonymizeFor'],
+    wire: { anonymizeFor: ([sub, requestId]) => { if (typeof sub !== 'string' || !sub || typeof requestId !== 'string' || !requestId) throw new Error('patientData.anonymizeFor needs sub and requestId'); return { args: [sub, requestId], businessKey: `dsar-anon:${requestId}` }; } } },
   lab: {
     zone: 'PROVIDER', read: ['quoteFor', 'searchTests'], command: ['forwardToClinic', 'notePerformingLab'],
     wire: {

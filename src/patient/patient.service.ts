@@ -14,6 +14,8 @@ import { ProvidersService } from '../providers/providers-public';
 import { ALL_CONSENT_PURPOSES, ConsentService, CORE_CONSENT_PURPOSES, type SetConsentOpts } from './consent/consent.service';
 import { coerceLocale, invalidLocaleParams, isApiLocale } from '../common/locales';
 import { PROVIDER_OWNED_ACCESS, type ProviderOwnedAccess } from '../common/ports/owner-reads.port';
+import { SVC, type PatientDataHandle } from '../common/ports/service-handles';
+import { isPortRemote } from '../service-ports/port-config';
 
 /** The Rev 2.2 consent centre list (unchanged shape). The growth purposes (ANALYTICS_MEASUREMENT, MARKETING_*) live in the preference centre and are also accepted by setConsent. */
 export const CONSENT_PURPOSES = CORE_CONSENT_PURPOSES;
@@ -33,7 +35,22 @@ const AGE_OF_MAJORITY = 18;
 export class PatientService implements OnModuleInit {
   private exporters = new Map<string, Contributor>();
   private anonymizers = new Map<string, Contributor>();
-  constructor(private readonly prisma: PrismaService, @Inject(PROVIDER_OWNED_ACCESS) private readonly providerAccess: ProviderOwnedAccess, private readonly sessions: AuthSessionService, private readonly outbox: OutboxService, private readonly markets: MarketService, private readonly consentSvc: ConsentService, @Optional() @Inject(GROWTH_FACTS) private readonly growthFacts?: GrowthFactsPort, @Optional() @Inject(ProvidersService) private readonly providers?: ProvidersService) {}
+  constructor(private readonly prisma: PrismaService, @Inject(PROVIDER_OWNED_ACCESS) private readonly providerAccess: ProviderOwnedAccess, private readonly sessions: AuthSessionService, private readonly outbox: OutboxService, private readonly markets: MarketService, private readonly consentSvc: ConsentService, @Optional() @Inject(GROWTH_FACTS) private readonly growthFacts?: GrowthFactsPort, @Optional() @Inject(ProvidersService) private readonly providers?: ProvidersService, @Optional() @Inject(SVC.patientData) private readonly providerData?: PatientDataHandle) {}
+
+  /** True when the provider's data lives in another service: the provider's contribution is then fetched over the signed port, never run in process. */
+  private providerDataRemote(): boolean { return !!this.providerData && isPortRemote('service-handle-provider'); }
+
+  /** What this process's registered exporters hold (also what the provider serves to the marketplace over the handle). */
+  async exportContributions(sub: string): Promise<Record<string, unknown>> {
+    const out: Record<string, unknown> = {};
+    for (const [name, fn] of this.exporters) out[name] = await fn(sub);
+    return out;
+  }
+
+  /** Runs this process's registered anonymisers (also what the provider runs for the marketplace over the handle). Every anonymiser is idempotent. */
+  async anonymizeContributions(sub: string): Promise<void> {
+    for (const fn of this.anonymizers.values()) await fn(sub);
+  }
 
   /**
    * E10: ADVISORY national-ID check through the provider-adapter layer (flag KX_WIRE_NID, default OFF, plus the family's PROVIDERS_IDENTITY_NID_ENABLED). The profile is saved either way;
@@ -213,6 +230,7 @@ export class PatientService implements OnModuleInit {
       kiorlyLinks: await this.links(sub),
     };
     for (const [name, fn] of this.exporters) out[name] = await fn(sub);
+    if (this.providerDataRemote()) { const theirs = await this.providerData!.exportFor(sub); for (const [k, v] of Object.entries(theirs)) if (!(k in out)) out[k] = v; } // bookings and the other provider-held data
     return out;
   }
 
@@ -230,11 +248,14 @@ export class PatientService implements OnModuleInit {
 
   private async performDeletion(sub: string, _o: { viaIdp: boolean }) {
     const req = await this.prisma.dataRequest.create({ data: { sub, kind: 'DELETION' } });
-    for (const fn of this.anonymizers.values()) await fn(sub);
+    await this.anonymizeContributions(sub);
+    // Provider-owned work runs OUTSIDE the batch below (a batch $transaction takes only this database's PrismaPromises; an owner-port call is a plain Promise and cannot join it).
+    // Each step is idempotent and keyed (the data request id), so a failed request is retried by the caller and replays what already ran.
+    if (this.providerDataRemote()) await this.providerData!.anonymizeFor(sub, req.id);
+    await this.providerAccess.kiorlyPatientLink().deleteMany({ where: { sub } });
     await this.prisma.$transaction([
       this.prisma.patientProfile.updateMany({ where: { sub }, data: { phone: null, email: null, nameEn: null, nameAr: null, dateOfBirth: null, gender: null, nationalIdEnc: null, nationalIdHash: null, deletedAt: new Date() } }),
       this.prisma.dependant.updateMany({ where: { guardianSub: sub }, data: { nameEn: 'deleted', nameAr: null, deletedAt: new Date() } }),
-      this.providerAccess.kiorlyPatientLink().deleteMany({ where: { sub } }),
       this.prisma.dashboardLayout.deleteMany({ where: { sub } }),
       this.prisma.dataRequest.update({ where: { id: req.id }, data: { status: 'COMPLETED', completedAt: new Date() } }),
     ]);
