@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { BOOKING_EVENT_READS, BOOKING_INTENT_READS, BOOKING_INTENT_TX, MARKETPLACE_OWNED_ACCESS_OPS, MARKETPLACE_OWNED_DELEGATES, PROVIDER_DIRECTORY_READS, PROVIDER_INDEX_WRITES, PROVIDER_OWNED_ACCESS_OPS, PROVIDER_OWNED_DELEGATES, READ_OPS } from '../common/ports/owner-reads.port';
 import { AVAILABILITY_DECISIONS } from '../common/ports/availability.port';
 import { RECORDS_RELAY } from '../common/ports/records-relay.port';
-import { BOOKING_GROWTH, SPONSORED_DISCOUNT_PORT, SPONSORED_PAY_PORT } from '../common/ports/growth.port';
+import { BOOKING_GROWTH, CORPORATE_BENEFIT_PORT, GROWTH_FACTS, PAYMENT_SIGNALS_PORT, PRODUCT_GROWTH, REWARDS_PORT, SPONSORED_DISCOUNT_PORT, SPONSORED_PAY_PORT } from '../common/ports/growth.port';
+import { CROSS_PRODUCT_EVENTS } from '../common/ports/cross-product-events.port';
 import { GROWTH_REVENUE } from '../common/ports/growth-revenue.port';
 import type { ZoneReadModel } from '../prisma/zone-reads';
 import type { OwnerTokenPortName } from './port-contract';
@@ -61,6 +62,11 @@ export interface HandleExposure {
    * here fails closed with the typed 503.
    */
   soft?: Record<string, 'ignore' | 'empty'>;
+  /**
+   * command methods whose owner implementation takes the caller's transaction as its FIRST argument (a Prisma tx client): the wire drops that argument (see `wire`), and the OWNER runs the method inside
+   * its own transaction on its own database (all-or-nothing there). The caller's transaction does not span services; the keyed idempotent replay makes the caller's retry converge.
+   */
+  tx?: readonly string[];
 }
 const digest = (v: unknown): string => createHash('sha256').update(JSON.stringify(v ?? null)).digest('hex').slice(0, 40);
 /** Marketplace handle keys that are intentionally NOT exposed over a wire: they take a callback or are a plain function, so the provider keeps a local no-op or default. */
@@ -106,6 +112,40 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
       releaseForBooking: ([id, reason]) => ({ args: [id, reason], businessKey: `sponsored-release:${String(id)}` }),
     } },
   sponsoredPay: { zone: 'MARKETPLACE', token: SPONSORED_PAY_PORT, read: ['lineForDeposit', 'payoutHoldMinor'], command: [] },
+  // GRW-P2-B2 rewards (patient credit): the reservation, redemption and restore ledger is marketplace growth state. redeemOnCapture and onRefundCreated take the caller's tx: the owner runs them in its own
+  // transaction (`tx`), keyed per payment / refund so the provider's retry replays. Reads that decide a charged amount (refundCreditAvailable, postToPayLedger) fail closed like everything below.
+  rewards: { zone: 'MARKETPLACE', token: REWARDS_PORT, read: ['refundCreditAvailable', 'postToPayLedger'], command: ['reserveForDeposit', 'releaseForBooking', 'redeemOnCapture', 'onRefundCreated', 'issueRefundCredit'],
+    tx: ['redeemOnCapture', 'onRefundCreated'],
+    wire: {
+      reserveForDeposit: ([i]) => ({ args: [i], businessKey: `rewards-reserve:${String((i as { bookingId?: string })?.bookingId)}:${digest(i)}` }),
+      releaseForBooking: ([id, reason]) => ({ args: [id, reason], businessKey: `rewards-release:${String(id)}:${randomUUID()}` }), // the owner method is idempotent; a later release of the same booking is a new request
+      redeemOnCapture: ([, i]) => ({ args: [i], businessKey: `rewards-redeem:${String((i as { paymentId?: string })?.paymentId)}` }),
+      onRefundCreated: ([, i]) => ({ args: [i], businessKey: `rewards-refund:${String((i as { refundId?: string })?.refundId)}` }),
+      issueRefundCredit: ([i]) => ({ args: [i], businessKey: `rewards-refund-credit:${String((i as { refundId?: string })?.refundId)}` }),
+    } },
+  // GRW-P4-C corporate benefit (its own ledger). quote and bookingUse are reads; the commands are keyed by the booking (and the caller's own idempotencyKey where the port has one, else per call).
+  corporateBenefit: { zone: 'MARKETPLACE', token: CORPORATE_BENEFIT_PORT, read: ['quote', 'bookingUse'], command: ['reserve', 'redeem', 'release', 'reverse'],
+    wire: {
+      reserve: ([sub, bookingId, opts]) => ({ args: [sub, bookingId, opts], businessKey: `corp-reserve:${String(bookingId)}:${String((opts as { payableMinor?: number } | undefined)?.payableMinor ?? '')}` }),
+      redeem: ([bookingId, reason, key]) => ({ args: [bookingId, reason, key], businessKey: `corp-redeem:${String(bookingId)}:${key ? String(key) : randomUUID()}` }),
+      release: ([bookingId, reason, amountMinor, key]) => ({ args: [bookingId, reason, amountMinor, key], businessKey: `corp-release:${String(bookingId)}:${key ? String(key) : randomUUID()}` }),
+      reverse: ([bookingId, amountMinor, reason, key]) => ({ args: [bookingId, amountMinor, reason, key], businessKey: `corp-reverse:${String(bookingId)}:${key ? String(key) : randomUUID()}` }),
+    } },
+  // PAY-READY: what Pay tells the growth engine (card fingerprint, dispute). Idempotent by the port contract; keyed by the card / the dispute reference and state.
+  paymentSignals: { zone: 'MARKETPLACE', token: PAYMENT_SIGNALS_PORT, read: [], command: ['recordCardFingerprint', 'onPaymentDispute'],
+    wire: {
+      recordCardFingerprint: ([sub, fp]) => ({ args: [sub, fp], businessKey: `pay-fingerprint:${digest([sub, fp])}` }),
+      onPaymentDispute: ([i]) => ({ args: [i], businessKey: `pay-dispute:${String((i as { disputeRef?: string })?.disputeRef)}:${String((i as { state?: string })?.state)}` }),
+    } },
+  // GRW-P4-B2 pharmacy / lab / nurse product decision: attribution enrichment on a partner order or booking, never a gate (the port says it never throws and the order is never blocked): soft, like bookingGrowth.
+  productGrowth: { zone: 'MARKETPLACE', token: PRODUCT_GROWTH, read: [], command: ['decide', 'acquisitionBlock'], soft: { decide: 'ignore', acquisitionBlock: 'ignore' },
+    wire: {
+      decide: ([f]) => ({ args: [f], businessKey: `product-decide:${String((f as { product?: string })?.product)}:${String((f as { factKind?: string })?.factKind)}:${String((f as { factId?: string })?.factId)}` }),
+      acquisitionBlock: ([f]) => ({ args: [f], businessKey: `product-block:${String((f as { product?: string })?.product)}:${String((f as { factKind?: string })?.factKind)}:${String((f as { factId?: string })?.factId)}` }),
+    } },
+  // Canonical growth fact writer (recordFact, caller catches) and the cross-product Clinic event hook (caller catches): keyed by the fact's natural key / the event content.
+  growthFacts: { zone: 'MARKETPLACE', token: GROWTH_FACTS, read: [], command: ['recordFact'], wire: { recordFact: ([f]) => ({ args: [f], businessKey: `growth-fact-rec:${String((f as { name?: string })?.name)}:${String((f as { naturalKey?: string })?.naturalKey)}` }) } },
+  crossProductEvents: { zone: 'MARKETPLACE', token: CROSS_PRODUCT_EVENTS, read: [], command: ['onKiorlyEvent'], wire: { onKiorlyEvent: ([e]) => ({ args: [e], businessKey: `cross-product:${digest(e)}` }) } },
   growthRevenue: { zone: 'MARKETPLACE', token: GROWTH_REVENUE, read: [], command: ['recordFromEvent'], wire: { recordFromEvent: ([e]) => ({ args: [e], businessKey: `growth-revenue:${digest(e)}` }) } },
   // Read handle of the versioned config engine (VERSIONED_CONFIG is the same symbol): the pay control plane resolves its config from the marketplace. Drafts, approvals and activation stay marketplace-only.
   // Maker-checker commands: the provider's pay control-plane routes propose and approve through the engine the marketplace owns. The actor is the already authenticated admin of the calling service

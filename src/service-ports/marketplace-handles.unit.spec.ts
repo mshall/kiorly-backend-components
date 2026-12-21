@@ -106,7 +106,7 @@ describe('marketplace-owned handles over the signed port', () => {
     await expect(g.fact('BookingConfirmed', { id: 'b1' }, 'EG')).resolves.toBeUndefined();
     await expect(g.onCompleted('b1')).resolves.toBeUndefined();
     const soft = Object.entries(SERVICE_HANDLE_EXPOSURE).filter(([, e]) => e.soft).map(([k]) => k);
-    expect(soft).toEqual(['bookingGrowth']); // the only optional-enrichment handle; every other marketplace handle fails closed
+    expect(soft).toEqual(['bookingGrowth', 'productGrowth']); // the only optional-enrichment handles (attribution, never a gate); every other marketplace handle fails closed
   });
 
   it('DEFECT-08: a booking growth command is keyed by the booking', async () => {
