@@ -16,6 +16,7 @@ export const SVC = {
   waitlist: Symbol('SVC_WAITLIST'),
   availability: Symbol('SVC_AVAILABILITY'),
   passportLaunch: Symbol('SVC_PASSPORT_LAUNCH'),
+  opsStaff: Symbol('SVC_OPS_STAFF'),
   lab: Symbol('SVC_LAB'),
   labClient: Symbol('SVC_LAB_CLIENT'),
   trust: Symbol('SVC_TRUST'),

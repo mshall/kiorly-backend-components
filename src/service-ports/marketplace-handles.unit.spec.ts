@@ -78,6 +78,17 @@ describe('marketplace-owned handles over the signed port', () => {
     expect(() => SERVICE_HANDLE_EXPOSURE.recordsRelay.wire!.storeLabResult([{}])).toThrow();
   });
 
+  it('opsStaff: a console user is reported to the marketplace under the OPS_STAFF token, keyed per user and window, and an unreachable marketplace never fails the caller', async () => {
+    expect(SERVICE_HANDLE_EXPOSURE.opsStaff.zone).toBe('MARKETPLACE');
+    const w = SERVICE_HANDLE_EXPOSURE.opsStaff.wire!.register;
+    expect(w([{ sub: 's1' }]).businessKey).toBe(w([{ sub: 's1', name: 'other field' }]).businessKey);
+    expect(w([{ sub: 's1' }]).businessKey).not.toBe(w([{ sub: 's2' }]).businessKey);
+    const down = { call: async () => { throw new PortError(503, 'PORT_NETWORK'); } } as unknown as OwnerPortRemote;
+    await expect((remoteServiceHandle(down, 'opsStaff') as { register(u: unknown): Promise<unknown> }).register({ sub: 's1' })).resolves.toBeUndefined();
+    const up = { call: async () => true } as unknown as OwnerPortRemote;
+    await expect((remoteServiceHandle(up, 'opsStaff') as { register(u: unknown): Promise<unknown> }).register({ sub: 's1' })).resolves.toBe(true);
+  });
+
   it('GRW-P2-S: the sponsored discount and sponsored pay ports are served under their own token, keyed by booking, and fail closed', async () => {
     expect(SERVICE_HANDLE_EXPOSURE.sponsoredDiscount.token).toBe(SPONSORED_DISCOUNT_PORT);
     expect(SERVICE_HANDLE_EXPOSURE.sponsoredPay.token).toBe(SPONSORED_PAY_PORT);
@@ -106,7 +117,7 @@ describe('marketplace-owned handles over the signed port', () => {
     await expect(g.fact('BookingConfirmed', { id: 'b1' }, 'EG')).resolves.toBeUndefined();
     await expect(g.onCompleted('b1')).resolves.toBeUndefined();
     const soft = Object.entries(SERVICE_HANDLE_EXPOSURE).filter(([, e]) => e.soft).map(([k]) => k);
-    expect(soft).toEqual(['bookingGrowth', 'productGrowth']); // the only optional-enrichment handles (attribution, never a gate); every other marketplace handle fails closed
+    expect(soft).toEqual(['bookingGrowth', 'productGrowth', 'opsStaff']); // the only optional-enrichment handles (attribution, never a gate); every other marketplace handle fails closed
   });
 
   it('DEFECT-08: a booking growth command is keyed by the booking', async () => {
