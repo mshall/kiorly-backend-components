@@ -68,7 +68,8 @@ export class OwnerPortHandlers implements OnModuleInit {
             if (!ex || ex.zone !== zone || !ex[kind].includes(method)) throw refuse(`${key}.${method}`);
             if (!Array.isArray(i.args)) throw new PortError(400, 'INVALID_INPUT', 'args must be an array');
             const target = this.resolve<Record<string, (...a: unknown[]) => Promise<unknown>>>(ex.token ?? SVC[key as ServiceKey]);
-            return encodeWire(await target[method](...(decodeWire(i.args) as unknown[])));
+            const out = await target[method](...(decodeWire(i.args) as unknown[]));
+            return encodeWire(out === undefined ? null : out); // a void method (assertBookingOpen, replyFor, upload, anonymizeFor ...) answers null: the client rejects an absent result
           }));
         }
       }

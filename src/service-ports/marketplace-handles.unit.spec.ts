@@ -62,7 +62,7 @@ describe('marketplace-owned handles over the signed port', () => {
     try {
       new OwnerPortHandlers(registry as never, { get: (t: unknown) => (t === SVC.availability ? availability : undefined) } as never).onModuleInit();
       const read = registered.get('service-handle-marketplace.read')!;
-      await read({ key: 'availability', method: 'assertBookingOpen', args: ['EG'] });
+      await expect(read({ key: 'availability', method: 'assertBookingOpen', args: ['EG'] })).resolves.toBeNull(); // void answers null, never undefined (the client rejects an absent result)
       expect(availability.assertBookingOpen).toHaveBeenCalledWith('EG');
       await expect(read({ key: 'availability', method: 'hidden', args: [] })).rejects.toBeDefined();
       await expect(read({ key: 'trust', method: 'complain', args: ['s', {}] })).rejects.toBeDefined(); // a command is not a read
