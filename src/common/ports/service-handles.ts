@@ -37,5 +37,15 @@ export const SVC = {
   planInputs: Symbol('SVC_PLAN_INPUTS'),
   fraudScorer: Symbol('FRAUD_SCORER'),
   records: Symbol('SVC_RECORDS'),
+  patientData: Symbol('SVC_PATIENT_DATA'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
+
+/**
+ * The provider service's contribution to a patient's export and deletion (KXM-AC-06). Over a signed port the marketplace-hosted PatientService asks the provider for
+ * what its own exporters hold (bookings and the other provider data) and tells it to anonymise (a keyed command: the key is the data request id).
+ */
+export interface PatientDataHandle {
+  exportFor(sub: string): Promise<Record<string, unknown>>;
+  anonymizeFor(sub: string, requestId: string): Promise<void>;
+}
