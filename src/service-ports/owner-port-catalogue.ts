@@ -69,7 +69,13 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   },
   pharmacy: { zone: 'PROVIDER', read: ['pharmacies', 'erxHandoffState'], command: [] },
   // OPS_BOOKINGS (opsList, opsTimeline, liquidity, reconcileNightly): reads, plus the nightly reconcile as a strict command with a key per call (a manual re-run the same day must run again).
-  booking: { zone: 'PROVIDER', read: ['list', 'get', 'byId', 'opsList', 'opsTimeline', 'liquidity'], command: ['reconcileNightly'] },
+  // applyAttributionCorrection: the marketplace's manual attribution correction used to lock the BookingIntent row and update it inside its own transaction (cross-database: impossible).
+  // Now the marketplace serialises on ITS side, writes its decision, audit and outbox rows, and sends this ONE keyed command; the provider locks the row and updates it inside its own
+  // transaction. Business key `attr-correct:<decisionId>` (one decision, one application; a retry replays). Args: (bookingId, origin, decisionId). Answer: { updated: boolean }.
+  booking: {
+    zone: 'PROVIDER', read: ['list', 'get', 'byId', 'opsList', 'opsTimeline', 'liquidity'], command: ['reconcileNightly', 'applyAttributionCorrection'],
+    wire: { applyAttributionCorrection: ([bookingId, origin, decisionId]) => { if ([bookingId, origin, decisionId].some((v) => typeof v !== 'string' || !v)) throw new Error('applyAttributionCorrection needs bookingId, origin and decisionId'); return { args: [bookingId, origin, decisionId], businessKey: `attr-correct:${decisionId}` }; } },
+  },
   // Stage 3 intent 2 (docs/PROVIDER_INTENTS_CONTRACT.md): the registry methods that took the caller's transaction run in the PROVIDER's own transaction. Commands are strict (never best effort).
   // The caller side is `remoteProviderRegistry` (drops `db`, sends { sub, roles }, business idempotency key); the provider binds SVC.providerRegistry to a db-free adapter.
   // Stage 4 (site plans, docs/PROVIDER_PORTS_WIRE_CONTRACT.md): the control-centre commercial screens call the plan owner. The sync helpers (SVC.commercial, SVC.planInputs) are library code, see site-plans-lib.
