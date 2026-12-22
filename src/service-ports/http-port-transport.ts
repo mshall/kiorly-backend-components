@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CircuitBreaker } from './circuit-breaker';
-import { PortError, PortUnavailableError, portErrorExtra, portPath, wire, type PortDef, type PortName } from './port-contract';
+import { DOMAIN_ANSWER_5XX_CODES, PortError, PortUnavailableError, portErrorExtra, portPath, wire, type PortDef, type PortName } from './port-contract';
 import { callerName, peerUrl, portSecrets, type Env } from './port-config';
 import { signPortRequest } from './port-signing';
 
@@ -42,8 +42,9 @@ export class HttpPortTransport {
         const res = await f(`${base}${path}`, { method: 'POST', headers: { ...signed.headers, 'content-type': 'application/json', accept: 'application/json' }, body, signal: AbortSignal.timeout(opDef.timeoutMs) });
         const text = await res.text();
         let data: unknown; try { data = text ? JSON.parse(text) : undefined; } catch { data = undefined; }
-        if ((res.status >= 500 && res.status !== 501) || res.status === 429) throw new PortUnavailableError('PORT_5XX', `HTTP ${res.status}`);
-        if (res.status >= 400) { br.success(); const d = data as { code?: string; extra?: unknown } | undefined; const code = d?.code; throw new PortError(res.status, code ?? 'PORT_REJECTED', code, portErrorExtra(d?.extra)); }
+        const domain = res.status >= 500 && (data as { domain?: unknown } | undefined)?.domain === true && DOMAIN_ANSWER_5XX_CODES.includes(String((data as { code?: unknown }).code)); // the owner's own domain answer, not a transport failure
+        if (!domain && ((res.status >= 500 && res.status !== 501) || res.status === 429)) throw new PortUnavailableError('PORT_5XX', `HTTP ${res.status}`);
+        if (res.status >= 400) { br.success(); const d = data as { code?: string; extra?: unknown } | undefined; const code = d?.code; throw new PortError(res.status, code ?? 'PORT_REJECTED', code, portErrorExtra(d?.extra), domain || undefined); }
         br.success();
         return (data as { result?: T } | undefined)?.result as T;
       } catch (e) {

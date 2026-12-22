@@ -20,4 +20,13 @@ describe('the owner 4xx body crosses a port with its client-facing fields (launc
     expect(portErrorExtra({ code: 'X', blob: 'a'.repeat(5000) })).toBeUndefined();
     expect(portErrorExtra('x')).toBeUndefined();
   });
+
+  it('a domain command that cannot run keeps its 503 DOMAIN_COMMAND_UNAVAILABLE across the port; an arbitrary 503 stays an unknown outcome', () => {
+    const domain = toPortError(new HttpException({ code: 'DOMAIN_COMMAND_UNAVAILABLE', message: 'plans door missing', faked: false }, 503)) as PortError;
+    expect(domain).toBeInstanceOf(PortError); expect(domain).toMatchObject({ status: 503, code: 'DOMAIN_COMMAND_UNAVAILABLE', domain: true, extra: { message: 'plans door missing', faked: false } });
+    const he = ownerPortHttpError(domain, 'owner-write-marketplace') as HttpException;
+    expect(he.getStatus()).toBe(503); expect(he.getResponse()).toMatchObject({ code: 'DOMAIN_COMMAND_UNAVAILABLE', faked: false });
+    const other = new HttpException({ code: 'SOMETHING_ELSE', message: 'x' }, 503);
+    expect(toPortError(other)).toBe(other);
+  });
 });
