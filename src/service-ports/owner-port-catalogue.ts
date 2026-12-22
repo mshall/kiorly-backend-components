@@ -232,6 +232,9 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   providerCredentials: { zone: 'MARKETPLACE', read: ['blockingReasonsFor', 'assertCredentialsAllow'], command: [] },
   // DEFECT-18: the canonical registry id behind a partner ref (follows merges). One db-free read served by the PROVIDER (registry records and merges, MasterOrganization/Registry*, are provider-owned and written through the provider-served identity/governance routes; evidence: the marketplace-local read answered 404 IDENTITY_NOT_FOUND for a merge survivor); fails closed, typed 503; null means nobody mapped it yet.
   organizationRegistry: { zone: 'PROVIDER', read: ['resolveMapping'], command: [] },
+  // Live-market state: the market.<cc>.live flag definition, its value and gate evidence are written in the marketplace database (the onboarding wizard publish and the super admin); the provider's search,
+  // booking, waitlist and onboarding gates read them through this db-free marketplace-served read. Strict, fail closed: no `soft`, an unreachable marketplace is a typed 503 and the gate does not open. Callers allow-list: provider.
+  marketState: { zone: 'MARKETPLACE', read: ['known', 'isLive', 'liveMarkets', 'list', 'assertLive'], command: [] },
   // Pay money command: the unspent rest of an expired REFUND_CREDIT lot goes back to the ORIGINAL payment method exactly once. Business key = lot + source refund + amount (a replay returns the first
   // answer; the owner method is itself idempotent per lot and amount). Strict, fail closed: an unreachable provider is a typed 503 and the marketplace outbox retries with backoff, never dropping the row.
   // The marketplace keeps the durable outbox row; its handler is a thin caller of this command and runs no Pay logic. Callers allow-list: marketplace.
