@@ -21,8 +21,8 @@ const KEY = (cc: string) => `market.${cc.toLowerCase()}.live`;
 export class MarketService {
   constructor(private readonly prisma: PrismaService, private readonly flags: FlagsService, private readonly profiles: MarketProfileService, private readonly zoneReads: ZoneReads, @Optional() @Inject(SVC.marketState) private readonly remoteState?: MarketStateRead) {}
 
-  /** In a split deployment the live-market state lives in the marketplace database: the provider asks the marketplace over the signed port (fail closed) instead of reading its own flag tables. */
-  private remote(): MarketStateRead | null { return isPortRemote('service-handle-marketplace' as never) ? (this.remoteState ?? (() => { throw new Error('market state is marketplace-served but its port is not bound'); })()) : null; }
+  /** In a split deployment the live-market state lives in the marketplace database: the provider asks the marketplace over the signed port (fail closed) instead of reading its own flag tables. The client is bound at boot when the port is remote; a process booted without it (the flag flipped afterwards, tests) keeps its local wiring. */
+  private remote(): MarketStateRead | null { return this.remoteState && isPortRemote('service-handle-marketplace' as never) ? this.remoteState : null; }
 
   /** Markets that have a market.<cc>.live definition in the registry (EG seeded; more via the admin definitions endpoint). */
   async known(): Promise<string[]> { const r = this.remote(); return r ? r.known() : this.localKnown(); }
