@@ -64,3 +64,42 @@ export class PayoutRunDto {
   period!: string;
   @ApiProperty({ type: 'array', items: OBJ }) payouts!: Record<string, unknown>[];
 }
+
+export class StatusTotalDto { @ApiProperty() status!: string; @ApiProperty({ description: 'rows in this status' }) _count!: number; @ApiProperty({ type: 'object', properties: { amountMinor: { type: 'number', nullable: true } } }) _sum!: { amountMinor: number | null } }
+export class PayoutRowDto {
+  @ApiProperty() id!: string; @ApiProperty() payoutRef!: string; @ApiProperty() clinicId!: string; @ApiProperty() amountMinor!: number; @ApiProperty() currency!: string;
+  @ApiProperty({ enum: ['SENT', 'KIORLY_RECORDED'] }) status!: string; @ApiProperty() periodKey!: string; @ApiProperty({ type: [String] }) paymentRefs!: string[];
+  @ApiProperty({ format: 'date-time' }) paidAt!: string; @ApiProperty({ format: 'date-time' }) createdAt!: string;
+}
+export class ReconRunRowDto {
+  @ApiProperty() id!: string; @ApiProperty({ enum: ['PSP_DAILY', 'BOOKING_NIGHTLY'] }) kind!: string; @ApiProperty({ enum: ['OK', 'DISCREPANCIES'] }) status!: string;
+  @ApiProperty({ type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Per-item mismatch records (kind-specific)' }) discrepancies!: Record<string, unknown>[];
+  @ApiProperty({ nullable: true, type: 'object', additionalProperties: { type: 'number' } }) stats!: Record<string, number> | null; @ApiProperty({ format: 'date-time' }) createdAt!: string;
+}
+export class LedgerBalanceDto { @ApiProperty({ description: 'PSP_CLEARING, HELD:*, PAYABLE:*, REFUND_PAYABLE, PSP_FEES, MARKETPLACE_FEES' }) account!: string; @ApiProperty() debitMinor!: number; @ApiProperty() creditMinor!: number }
+export class PaymentsDashboardDto {
+  @ApiProperty({ type: [StatusTotalDto] }) intents!: StatusTotalDto[];
+  @ApiProperty({ type: [StatusTotalDto] }) refunds!: StatusTotalDto[];
+  @ApiProperty({ type: [PayoutRowDto] }) payouts!: PayoutRowDto[];
+  @ApiProperty({ type: [ReconRunRowDto] }) reconciliationRuns!: ReconRunRowDto[];
+  @ApiProperty({ type: [LedgerBalanceDto] }) balances!: LedgerBalanceDto[];
+  @ApiProperty({ type: 'object', properties: { count: { type: 'number' }, amountMinor: { type: 'number' } }, description: 'KXMPAY07 deposits held for review' }) heldForReview!: { count: number; amountMinor: number };
+}
+export class HeldDepositDto {
+  paymentId!: string;
+  @ApiProperty({ nullable: true, type: String }) bookingId!: string | null;
+  clinicId!: string; amountMinor!: number; currency!: string;
+  @ApiProperty({ nullable: true, type: String }) reason!: string | null;
+  @ApiProperty({ nullable: true, type: String, format: 'date-time' }) heldForReviewAt!: string | null;
+  @ApiProperty({ nullable: true, type: Number }) ageHours!: number | null;
+  @ApiProperty({ nullable: true, type: String }) providerId!: string | null;
+  @ApiProperty({ nullable: true, type: String, description: 'District code only' }) district!: string | null;
+  @ApiProperty({ nullable: true, type: String, format: 'date-time' }) abortedAt!: string | null;
+}
+export class ReviewDecisionDto {
+  paymentId!: string;
+  @ApiProperty({ enum: ['RELEASED_TO_PROVIDER', 'REFUNDED_TO_PATIENT'] }) outcome!: string;
+  amountMinor!: number;
+  @ApiProperty({ required: false }) refundId?: string;
+}
+export class ImportResultDto { imported!: number }

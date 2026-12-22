@@ -1,11 +1,24 @@
-import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsDateString, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser, OpsOnly, StepUp } from '../common/auth';
 import { PrismaService } from '../prisma/prisma.service';
-import { FeeStatementDto, PayoutRunDto, ReconciliationRunDto, RefundDto } from './pay.dto';
+import { FeeStatementDto, HeldDepositDto, ImportResultDto, PaymentsDashboardDto, PayoutRunDto, ReconciliationRunDto, RefundDto, ReviewDecisionDto } from './pay.dto';
 import { PayService } from './pay.service';
 
+class PaymentReviewBody { @IsString() reason!: string }
+class SettlementLine {
+  @IsString() @MaxLength(60) psp!: string;
+  @IsString() @MaxLength(200) pspRef!: string;
+  @IsIn(['CAPTURE', 'REFUND']) kind!: 'CAPTURE' | 'REFUND';
+  @IsInt() @Min(0) @Max(2_147_483_647) amountMinor!: number;
+  @IsOptional() @IsInt() @Min(0) @Max(2_147_483_647) feeMinor?: number;
+  @IsDateString() date!: string;
+}
+class ImportBody {
+  @IsArray() @ArrayMaxSize(20_000) @ValidateNested({ each: true }) @Type(() => SettlementLine) lines!: SettlementLine[];
+}
 class RefundBody { @IsString() paymentId!: string; @IsString() @MinLength(3) @MaxLength(300) reason!: string; @IsOptional() @IsInt() @Min(1) @Max(2_147_483_647) amountMinor?: number }
 
 /**
@@ -24,6 +37,25 @@ export class PayMoneyOpsController {
     await this.prisma.auditLog.create({ data: { actor: u.sub, action: 'pay.ops_refund', resource: 'PaymentIntent', resourceId: b.paymentId, metadata: { reason: b.reason, amountMinor: b.amountMinor } } });
     return this.pay.refund(b.paymentId, { reason: `OPS:${b.reason}`, amountMinor: b.amountMinor, idempotencyKey: `ops-refund:${b.paymentId}:${b.amountMinor ?? 'full'}:${b.reason}` });
   }
+
+  @ApiOkResponse({ type: PaymentsDashboardDto })
+  @Get('payments/dashboard') @ApiOperation({ summary: 'KXM-OP-04 refunds, payouts, reconciliation dashboard' })
+  payments() { return this.pay.dashboard(); }
+
+  @ApiOkResponse({ type: HeldDepositDto, isArray: true })
+  @Get('payments/held-for-review') @ApiOperation({ summary: 'KXMPAY07 deposits of unsafe-aborted home visits held for ops review (never auto-forfeited)' })
+  heldForReview() { return this.pay.heldForReview(); }
+
+  @ApiOkResponse({ type: ReviewDecisionDto })
+  @StepUp() @Post('payments/:paymentId/review/release') @HttpCode(200) @ApiOperation({ summary: 'KXMPAY07 review decision: release the held deposit to the provider (reason required, audited; fresh MFA)' })
+  reviewRelease(@CurrentUser() u: AuthUser, @Param('paymentId') id: string, @Body() b: PaymentReviewBody) { return this.pay.reviewRelease(id, u.sub, b.reason); }
+
+  @ApiOkResponse({ type: ReviewDecisionDto })
+  @StepUp() @Post('payments/:paymentId/review/refund') @HttpCode(200) @ApiOperation({ summary: 'KXMPAY07 review decision: refund the held deposit to the patient (reason required, audited; fresh MFA)' })
+  reviewRefund(@CurrentUser() u: AuthUser, @Param('paymentId') id: string, @Body() b: PaymentReviewBody) { return this.pay.reviewRefund(id, u.sub, b.reason); }
+
+  @ApiOkResponse({ type: ImportResultDto })
+  @Post('reconciliation/psp/import') @HttpCode(200) importLines(@Body() b: ImportBody) { return this.pay.importSettlementLines(b.lines); }
 
   @ApiOkResponse({ type: FeeStatementDto })
   @Get('fee-statements') @ApiOperation({ summary: 'Kiorly\'s own marketplace fee statement per partner (pharmacy/lab take); VAT is a config line.' })

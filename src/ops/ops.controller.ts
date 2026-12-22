@@ -9,7 +9,7 @@ import { OPS_BOOKINGS, OPS_CATALOG, OPS_CLINIC_CIRCUITS, OPS_SAFETY_CONSOLE, OPS
 import { EngagementService } from '../engagement/engagement-public';
 import { OkDto } from '../common/dto';
 import { MessageLogDto, MessagingHub, MessagingStatsDto, DeliveryTickDto, MessageLogItemDto } from '../messaging/messaging-public';
-import { HeldDepositDto, HomeGateMetricDto, ReviewDecisionDto, AuditLogDto, CircuitDto, ComplaintDto, ImportResultDto, LiquidityDto, ModerationCaseDto, OpsBookingDto, BookingTimelineOpsDto, OpsMessageDto, OpsOkDto, OpsProviderListDto, OutboxListDto, PaymentsDashboardDto, ReplayResultDto, SyncResultDto } from './ops.dto';
+import { HomeGateMetricDto, AuditLogDto, CircuitDto, ComplaintDto, LiquidityDto, ModerationCaseDto, OpsBookingDto, BookingTimelineOpsDto, OpsMessageDto, OpsOkDto, OpsProviderListDto, OutboxListDto, ReplayResultDto, SyncResultDto } from './ops.dto';
 import { OutboxService } from '../outbox/outbox-public';
 import { PayService, ReconciliationRunDto } from '../pay/pay-public';
 import { PrismaService } from '../prisma/prisma.service';
@@ -31,20 +31,8 @@ const tupleScopeOf = (u: AuthUser, family: ResourceFamily, requestedMarket?: str
     requestedMarket,
   });
 
-class PaymentReviewBody { @IsString() reason!: string }
 class SimulateBody { @IsIn(['DELIVERED', 'READ', 'FAILED']) state!: 'DELIVERED' | 'READ' | 'FAILED' }
 class ResolveBody { @IsIn(['RESTORED', 'KEPT_HIDDEN']) resolution!: 'RESTORED' | 'KEPT_HIDDEN' }
-class SettlementLine {
-  @IsString() @MaxLength(60) psp!: string;
-  @IsString() @MaxLength(200) pspRef!: string;
-  @IsIn(['CAPTURE', 'REFUND']) kind!: 'CAPTURE' | 'REFUND';
-  @IsInt() @Min(0) @Max(2_147_483_647) amountMinor!: number;
-  @IsOptional() @IsInt() @Min(0) @Max(2_147_483_647) feeMinor?: number;
-  @IsDateString() date!: string;
-}
-class ImportBody {
-  @IsArray() @ArrayMaxSize(20_000) @ValidateNested({ each: true }) @Type(() => SettlementLine) lines!: SettlementLine[];
-}
 
 @ApiTags('ops')
 @OpsOnly()
@@ -106,20 +94,7 @@ export class OpsController {
     return this.outbox.replay(id);
   }
 
-  @ApiOkResponse({ type: PaymentsDashboardDto })
-
-  @Get('payments/dashboard') @ApiOperation({ summary: 'KXM-OP-04 refunds, payouts, reconciliation dashboard' })
-  payments() { return this.pay.dashboard(); }
-  // POST admin/payments/refund and POST admin/reconciliation/psp/run moved to PayMoneyOpsController (pay module): the service that owns the payment rows executes money operations.
-  @ApiOkResponse({ type: HeldDepositDto, isArray: true })
-  @Get('payments/held-for-review') @ApiOperation({ summary: 'KXMPAY07 deposits of unsafe-aborted home visits held for ops review (never auto-forfeited)' })
-  heldForReview() { return this.pay.heldForReview(); }
-  @ApiOkResponse({ type: ReviewDecisionDto })
-  @StepUp() @Post('payments/:paymentId/review/release') @HttpCode(200) @ApiOperation({ summary: 'KXMPAY07 review decision: release the held deposit to the provider (reason required, audited; fresh MFA)' })
-  reviewRelease(@CurrentUser() u: AuthUser, @Param('paymentId') id: string, @Body() b: PaymentReviewBody) { return this.pay.reviewRelease(id, u.sub, b.reason); }
-  @ApiOkResponse({ type: ReviewDecisionDto })
-  @StepUp() @Post('payments/:paymentId/review/refund') @HttpCode(200) @ApiOperation({ summary: 'KXMPAY07 review decision: refund the held deposit to the patient (reason required, audited; fresh MFA)' })
-  reviewRefund(@CurrentUser() u: AuthUser, @Param('paymentId') id: string, @Body() b: PaymentReviewBody) { return this.pay.reviewRefund(id, u.sub, b.reason); }
+  // payments/dashboard, payments/held-for-review, payments/:paymentId/review/{release,refund}, POST admin/payments/refund, reconciliation/psp/{run,import}, payouts/run and fee-statements moved to PayMoneyOpsController (pay module): they read and write the Pay ledger and payment rows, which the provider owns.
   @ApiOkResponse({ type: HomeGateMetricDto })
   @Get('home-visits/gate-metric') @ApiOperation({ summary: 'Home-visit release gate: >=50 home-enabled providers per launch cluster, GHV1/GHV2 evidence state, safety console live. The metric never satisfies a gate' })
   async homeGate() {
@@ -130,8 +105,6 @@ export class OpsController {
     return { ...m, gates, safetyConsoleLive: !!this.safety };
   }
   // GET admin/fee-statements and POST admin/payouts/run moved to PayMoneyOpsController (pay module): they read and write the Pay ledger and payment rows, which the provider owns.
-  @ApiOkResponse({ type: ImportResultDto })
-  @Post('reconciliation/psp/import') @HttpCode(200) importLines(@Body() b: ImportBody) { return this.pay.importSettlementLines(b.lines); }
   @ApiOkResponse({ description: 'Nightly booking reconciliation counters', schema: { type: 'object', additionalProperties: true } })
   @Post('reconciliation/bookings/run') @HttpCode(200) reconcileBookings() { return this.bookings.reconcileNightly(); }
   @ApiOkResponse({ type: ReconciliationRunDto, isArray: true })
