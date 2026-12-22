@@ -34,7 +34,11 @@ export class FakePspAdapter implements PspAdapter {
     const ev = JSON.parse(raw) as PspWebhookEvent;
     return ev && typeof ev === 'object' && !Array.isArray(ev) ? ev : null;
   }
-  async refund(i: { refundId: string }) { return { pspRefundRef: `fake_rf_${i.refundId}` }; }
+  /** Fake mode only (this adapter is never used for a real PSP). FAKE_PSP_REFUND_FAIL=1 makes every refund fail like a PSP outage, read per call, so a two-service spec can set it through the provider's per-spec env and prove a failed refund never silently becomes credit. */
+  async refund(i: { refundId: string }) {
+    if (/^(1|true|yes)$/i.test(String(process.env.FAKE_PSP_REFUND_FAIL ?? '').trim())) throw new Error('FAKE_PSP_REFUND_FAILED');
+    return { pspRefundRef: `fake_rf_${i.refundId}` };
+  }
   async capture(i: { paymentId: string }) { return { pspCaptureRef: `fake_cap_${i.paymentId}` }; }
   async void(i: { paymentId: string }) { return { pspVoidRef: `fake_void_${i.paymentId}` }; }
 }
