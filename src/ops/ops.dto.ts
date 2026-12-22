@@ -156,28 +156,6 @@ export class HomeGateMetricDto {
   @ApiProperty({ type: 'object', additionalProperties: true, description: 'Human-recorded evidence state per gate (GHV1, GHV2): the metric never satisfies a gate' }) gates!: Record<string, unknown>;
   @ApiProperty({ description: 'Safety console (KXMOP12) is deployed in this API' }) safetyConsoleLive!: boolean;
 }
-export class FeeStatementLineDto {
-  @ApiProperty({ description: 'Ledger partner account owner, e.g. ph:<pharmacyId> or lab:<labId>' }) partner!: string;
-  orders!: number;
-  feeMinor!: number;
-  vatBps!: number;
-  vatMinor!: number;
-  totalMinor!: number;
-}
-export class FeeStatementTotalsDto { feeMinor!: number; vatMinor!: number; totalMinor!: number }
-export class FeeStatementDto {
-  @ApiProperty({ format: 'date-time' }) from!: string;
-  @ApiProperty({ format: 'date-time' }) to!: string;
-  currency!: string;
-  @ApiProperty({ description: 'VAT is a config line on Kiorly\'s own statements (FEE_STATEMENT_VAT_BPS, NEEDS_HUMAN). Never reported to any authority.' }) vatBps!: number;
-  vatNote!: string;
-  @ApiProperty({ type: [FeeStatementLineDto] }) lines!: FeeStatementLineDto[];
-  @ApiProperty({ type: FeeStatementTotalsDto }) totals!: FeeStatementTotalsDto;
-}
-export class PayoutRunDto {
-  period!: string;
-  @ApiProperty({ type: 'array', items: OBJ }) payouts!: Record<string, unknown>[];
-}
 export class ImportResultDto { imported!: number }
 export class BookingReconcileDto { @ApiProperty({ ...OBJ, description: 'checked / corrected / missing / errors counters' }) result!: Record<string, unknown> }
 export class ModerationCaseDto {
