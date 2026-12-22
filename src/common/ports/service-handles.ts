@@ -48,6 +48,8 @@ export const SVC = {
   organizationRegistry: Symbol('SVC_ORGANIZATION_REGISTRY'),
   /** Pay is provider-owned: the marketplace outbox row pay.refund_credit_expired is delivered to the provider by this keyed command instead of running Pay logic on the marketplace database. */
   payRefundCredit: Symbol('SVC_PAY_REFUND_CREDIT'),
+  /** Live-market state (market.<cc>.live flag definitions, values and gate evidence) is written by the marketplace (wizard publish, super admin); the provider reads it over the signed port, fail closed. */
+  marketState: Symbol('SVC_MARKET_STATE'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
 

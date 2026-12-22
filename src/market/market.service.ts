@@ -1,9 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { SVC } from '../common/ports/service-handles';
+import { isPortRemote } from '../service-ports/port-config-public';
 import { ApiError, forbidden } from '../common/errors';
 import { FlagsService } from '../control-plane/control-plane-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import { MarketProfileService } from './market-profile.service';
+
+/** The market state reads the provider consumes from the marketplace (SVC.marketState). */
+export interface MarketStateRead { known(): Promise<string[]>; isLive(cc: string): Promise<boolean>; liveMarkets(): Promise<string[]>; list(): Promise<{ code: string; live: boolean; flag: string; state: string }[]>; assertLive(cc: string): Promise<void> }
 
 const KEY = (cc: string) => `market.${cc.toLowerCase()}.live`;
 
@@ -14,21 +19,27 @@ const KEY = (cc: string) => `market.${cc.toLowerCase()}.live`;
  */
 @Injectable()
 export class MarketService {
-  constructor(private readonly prisma: PrismaService, private readonly flags: FlagsService, private readonly profiles: MarketProfileService, private readonly zoneReads: ZoneReads) {}
+  constructor(private readonly prisma: PrismaService, private readonly flags: FlagsService, private readonly profiles: MarketProfileService, private readonly zoneReads: ZoneReads, @Optional() @Inject(SVC.marketState) private readonly remoteState?: MarketStateRead) {}
+
+  /** In a split deployment the live-market state lives in the marketplace database: the provider asks the marketplace over the signed port (fail closed) instead of reading its own flag tables. */
+  private remote(): MarketStateRead | null { return isPortRemote('service-handle-marketplace' as never) ? (this.remoteState ?? (() => { throw new Error('market state is marketplace-served but its port is not bound'); })()) : null; }
 
   /** Markets that have a market.<cc>.live definition in the registry (EG seeded; more via the admin definitions endpoint). */
-  async known(): Promise<string[]> {
+  async known(): Promise<string[]> { const r = this.remote(); return r ? r.known() : this.localKnown(); }
+  async localKnown(): Promise<string[]> {
     await this.profiles.ensureFresh(); // a market created by the wizard (MARKET_PROFILE) needs its flag definition, but its facts come from the configuration
     const rows = await this.prisma.flagDefinition.findMany({ where: { key: { startsWith: 'market.', endsWith: '.live' } }, select: { key: true } });
     return rows.map((r) => r.key.split('.')[1].toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)).sort();
   }
-  async isLive(cc: string): Promise<boolean> {
-    if (!(await this.known()).includes(cc.toUpperCase())) return false; // unknown market is never live
+  async isLive(cc: string): Promise<boolean> { const r = this.remote(); return r ? r.isLive(cc) : this.localIsLive(cc); }
+  async localIsLive(cc: string): Promise<boolean> {
+    if (!(await this.localKnown()).includes(cc.toUpperCase())) return false; // unknown market is never live
     return this.flags.isEnabled(KEY(cc), { market: cc.toUpperCase() });
   }
-  async liveMarkets(): Promise<string[]> {
+  async liveMarkets(): Promise<string[]> { const r = this.remote(); return r ? r.liveMarkets() : this.localLiveMarkets(); }
+  async localLiveMarkets(): Promise<string[]> {
     const out: string[] = [];
-    for (const cc of await this.known()) if (await this.flags.isEnabled(KEY(cc), { market: cc })) out.push(cc);
+    for (const cc of await this.localKnown()) if (await this.flags.isEnabled(KEY(cc), { market: cc })) out.push(cc);
     return out;
   }
   /**
@@ -49,16 +60,18 @@ export class MarketService {
   }
   invalidateSpecialties(): void { this.specCache.clear(); }
 
-  async list() {
+  async list(): Promise<{ code: string; live: boolean; flag: string; state: string }[]> { const r = this.remote(); return r ? r.list() : this.localList(); }
+  async localList() {
     const out: { code: string; live: boolean; flag: string; state: string }[] = [];
-    for (const cc of await this.known()) {
+    for (const cc of await this.localKnown()) {
       const r = await this.flags.evaluate(KEY(cc), { market: cc });
       out.push({ code: cc, live: r.effective, flag: KEY(cc), state: r.effective ? 'LIVE' : r.reason });
     }
     return out;
   }
-  async assertLive(cc: string): Promise<void> {
-    if (!(await this.known()).includes(cc.toUpperCase())) throw new ApiError(404, 'MARKET_UNKNOWN', 'Unknown market');
+  async assertLive(cc: string): Promise<void> { const r = this.remote(); if (r) { await r.assertLive(cc); return; } await this.localAssertLive(cc); }
+  async localAssertLive(cc: string): Promise<void> {
+    if (!(await this.localKnown()).includes(cc.toUpperCase())) throw new ApiError(404, 'MARKET_UNKNOWN', 'Unknown market');
     const r = await this.flags.evaluate(KEY(cc), { market: cc.toUpperCase() });
     if (!r.effective) throw forbidden('FEATURE_DISABLED', 'This market is not live yet', { key: KEY(cc), scope: r.scope ?? 'GATE', reason: r.reason });
   }
