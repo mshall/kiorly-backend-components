@@ -219,6 +219,16 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Stage 4 remaining roots. professionalCalendar: one read (the credential engine reads a practitioner's calendar entries). partnerOnboarding: pause and resume a partner connection (strict commands).
   // labClient: the lab result-delivery relay, keyed by the event id so a retry from any process replays. productPlans is shared library code (ProductPlansModule), not an exposure.
   professionalCalendar: { zone: 'PROVIDER', read: ['entries'], command: [] },
+  // The surgeon's time is provider-owned: a facility hold on the marketplace reserves, extends or releases it through this handle. reserve answers PRACTITIONER_NOT_AVAILABLE (409) on a clash and is
+  // keyed per hold and confirmation state, so a retry converges; extend is keyed per target time; release is naturally idempotent (it cancels what is active), keyed per call so a later hold/release cycle runs again.
+  surgicalSchedule: {
+    zone: 'PROVIDER', read: [], command: ['reserve', 'extend', 'release'],
+    wire: {
+      reserve: ([h]) => ({ args: [h], businessKey: `surgical-reserve:${String((h as { caseId?: unknown })?.caseId)}:${String((h as { holdId?: unknown })?.holdId)}:${(h as { confirmed?: unknown })?.confirmed ? 'C' : 'H'}` }),
+      extend: ([caseId, holdId, until]) => ({ args: [caseId, holdId, until], businessKey: `surgical-extend:${String(caseId)}:${String(holdId)}:${until instanceof Date ? until.getTime() : String(until)}` }),
+      release: ([caseId]) => ({ args: [caseId], businessKey: `surgical-release:${String(caseId)}:${randomUUID()}` }),
+    },
+  },
   partnerOnboarding: { zone: 'PROVIDER', read: [], command: ['pause', 'resume'] },
   labClient: {
     zone: 'PROVIDER', read: [], command: ['relayResultDeliveryEvent'],

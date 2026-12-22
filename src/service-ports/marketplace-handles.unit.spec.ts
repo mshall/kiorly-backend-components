@@ -40,6 +40,19 @@ describe('marketplace-owned handles over the signed port', () => {
     expect(SERVICE_HANDLE_EXPOSURE.trust.command).toContain('onInvitationEligible');
   });
 
+  it('the surgical schedule handle is provider-owned: a reserve converges per hold and state, an extend per target time, a release runs each time', () => {
+    const ex = SERVICE_HANDLE_EXPOSURE.surgicalSchedule; const w = ex.wire!;
+    expect(ex.zone).toBe('PROVIDER'); expect(ex.command).toEqual(['reserve', 'extend', 'release']);
+    const h = { caseId: 'c1', holdId: 'h1', confirmed: false };
+    expect(w.reserve([h]).businessKey).toBe('surgical-reserve:c1:h1:H');
+    expect(w.reserve([{ ...h, confirmed: true }]).businessKey).toBe('surgical-reserve:c1:h1:C');
+    expect(w.reserve([h]).businessKey).toBe(w.reserve([{ ...h, startsAt: new Date() }]).businessKey);
+    const t = new Date('2026-12-22T10:00:00Z');
+    expect(w.extend(['c1', 'h1', t]).businessKey).toBe(`surgical-extend:c1:h1:${t.getTime()}`);
+    expect(w.release(['c1']).businessKey).not.toBe(w.release(['c1']).businessKey);
+    expect(typeof (SVC as Record<string, unknown>).surgicalSchedule).toBe('symbol');
+  });
+
   it('remote client: a read and a keyed command go to service-handle-marketplace; an unreachable marketplace rejects (fail closed, no default value)', async () => {
     const calls: Array<{ port: string; op: string; input: any; key?: string }> = [];
     const up = { call: async (port: string, op: string, input: any, key?: string) => { calls.push({ port, op, input, key }); return { ok: true }; } } as unknown as OwnerPortRemote;
