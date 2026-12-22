@@ -29,6 +29,8 @@ export const SVC = {
   surgicalCare: Symbol('SVC_SURGICAL_CARE'),
   pharmacy: Symbol('SVC_PHARMACY'),
   professionalCalendar: Symbol('SVC_PROFESSIONAL_CALENDAR'),
+  /** Practitioner time for surgical holds: owned by the provider (the surgeon's calendar), called by the marketplace surgical service (DEFECT: surgical-care-v42). */
+  surgicalSchedule: Symbol('SVC_SURGICAL_SCHEDULE'),
   configReaders: Symbol('SVC_CONFIG_READERS'),
   policyNow: Symbol('SVC_POLICY_NOW'),
   commercial: Symbol('SVC_COMMERCIAL'),
