@@ -47,6 +47,7 @@ export interface ZoneReadCatalogue {
   MarketOnboardingPlan: ZoneReader<'marketOnboardingPlan'>;
   CustomerSuccessAccount: ZoneReader<'customerSuccessAccount'>;
   RewardLedgerEntry: ZoneReader<'rewardLedgerEntry'>;
+  RefundDestinationChoice: ZoneReader<'refundDestinationChoice'>;
   SeoSettingVersion: ZoneReader<'seoSettingVersion'>;
   RaAgreement: ZoneReader<'raAgreement'>;
   TravelSupplierContract: ZoneReader<'travelSupplierContract'>;

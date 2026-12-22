@@ -562,7 +562,8 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
     if (!r || r.status === 'SETTLED' || r.status === 'CREDITED') return;
     // GRW-P2-B2: the patient chose "keep as credit" (an option, never the default): the money stays at Kiorly as a REFUND_CREDIT lot and no PSP call is made. A PSP refund that FAILS never becomes credit
     // (the refund stays REQUESTED for ops and the reconciliation flags it); and when credit can no longer be issued (switch turned off in between) the refund goes to the original method as usual.
-    const choice = this.rewards ? await this.prisma.refundDestinationChoice.findUnique({ where: { refundId } }) : null;
+    // the patient's choice is written by the rewards ledger (marketplace growth state, in the owner's transaction of onRefundCreated): read it through the zone read, never from this service's own database
+    const choice = this.rewards ? await this.zoneReads.of('RefundDestinationChoice').findUnique({ where: { refundId } }) : null;
     if (choice?.choice === 'CREDIT' && this.rewards) {
       const lot = await this.rewards.issueRefundCredit({ sub: choice.sub, bookingId: r.payment.bookingId, refundId, amountMinor: r.amountMinor, currency: r.payment.currency });
       if (lot) { await this.finalizeRefundAsCredit(r, lot.lotId); return; }
