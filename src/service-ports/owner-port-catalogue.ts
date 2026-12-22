@@ -118,7 +118,10 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   rewards: { zone: 'MARKETPLACE', token: REWARDS_PORT, read: ['refundCreditAvailable', 'postToPayLedger'], command: ['reserveForDeposit', 'releaseForBooking', 'redeemOnCapture', 'onRefundCreated', 'issueRefundCredit'],
     tx: ['redeemOnCapture', 'onRefundCreated'],
     wire: {
-      reserveForDeposit: ([i]) => ({ args: [i], businessKey: `rewards-reserve:${String((i as { bookingId?: string })?.bookingId)}:${digest(i)}` }),
+      // DEFECT-19: one key per LOGICAL CALL (a transport retry of this call reuses it), never per booking and input. The owner method is itself idempotent per booking (it returns the open reservation), so a
+      // concurrent double submit is safe; a key from booking and input would replay the FIRST answer for a second checkout after the first reservation was released (a new payment cycle with the same amounts),
+      // returning credit that is no longer reserved.
+      reserveForDeposit: ([i]) => ({ args: [i], businessKey: `rewards-reserve:${String((i as { bookingId?: string })?.bookingId)}:${randomUUID()}` }),
       releaseForBooking: ([id, reason]) => ({ args: [id, reason], businessKey: `rewards-release:${String(id)}:${randomUUID()}` }), // the owner method is idempotent; a later release of the same booking is a new request
       redeemOnCapture: ([, i]) => ({ args: [i], businessKey: `rewards-redeem:${String((i as { paymentId?: string })?.paymentId)}` }),
       onRefundCreated: ([, i]) => ({ args: [i], businessKey: `rewards-refund:${String((i as { refundId?: string })?.refundId)}` }),
@@ -224,6 +227,11 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Compensation: the marketplace calls reserve INSIDE its hold transaction, so a failed reserve rolls the hold back (hold without calendar cannot exist); if reserve succeeds and the marketplace commit
   // then fails, the calendar entry is a HELD entry with holdExpiresAt (it expires by itself) and a retry converges on the same key; a cancel runs release, a no-op for an unknown or already released hold.
   // Caller allow-list: the provider serves this port to the `marketplace` caller only (SEPARATION_PORT_ALLOWED_CALLERS=marketplace, enforced by the port server for every port it serves).
+  // Credential decisions are provider-owned (identityCredential): reads, db-free (the caller never sends its transaction). assertCredentialsAllow answers the owner's own 409 IDENTITY_CREDENTIAL_NOT_VALID
+  // with the reasons (an ApiError on the caller). Fail closed: no `soft`, an unreachable provider is a typed 503 and the caller must not let a surgery proceed. Callers allow-list: marketplace.
+  providerCredentials: { zone: 'PROVIDER', read: ['blockingReasonsFor', 'assertCredentialsAllow'], command: [] },
+  // DEFECT-18: the revenue-assurance trace resolves the canonical registry id behind a partner ref (follows merges). One db-free read of the provider-owned registry; null means nobody mapped it yet.
+  organizationRegistry: { zone: 'PROVIDER', read: ['resolveMapping'], command: [] },
   // The surgeon's time is provider-owned: a facility hold on the marketplace reserves, extends or releases it through this handle. reserve answers PRACTITIONER_NOT_AVAILABLE (409) on a clash and is
   // keyed per hold and confirmation state, so a retry converges; extend is keyed per target time; release is naturally idempotent (it cancels what is active), keyed per call so a later hold/release cycle runs again.
   surgicalSchedule: {

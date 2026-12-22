@@ -68,6 +68,35 @@ describe('marketplace-owned handles over the signed port', () => {
     for (const f of [() => d.reserve(hold), () => d.extend('c1', 'h1', new Date()), () => d.release('c1')]) await expect(f()).rejects.toMatchObject({ status: 503, code: 'PORT_NETWORK' });
   });
 
+  it('providerCredentials (DEFECT-17): the credential decision is a db-free provider read; an unreachable provider fails closed (typed 503, no soft default)', async () => {
+    const calls: Array<{ port: string; op: string; input: any }> = [];
+    const up = { call: async (port: string, op: string, input: any) => { calls.push({ port, op, input }); return []; } } as unknown as OwnerPortRemote;
+    const h = remoteServiceHandle(up, 'providerCredentials') as { blockingReasonsFor(s: unknown[], at: Date): Promise<unknown>; assertCredentialsAllow(q: unknown, at: Date): Promise<unknown> };
+    await h.blockingReasonsFor([{ kind: 'FACILITY', id: 'f1' }], new Date()); await h.assertCredentialsAllow({ accountSub: 'sub1' }, new Date());
+    expect(calls.map((c) => [c.port, c.op, c.input.method])).toEqual([['service-handle-provider', 'read', 'blockingReasonsFor'], ['service-handle-provider', 'read', 'assertCredentialsAllow']]);
+    expect(SERVICE_HANDLE_EXPOSURE.providerCredentials.soft).toBeUndefined(); expect(SERVICE_HANDLE_EXPOSURE.providerCredentials.command).toEqual([]);
+    const down = { call: async () => { throw new PortError(503, 'PORT_NETWORK'); } } as unknown as OwnerPortRemote;
+    await expect((remoteServiceHandle(down, 'providerCredentials') as { assertCredentialsAllow(q: unknown, at: Date): Promise<unknown> }).assertCredentialsAllow({}, new Date())).rejects.toMatchObject({ status: 503, code: 'PORT_NETWORK' });
+  });
+
+  it('organizationRegistry (DEFECT-18): resolveMapping is a db-free provider read and fails closed when the provider is down', async () => {
+    const calls: Array<{ port: string; op: string; input: any }> = [];
+    const up = { call: async (port: string, op: string, input: any) => { calls.push({ port, op, input }); return 'canon_1'; } } as unknown as OwnerPortRemote;
+    const h = remoteServiceHandle(up, 'organizationRegistry') as { resolveMapping(t: string, p: string, l: string): Promise<unknown> };
+    await expect(h.resolveMapping('FACILITY', 'SURGICAL_CARE', 'fac_9')).resolves.toBe('canon_1');
+    expect(calls[0]).toMatchObject({ port: 'service-handle-provider', op: 'read', input: { key: 'organizationRegistry', method: 'resolveMapping' } });
+    expect(typeof (SVC as Record<string, unknown>).organizationRegistry).toBe('symbol');
+    const down = { call: async () => { throw new PortError(503, 'PORT_NETWORK'); } } as unknown as OwnerPortRemote;
+    await expect((remoteServiceHandle(down, 'organizationRegistry') as { resolveMapping(t: string, p: string, l: string): Promise<unknown> }).resolveMapping('FACILITY', 'P', 'x')).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('DEFECT-19: the rewards reserve key is per logical call, so a second checkout of the same booking with identical input after a release reserves again, while releases stay per call', () => {
+    const w = SERVICE_HANDLE_EXPOSURE.rewards.wire!; const input = { sub: 's', bookingId: 'b1', amountMinor: 500 };
+    const k1 = w.reserveForDeposit([input]).businessKey; const k2 = w.reserveForDeposit([{ ...input }]).businessKey;
+    expect(k1).toMatch(/^rewards-reserve:b1:/); expect(k1).not.toBe(k2);
+    expect(w.releaseForBooking(['b1', 'r']).businessKey).not.toBe(w.releaseForBooking(['b1', 'r']).businessKey);
+  });
+
   it('remote client: a read and a keyed command go to service-handle-marketplace; an unreachable marketplace rejects (fail closed, no default value)', async () => {
     const calls: Array<{ port: string; op: string; input: any; key?: string }> = [];
     const up = { call: async (port: string, op: string, input: any, key?: string) => { calls.push({ port, op, input, key }); return { ok: true }; } } as unknown as OwnerPortRemote;
