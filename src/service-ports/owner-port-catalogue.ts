@@ -219,6 +219,11 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Stage 4 remaining roots. professionalCalendar: one read (the credential engine reads a practitioner's calendar entries). partnerOnboarding: pause and resume a partner connection (strict commands).
   // labClient: the lab result-delivery relay, keyed by the event id so a retry from any process replays. productPlans is shared library code (ProductPlansModule), not an exposure.
   professionalCalendar: { zone: 'PROVIDER', read: ['entries'], command: [] },
+  // surgicalSchedule contract. tx: none declared; no transaction spans services. The provider runs each command in its OWN transaction on its own database (all-or-nothing there); the marketplace hold
+  // transaction is separate. Fail closed: no `soft` entry, so an unreachable provider is a typed 503 (PORT_*) and the marketplace must not confirm a facility hold without the surgeon calendar.
+  // Compensation: the marketplace calls reserve INSIDE its hold transaction, so a failed reserve rolls the hold back (hold without calendar cannot exist); if reserve succeeds and the marketplace commit
+  // then fails, the calendar entry is a HELD entry with holdExpiresAt (it expires by itself) and a retry converges on the same key; a cancel runs release, a no-op for an unknown or already released hold.
+  // Caller allow-list: the provider serves this port to the `marketplace` caller only (SEPARATION_PORT_ALLOWED_CALLERS=marketplace, enforced by the port server for every port it serves).
   // The surgeon's time is provider-owned: a facility hold on the marketplace reserves, extends or releases it through this handle. reserve answers PRACTITIONER_NOT_AVAILABLE (409) on a clash and is
   // keyed per hold and confirmation state, so a retry converges; extend is keyed per target time; release is naturally idempotent (it cancels what is active), keyed per call so a later hold/release cycle runs again.
   surgicalSchedule: {

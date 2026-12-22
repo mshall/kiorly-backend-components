@@ -53,6 +53,21 @@ describe('marketplace-owned handles over the signed port', () => {
     expect(typeof (SVC as Record<string, unknown>).surgicalSchedule).toBe('symbol');
   });
 
+  it('surgicalSchedule over the provider port: keyed commands replay with the same key, an unreachable provider is a typed 503 (fail closed, no soft default), a release of an unknown hold is just a keyed call', async () => {
+    const calls: Array<{ port: string; op: string; input: any; key?: string }> = [];
+    const up = { call: async (port: string, op: string, input: any, key?: string) => { calls.push({ port, op, input, key }); return undefined; } } as unknown as OwnerPortRemote;
+    const h = remoteServiceHandle(up, 'surgicalSchedule') as { reserve(h: unknown): Promise<void>; release(c: string): Promise<void> };
+    const hold = { caseId: 'c1', holdId: 'h1', confirmed: false };
+    await h.reserve(hold); await h.reserve({ ...hold });
+    expect(calls[0]).toMatchObject({ port: 'service-handle-provider', op: 'command', input: { key: 'surgicalSchedule', method: 'reserve' } });
+    expect(calls[0].key).toBe(calls[1].key);
+    await h.release('never-held'); expect(calls[2].input.method).toBe('release');
+    expect(SERVICE_HANDLE_EXPOSURE.surgicalSchedule.soft).toBeUndefined();
+    const down = { call: async () => { throw new PortError(503, 'PORT_NETWORK'); } } as unknown as OwnerPortRemote;
+    const d = remoteServiceHandle(down, 'surgicalSchedule') as { reserve(h: unknown): Promise<void>; extend(c: string, h: string, u: Date): Promise<void>; release(c: string): Promise<void> };
+    for (const f of [() => d.reserve(hold), () => d.extend('c1', 'h1', new Date()), () => d.release('c1')]) await expect(f()).rejects.toMatchObject({ status: 503, code: 'PORT_NETWORK' });
+  });
+
   it('remote client: a read and a keyed command go to service-handle-marketplace; an unreachable marketplace rejects (fail closed, no default value)', async () => {
     const calls: Array<{ port: string; op: string; input: any; key?: string }> = [];
     const up = { call: async (port: string, op: string, input: any, key?: string) => { calls.push({ port, op, input, key }); return { ok: true }; } } as unknown as OwnerPortRemote;
