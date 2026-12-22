@@ -32,6 +32,14 @@ describe('marketplace-owned handles over the signed port', () => {
     for (const [k, ex] of Object.entries(SERVICE_HANDLE_EXPOSURE)) if (ex.zone === 'MARKETPLACE') for (const m of ex.command) expect([k, m, typeof ex.wire?.[m]]).toEqual([k, m, 'function']);
   });
 
+  it('the review invitation is keyed per booking (DEFECT-13): a retry or a second path converges on one invitation, another booking is a new one', () => {
+    const w = SERVICE_HANDLE_EXPOSURE.trust.wire!.onInvitationEligible;
+    expect(w([{ externalReference: 'b1', occurredAt: '2026-12-22T10:00:00Z' }]).businessKey).toBe('review-invite:b1');
+    expect(w([{ externalReference: 'b1', occurredAt: '2026-12-22T11:00:00Z' }]).businessKey).toBe('review-invite:b1');
+    expect(w([{ externalReference: 'b2' }]).businessKey).not.toBe('review-invite:b1');
+    expect(SERVICE_HANDLE_EXPOSURE.trust.command).toContain('onInvitationEligible');
+  });
+
   it('remote client: a read and a keyed command go to service-handle-marketplace; an unreachable marketplace rejects (fail closed, no default value)', async () => {
     const calls: Array<{ port: string; op: string; input: any; key?: string }> = [];
     const up = { call: async (port: string, op: string, input: any, key?: string) => { calls.push({ port, op, input, key }); return { ok: true }; } } as unknown as OwnerPortRemote;
