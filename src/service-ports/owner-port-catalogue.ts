@@ -29,7 +29,7 @@ export const ZONE_READ_OWNER: Record<ZoneReadModel, OwnerZone> = {
   LabFacilityRecord: 'PROVIDER', LabBooking: 'PROVIDER', VerticalBooking: 'PROVIDER',
   GrowthCampaign: 'MARKETPLACE', GrowthCampaignApproval: 'MARKETPLACE', GrowthProviderProspect: 'MARKETPLACE', GrowthRevenueFact: 'MARKETPLACE', GrowthVisitorConsent: 'MARKETPLACE',
   CorporateLead: 'MARKETPLACE', SponsoredPromotionProjection: 'MARKETPLACE', SeoQualityReport: 'MARKETPLACE', GrowthConfigVersion: 'MARKETPLACE', MarketOnboardingPlan: 'MARKETPLACE',
-  CustomerSuccessAccount: 'MARKETPLACE', RewardLedgerEntry: 'MARKETPLACE', SeoSettingVersion: 'MARKETPLACE', RaAgreement: 'MARKETPLACE', TravelSupplierContract: 'MARKETPLACE',
+  CustomerSuccessAccount: 'MARKETPLACE', RewardLedgerEntry: 'MARKETPLACE', RefundDestinationChoice: 'MARKETPLACE', SeoSettingVersion: 'MARKETPLACE', RaAgreement: 'MARKETPLACE', TravelSupplierContract: 'MARKETPLACE',
   TravelAgency: 'MARKETPLACE', TravelAgencyMember: 'MARKETPLACE', Lead: 'MARKETPLACE', OpsStaffContact: 'MARKETPLACE', PartnerLead: 'MARKETPLACE', PartnerFunnelMark: 'MARKETPLACE',
   SurgicalCase: 'MARKETPLACE', SurgicalActorScope: 'MARKETPLACE', FollowUpReminder: 'MARKETPLACE', SharedRecord: 'MARKETPLACE', PatientInsuranceMembership: 'MARKETPLACE',
   PartnerRegistration: 'MARKETPLACE',
