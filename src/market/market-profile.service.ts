@@ -19,13 +19,24 @@ export class MarketProfileService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     let firstLoadFailed = false;
-    await this.refresh().catch((e) => { firstLoadFailed = true; this.log.warn(`first load failed: ${(e as Error).message}`); });
+    await this.refresh().catch((e) => { firstLoadFailed = true; this.warnOnce(e); });
     const ms = Number(process.env.MARKET_PROFILE_REFRESH_MS ?? 15_000);
     // The periodic refresh is skipped under NODE_ENV=test (jest open handles), EXCEPT when the first load failed: a service started before its peer (the provider reads the
-    // market configuration from the marketplace over a port) would otherwise keep an empty snapshot for its whole life.
-    if ((process.env.NODE_ENV !== 'test' || firstLoadFailed) && Number.isFinite(ms) && ms > 0) { this.timer = setInterval(() => void this.refresh().catch(() => undefined), ms); this.timer.unref(); }
+    // market configuration from the marketplace over a port) would otherwise keep an empty snapshot for its whole life. After a failed first load the retry is quick (1 s doubling up to the
+    // normal period), so the snapshot recovers as soon as the peer answers instead of after a full period.
+    if ((process.env.NODE_ENV !== 'test' || firstLoadFailed) && Number.isFinite(ms) && ms > 0) {
+      this.timer = setInterval(() => void this.refresh().catch((e) => this.warnOnce(e)), ms); this.timer.unref();
+      if (firstLoadFailed) this.retryAfterFailure(1000, ms);
+    }
   }
-  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
+  private retryTimer?: NodeJS.Timeout;
+  private retryAfterFailure(delay: number, capMs: number) {
+    this.retryTimer = setTimeout(() => { void this.refresh().then(() => undefined, (e) => { this.warnOnce(e); this.retryAfterFailure(Math.min(delay * 2, capMs), capMs); }); }, delay); this.retryTimer.unref();
+  }
+  private lastWarn = '';
+  /** A refresh that cannot load is logged once per distinct message (never silent, never a log flood): the snapshot keeps its last good value. */
+  private warnOnce(e: unknown) { const m = (e as Error)?.message ?? String(e); if (m !== this.lastWarn) { this.lastWarn = m; this.log.warn(`refresh failed: ${m}`); } }
+  onModuleDestroy() { if (this.timer) clearInterval(this.timer); if (this.retryTimer) clearTimeout(this.retryTimer); }
 
   /** Reloads the snapshot; returns the profiles now in force from configuration. */
   async refresh(now = new Date()): Promise<MarketProfile[]> {
@@ -45,6 +56,7 @@ export class MarketProfileService implements OnModuleInit, OnModuleDestroy {
     return list;
   }
   /** Cheap staleness guard for request paths (the interval does the normal work). */
-  async ensureFresh(maxAgeMs = 5000): Promise<void> { if (Date.now() - this.loadedAt > maxAgeMs) await this.refresh().catch(() => undefined); }
+  /** `MARKET_PROFILE_MAX_AGE_MS` (default 5000; 0 = always fresh) sets the default staleness bound. */
+  async ensureFresh(maxAgeMs = Number.isFinite(Number(process.env.MARKET_PROFILE_MAX_AGE_MS)) && process.env.MARKET_PROFILE_MAX_AGE_MS !== undefined && process.env.MARKET_PROFILE_MAX_AGE_MS !== '' ? Number(process.env.MARKET_PROFILE_MAX_AGE_MS) : 5000): Promise<void> { if (Date.now() - this.loadedAt > maxAgeMs) await this.refresh().catch((e) => this.warnOnce(e)); }
   configured(): readonly MarketProfile[] { return marketProfileSnapshot(); }
 }
