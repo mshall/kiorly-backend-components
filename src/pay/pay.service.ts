@@ -593,7 +593,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
   async refundCreditExpired(payload: { lotId: string; amountMinor: number; refundId?: string }) {
     // The expiry job (growth, marketplace-owned RewardLedgerEntry) names the lot's source refund in the payload, so Pay never reads the reward ledger across services; the zone read stays as the
     // single-process fallback for an older queued payload that carries only the lot.
-    const sourceRefundId = typeof payload.refundId === 'string' && payload.refundId ? payload.refundId : (await this.zoneReads.of('RewardLedgerEntry').findFirst({ where: { lotId: payload.lotId, type: 'ISSUE', refundId: { not: null } } }))?.refundId;
+    const sourceRefundId = typeof payload.refundId === 'string' && payload.refundId ? payload.refundId : (await Promise.resolve().then(() => this.zoneReads.of('RewardLedgerEntry').findFirst({ where: { lotId: payload.lotId, type: 'ISSUE', refundId: { not: null } } })).catch((e: unknown) => { if ((e as { getResponse?: () => { code?: string } })?.getResponse?.()?.code === 'ZONE_READ_UNAVAILABLE') return null; throw e; }))?.refundId; // reward ledger not reachable here (two services): no source, audited below
     const source = sourceRefundId ? await this.prisma.refund.findUnique({ where: { id: sourceRefundId }, include: { payment: true } }) : null;
     if (!source) { await this.prisma.auditLog.create({ data: { actor: 'system', action: 'pay.refund_credit_expiry_no_source', resource: 'RewardLot', resourceId: payload.lotId, metadata: { amountMinor: payload.amountMinor } } }); return; }
     const key = `refund-credit-expiry:${payload.lotId}:${payload.amountMinor}`;
