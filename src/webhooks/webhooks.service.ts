@@ -40,11 +40,17 @@ export class WebhooksService implements OnModuleInit {
     await this.prisma.webhookReceipt.update({ where: { eventId }, data: { status: outcome === 'IGNORED' || outcome === 'UNKNOWN_BOOKING' || outcome === 'SCOPE_MISMATCH' ? 'IGNORED' : 'PROCESSED', processedAt: new Date(), error: outcome === 'UNKNOWN_BOOKING' ? 'no matching Kiorly booking or linked patient' : outcome === 'SCOPE_MISMATCH' ? 'waitlist offer outside the entry scope' : null } });
   }
 
+  /** A route that throws is answered 500 so the sender retries; the class, status and code of what threw are logged (never the message body or envelope), so an operator can tell a transport failure from a defect. */
+  private logRouteFailure(type: string, eventId: string, e: unknown) {
+    const x = e as { name?: string; status?: number; code?: string; getStatus?: () => number };
+    this.log.warn(`route ${type} (event ${eventId}) failed: ${x?.name ?? typeof e}${typeof x?.getStatus === 'function' ? ` status=${x.getStatus()}` : x?.status !== undefined ? ` status=${x.status}` : ''}${typeof x?.code === 'string' ? ` code=${x.code}` : ''}`);
+  }
+
   /** G-P1-05: the route under the shared inbox runner. Transient failure: the receipt is dropped and the sender retries (attempts counted); after
    *  KX_INBOUND_MAX_ATTEMPTS, or a permanent (4xx) rejection, the event is dead-lettered and answered 200 DEAD_LETTERED so the sender stops. */
   private async receiveViaInbox(env: any, eventId: string, ctx: { registrationId: string | null; source: 'kiorly' | 'pharmacy' | 'lab' | 'radiology' | 'dental'; identityValid: boolean }) {
     const scope = WebhooksService.scopeOf(ctx.source, ctx.registrationId);
-    const r = await this.runner.run({ orgId: scope, consumer: WebhooksService.CONSUMER, eventId, eventType: env.type, payload: { env, ctx } }, () => this.route(env, ctx), {
+    const r = await this.runner.run({ orgId: scope, consumer: WebhooksService.CONSUMER, eventId, eventType: env.type, payload: { env, ctx } }, () => this.route(env, ctx).catch((e: unknown) => { this.logRouteFailure(env.type, eventId, e); throw e; }), {
       retry: { maxAttempts: Math.max(1, cfg().inboundMaxAttempts), baseMs: 0, capMs: 0, random: () => 0 }, // the sender's own retry cadence paces attempts; the runner counts them
       permanent: (e) => e instanceof ApiError && e.getStatus() < 500, onPermanent: 'dead',
       onDead: async (e, info) => { await this.prisma.auditLog.create({ data: { actor: 'system:webhooks', action: 'webhook.dead_lettered', resource: 'InboundEventInbox', resourceId: e.eventId, metadata: { scope, type: e.eventType, attempts: info.attempts, permanent: info.permanent } } }); },
@@ -113,6 +119,7 @@ export class WebhooksService implements OnModuleInit {
       return { status: outcome };
     } catch (e) {
       // allow Kiorly's retry to re-deliver: drop the receipt so the next attempt is processed
+      this.logRouteFailure(env.type, eventId, e);
       await this.prisma.webhookReceipt.delete({ where: { eventId } }).catch(() => undefined);
       throw new ApiError(500, 'WEBHOOK_PROCESSING_FAILED', (e as Error).message);
     }
