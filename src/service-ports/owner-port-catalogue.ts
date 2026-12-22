@@ -232,6 +232,13 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   providerCredentials: { zone: 'PROVIDER', read: ['blockingReasonsFor', 'assertCredentialsAllow'], command: [] },
   // DEFECT-18: the revenue-assurance trace resolves the canonical registry id behind a partner ref (follows merges). One db-free read of the provider-owned registry; null means nobody mapped it yet.
   organizationRegistry: { zone: 'PROVIDER', read: ['resolveMapping'], command: [] },
+  // Pay money command: the unspent rest of an expired REFUND_CREDIT lot goes back to the ORIGINAL payment method exactly once. Business key = lot + source refund + amount (a replay returns the first
+  // answer; the owner method is itself idempotent per lot and amount). Strict, fail closed: an unreachable provider is a typed 503 and the marketplace outbox retries with backoff, never dropping the row.
+  // The marketplace keeps the durable outbox row; its handler is a thin caller of this command and runs no Pay logic. Callers allow-list: marketplace.
+  payRefundCredit: {
+    zone: 'PROVIDER', read: [], command: ['refundCreditExpired'],
+    wire: { refundCreditExpired: ([p]) => { const x = (p ?? {}) as { lotId?: unknown; refundId?: unknown; amountMinor?: unknown }; if (typeof x.lotId !== 'string' || !x.lotId || typeof x.amountMinor !== 'number') throw new Error('payRefundCredit.refundCreditExpired needs lotId and amountMinor'); return { args: [p], businessKey: `refund-credit-expired:${x.lotId}:${typeof x.refundId === 'string' ? x.refundId : 'none'}:${x.amountMinor}` }; } },
+  },
   // The surgeon's time is provider-owned: a facility hold on the marketplace reserves, extends or releases it through this handle. reserve answers PRACTITIONER_NOT_AVAILABLE (409) on a clash and is
   // keyed per hold and confirmation state, so a retry converges; extend is keyed per target time; release is naturally idempotent (it cancels what is active), keyed per call so a later hold/release cycle runs again.
   surgicalSchedule: {

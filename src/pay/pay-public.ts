@@ -1,4 +1,5 @@
 export { PayService } from './pay.service';
+export { PayRefundCreditHandle } from './pay-refund-credit.handle';
 export { PayModule } from './pay.module';
 export * as ledger from './ledger';
 export { PspConfigService } from './psp-config.service';
