@@ -42,6 +42,10 @@ export const SVC = {
   records: Symbol('SVC_RECORDS'),
   patientData: Symbol('SVC_PATIENT_DATA'),
   versionedConfig: Symbol('VERSIONED_CONFIG'),
+  /** Identity credentials are provider-owned data: the marketplace surgical service asks the owner whether a practitioner or facility may act (DEFECT-17), it never reads the table through its own transaction. */
+  providerCredentials: Symbol('SVC_PROVIDER_CREDENTIALS'),
+  /** The canonical organisation registry (MasterOrganization, IdentityMapping lineage) is provider-owned: callers elsewhere (revenue-assurance trace) resolve a product-local id through it instead of reading its tables (DEFECT-18). */
+  organizationRegistry: Symbol('SVC_ORGANIZATION_REGISTRY'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
 
