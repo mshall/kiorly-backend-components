@@ -590,9 +590,11 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** An expired REFUND_CREDIT lot: its unspent rest is the patient's own money and returns to the ORIGINAL payment method (a system reversal, never a patient-triggered cash-out). Idempotent per lot and amount. */
-  async refundCreditExpired(payload: { lotId: string; amountMinor: number }) {
-    const issue = await this.zoneReads.of('RewardLedgerEntry').findFirst({ where: { lotId: payload.lotId, type: 'ISSUE', refundId: { not: null } } });
-    const source = issue?.refundId ? await this.prisma.refund.findUnique({ where: { id: issue.refundId }, include: { payment: true } }) : null;
+  async refundCreditExpired(payload: { lotId: string; amountMinor: number; refundId?: string }) {
+    // The expiry job (growth, marketplace-owned RewardLedgerEntry) names the lot's source refund in the payload, so Pay never reads the reward ledger across services; the zone read stays as the
+    // single-process fallback for an older queued payload that carries only the lot.
+    const sourceRefundId = typeof payload.refundId === 'string' && payload.refundId ? payload.refundId : (await this.zoneReads.of('RewardLedgerEntry').findFirst({ where: { lotId: payload.lotId, type: 'ISSUE', refundId: { not: null } } }))?.refundId;
+    const source = sourceRefundId ? await this.prisma.refund.findUnique({ where: { id: sourceRefundId }, include: { payment: true } }) : null;
     if (!source) { await this.prisma.auditLog.create({ data: { actor: 'system', action: 'pay.refund_credit_expiry_no_source', resource: 'RewardLot', resourceId: payload.lotId, metadata: { amountMinor: payload.amountMinor } } }); return; }
     const key = `refund-credit-expiry:${payload.lotId}:${payload.amountMinor}`;
     const existing = await this.prisma.refund.findUnique({ where: { idempotencyKey: key } });
