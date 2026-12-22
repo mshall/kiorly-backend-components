@@ -17,8 +17,8 @@ export function ownerPortHttpError(e: unknown, port: string): unknown {
   if (e instanceof PortUnavailableError) return new ServiceUnavailableException({ code: 'OWNER_PORT_UNAVAILABLE', port, reason: e.code, message: `the owning service did not answer (${port}): ${e.code}` });
   if (e instanceof PortError) {
     if (e.status === 404 && e.code === 'RECORD_NOT_FOUND') return new NotFoundException({ code: e.code });
-    if (e.status === 409) return new ConflictException({ code: e.code });
-    return new HttpException({ code: e.code, port }, e.status);
+    if (e.status === 409) return new ConflictException({ ...e.extra, code: e.code });
+    return new HttpException({ ...e.extra, code: e.code, port }, e.status); // the owner's own client-facing fields, never overriding code/port
   }
   return e;
 }

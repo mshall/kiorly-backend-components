@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CircuitBreaker } from './circuit-breaker';
-import { PortError, PortUnavailableError, portPath, wire, type PortDef, type PortName } from './port-contract';
+import { PortError, PortUnavailableError, portErrorExtra, portPath, wire, type PortDef, type PortName } from './port-contract';
 import { callerName, peerUrl, portSecrets, type Env } from './port-config';
 import { signPortRequest } from './port-signing';
 
@@ -43,7 +43,7 @@ export class HttpPortTransport {
         const text = await res.text();
         let data: unknown; try { data = text ? JSON.parse(text) : undefined; } catch { data = undefined; }
         if ((res.status >= 500 && res.status !== 501) || res.status === 429) throw new PortUnavailableError('PORT_5XX', `HTTP ${res.status}`);
-        if (res.status >= 400) { br.success(); const code = (data as { code?: string } | undefined)?.code; throw new PortError(res.status, code ?? 'PORT_REJECTED', code); }
+        if (res.status >= 400) { br.success(); const d = data as { code?: string; extra?: unknown } | undefined; const code = d?.code; throw new PortError(res.status, code ?? 'PORT_REJECTED', code, portErrorExtra(d?.extra)); }
         br.success();
         return (data as { result?: T } | undefined)?.result as T;
       } catch (e) {
