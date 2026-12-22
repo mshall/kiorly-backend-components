@@ -194,3 +194,5 @@ export function allowedMarketsForAssignmentsEnv(
     now: opts.now,
   });
 }
+export { ControlCenterEmergencyModule } from './control-center-emergency.module';
+export { CONTROL_CENTER_EMERGENCY_GATES, CONTROL_CENTER_EMERGENCY_UNGATED, type EmergencyGate } from './control-center-emergency-gates';
