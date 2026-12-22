@@ -27,7 +27,7 @@ export interface PortCallContext { port: PortName; op: string; idempotencyKey?: 
 
 /** The callee refused or failed in a way the caller must not retry blindly (4xx other than 409/429). */
 export class PortError extends Error {
-  constructor(public readonly status: number, public readonly code: string, message?: string) { super(message ?? code); }
+  constructor(public readonly status: number, public readonly code: string, message?: string, public readonly extra?: Record<string, unknown>) { super(message ?? code); }
 }
 /** Timeout, network error, 5xx/429 or open circuit: the outcome is UNKNOWN or the peer is down. Retry with the same idempotency key. */
 export class PortUnavailableError extends PortError {
@@ -50,5 +50,17 @@ export function toPortError(e: unknown): unknown {
   if (status >= 500) return e;
   const r = he.getResponse?.();
   const code = typeof r === 'object' && r && typeof (r as { code?: unknown }).code === 'string' ? (r as { code: string }).code : `HTTP_${status}`;
-  return new PortError(status, code);
+  return new PortError(status, code, undefined, portErrorExtra(r));
+}
+
+const EXTRA_MAX_BYTES = 2048;
+/**
+ * The owner's own client-facing 4xx body fields beyond `code` (for example the launch gate's `state`, `action`, `reason`) travel on the wire as `extra`, so the
+ * caller answers its client the same body the owner would. Plain JSON only, capped; nothing is added for a 5xx (those never cross as an answer).
+ */
+export function portErrorExtra(r: unknown): Record<string, unknown> | undefined {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return undefined;
+  const { code: _c, statusCode: _s, ...rest } = r as Record<string, unknown>;
+  if (!Object.keys(rest).length) return undefined;
+  try { const j = wire(rest); return JSON.stringify(j).length <= EXTRA_MAX_BYTES ? j : undefined; } catch { return undefined; }
 }

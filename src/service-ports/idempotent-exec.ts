@@ -25,7 +25,7 @@ export async function execIdempotent(store: PortStateStore, scope: string, key: 
       await store.write(k, { state: 'DONE', bodyHash: hash, status: 200, body: opts.redactStored ? wire(opts.redactStored(body)) : body }, ttl);
       return { status: 200, body, replayed: false };
     } catch (e) {
-      if (e instanceof PortError && e.status < 500) { await store.write(k, { state: 'DONE', bodyHash: hash, status: e.status, body: { code: e.code } }, ttl); throw e; }
+      if (e instanceof PortError && e.status < 500) { await store.write(k, { state: 'DONE', bodyHash: hash, status: e.status, body: { code: e.code, extra: e.extra } }, ttl); throw e; }
       await store.release(k);
       throw e;
     }
@@ -33,6 +33,6 @@ export async function execIdempotent(store: PortStateStore, scope: string, key: 
   const slot = await store.read(k);
   if (!slot || slot.state === 'IN_FLIGHT') throw new PortError(409, 'REQUEST_IN_FLIGHT');
   if (slot.bodyHash !== hash) throw new PortError(409, 'IDEMPOTENCY_KEY_REUSED');
-  if (slot.status >= 400) throw new PortError(slot.status, (slot.body as { code?: string }).code ?? 'PORT_REJECTED');
+  if (slot.status >= 400) { const b = slot.body as { code?: string; extra?: Record<string, unknown> }; throw new PortError(slot.status, b.code ?? 'PORT_REJECTED', undefined, b.extra); }
   return { status: slot.status, body: opts.replayBody ? wire(opts.replayBody(slot.body)) : slot.body, replayed: true };
 }
