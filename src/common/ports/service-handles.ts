@@ -50,6 +50,8 @@ export const SVC = {
   payRefundCredit: Symbol('SVC_PAY_REFUND_CREDIT'),
   /** Live-market state (market.<cc>.live flag definitions, values and gate evidence) is written by the marketplace (wizard publish, super admin); the provider reads it over the signed port, fail closed. */
   marketState: Symbol('SVC_MARKET_STATE'),
+  /** Review-integrity check (nobody reviews themselves, their facility or their agency): the provider reads the practitioner links, affiliations and relationships, so it serves the check; the marketplace feedback service asks it. */
+  reviewGuard: Symbol('SVC_REVIEW_GUARD'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
 
