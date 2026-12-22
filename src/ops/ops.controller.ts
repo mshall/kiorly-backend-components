@@ -9,7 +9,7 @@ import { OPS_BOOKINGS, OPS_CATALOG, OPS_CLINIC_CIRCUITS, OPS_SAFETY_CONSOLE, OPS
 import { EngagementService } from '../engagement/engagement-public';
 import { OkDto } from '../common/dto';
 import { MessageLogDto, MessagingHub, MessagingStatsDto, DeliveryTickDto, MessageLogItemDto } from '../messaging/messaging-public';
-import { HeldDepositDto, HomeGateMetricDto, ReviewDecisionDto, AuditLogDto, CircuitDto, ComplaintDto, FeeStatementDto, ImportResultDto, LiquidityDto, ModerationCaseDto, OpsBookingDto, BookingTimelineOpsDto, OpsMessageDto, OpsOkDto, OpsProviderListDto, OutboxListDto, PaymentsDashboardDto, PayoutRunDto, ReplayResultDto, SyncResultDto } from './ops.dto';
+import { HeldDepositDto, HomeGateMetricDto, ReviewDecisionDto, AuditLogDto, CircuitDto, ComplaintDto, ImportResultDto, LiquidityDto, ModerationCaseDto, OpsBookingDto, BookingTimelineOpsDto, OpsMessageDto, OpsOkDto, OpsProviderListDto, OutboxListDto, PaymentsDashboardDto, ReplayResultDto, SyncResultDto } from './ops.dto';
 import { OutboxService } from '../outbox/outbox-public';
 import { PayService, ReconciliationRunDto } from '../pay/pay-public';
 import { PrismaService } from '../prisma/prisma.service';
@@ -129,16 +129,7 @@ export class OpsController {
     for (const id of ['GHV1', 'GHV2']) gates[id] = { recordedFor: board.gates.find((g) => g.gateId === id)?.flags.filter((f) => f.evidence).map((f) => f.key) ?? [], requiredFor: board.gates.find((g) => g.gateId === id)?.flags.map((f) => f.key) ?? [] };
     return { ...m, gates, safetyConsoleLive: !!this.safety };
   }
-  @ApiOkResponse({ type: FeeStatementDto })
-  @Get('fee-statements') @ApiOperation({ summary: 'Kiorly\'s own marketplace fee statement per partner (pharmacy/lab take); VAT is a config line.' })
-  async feeStatements(@Query('from') from?: string, @Query('to') to?: string) {
-    const f = from ? new Date(from) : new Date(Date.now() - 30 * 86400_000);
-    const t = to ? new Date(to) : new Date(Date.now() + 86400_000);
-    return this.pay.feeStatement({ from: f, to: t });
-  }
-  @ApiOkResponse({ type: PayoutRunDto })
-  @StepUp() @Post('payouts/run') @HttpCode(200) @ApiOperation({ summary: 'Run provider payouts (fresh MFA step-up)' })
-  runPayouts() { return this.pay.runPayouts(); }
+  // GET admin/fee-statements and POST admin/payouts/run moved to PayMoneyOpsController (pay module): they read and write the Pay ledger and payment rows, which the provider owns.
   @ApiOkResponse({ type: ImportResultDto })
   @Post('reconciliation/psp/import') @HttpCode(200) importLines(@Body() b: ImportBody) { return this.pay.importSettlementLines(b.lines); }
   @ApiOkResponse({ description: 'Nightly booking reconciliation counters', schema: { type: 'object', additionalProperties: true } })

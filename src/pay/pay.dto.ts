@@ -41,3 +41,26 @@ export class ReconciliationRunDto {
   @ApiProperty({ ...OBJ, nullable: true }) stats!: Record<string, unknown> | null;
   @ApiProperty({ format: 'date-time' }) createdAt!: string;
 }
+
+export class FeeStatementLineDto {
+  @ApiProperty({ description: 'Ledger partner account owner, e.g. ph:<pharmacyId> or lab:<labId>' }) partner!: string;
+  orders!: number;
+  feeMinor!: number;
+  vatBps!: number;
+  vatMinor!: number;
+  totalMinor!: number;
+}
+export class FeeStatementTotalsDto { feeMinor!: number; vatMinor!: number; totalMinor!: number }
+export class FeeStatementDto {
+  @ApiProperty({ format: 'date-time' }) from!: string;
+  @ApiProperty({ format: 'date-time' }) to!: string;
+  currency!: string;
+  @ApiProperty({ description: 'VAT is a config line on Kiorly\'s own statements (FEE_STATEMENT_VAT_BPS, NEEDS_HUMAN). Never reported to any authority.' }) vatBps!: number;
+  vatNote!: string;
+  @ApiProperty({ type: [FeeStatementLineDto] }) lines!: FeeStatementLineDto[];
+  @ApiProperty({ type: FeeStatementTotalsDto }) totals!: FeeStatementTotalsDto;
+}
+export class PayoutRunDto {
+  period!: string;
+  @ApiProperty({ type: 'array', items: OBJ }) payouts!: Record<string, unknown>[];
+}
