@@ -89,6 +89,16 @@ describe('marketplace-owned handles over the signed port', () => {
     await expect((remoteServiceHandle(down, 'providerCredentials') as { assertCredentialsAllow(q: unknown, at: Date): Promise<unknown> }).assertCredentialsAllow({}, new Date())).rejects.toMatchObject({ status: 503 });
   });
 
+  it('reviewGuard: the provider serves the self-review check; the owner 403 SELF_REVIEW travels as an ApiError and an unreachable provider fails closed (typed 503)', async () => {
+    const owner = { call: async (port: string, op: string, i: any) => { if (i.key !== 'reviewGuard' || i.method !== 'check' || op !== 'read' || port !== 'service-handle-provider') throw new Error('wrong route'); if (i.args[0].sub === 'sub_doc') throw new PortError(403, 'SELF_REVIEW', 'You cannot review yourself or a place you work for'); } } as unknown as OwnerPortRemote;
+    const h = remoteServiceHandle(owner, 'reviewGuard') as { check(r: unknown): Promise<unknown> };
+    await expect(h.check({ sub: 'sub_doc', providerType: 'CLINIC_DOCTOR', providerRef: 'p1' })).rejects.toMatchObject({ status: 403, code: 'SELF_REVIEW' });
+    await expect(h.check({ sub: 'sub_other', providerType: 'CLINIC_DOCTOR', providerRef: 'p1' })).resolves.toBeUndefined();
+    expect(SERVICE_HANDLE_EXPOSURE.reviewGuard.soft).toBeUndefined(); expect(SERVICE_HANDLE_EXPOSURE.reviewGuard.command).toEqual([]); expect(typeof (SVC as Record<string, unknown>).reviewGuard).toBe('symbol');
+    const down = { call: async () => { throw new PortError(503, 'PORT_NETWORK'); } } as unknown as OwnerPortRemote;
+    await expect((remoteServiceHandle(down, 'reviewGuard') as { check(r: unknown): Promise<unknown> }).check({})).rejects.toMatchObject({ status: 503 });
+  });
+
   it('organizationRegistry (DEFECT-18): resolveMapping is a db-free provider-served read (registry records are provider-owned) and fails closed when the provider is down', async () => {
     const calls: Array<{ port: string; op: string; input: any }> = [];
     const up = { call: async (port: string, op: string, input: any) => { calls.push({ port, op, input }); return 'canon_1'; } } as unknown as OwnerPortRemote;

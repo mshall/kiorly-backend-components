@@ -235,6 +235,9 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Live-market state: the market.<cc>.live flag definition, its value and gate evidence are written in the marketplace database (the onboarding wizard publish and the super admin); the provider's search,
   // booking, waitlist and onboarding gates read them through this db-free marketplace-served read. Strict, fail closed: no `soft`, an unreachable marketplace is a typed 503 and the gate does not open. Callers allow-list: provider.
   marketState: { zone: 'MARKETPLACE', read: ['known', 'isLive', 'liveMarkets', 'list', 'assertLive'], command: [] },
+  // Review integrity (nobody reviews themselves, their own facility or their own agency): the checked rows are provider-owned, so the provider serves the check (a read that throws the owner's 403 SELF_REVIEW). The marketplace
+  // feedback service asks it before accepting a review. Strict, no `soft`: an unreachable provider is a typed 503 and the review is refused. Callers allow-list: marketplace.
+  reviewGuard: { zone: 'PROVIDER', read: ['check'], command: [] },
   // Pay money command: the unspent rest of an expired REFUND_CREDIT lot goes back to the ORIGINAL payment method exactly once. Business key = lot + source refund + amount (a replay returns the first
   // answer; the owner method is itself idempotent per lot and amount). Strict, fail closed: an unreachable provider is a typed 503 and the marketplace outbox retries with backoff, never dropping the row.
   // The marketplace keeps the durable outbox row; its handler is a thin caller of this command and runs no Pay logic. Callers allow-list: marketplace.
