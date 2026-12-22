@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
-import { ConflictException, Logger } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
+import { ApiError } from '../common/errors';
 import { PROVIDER_OWNED_ACCESS, buildAccess } from '../common/ports/owner-reads.port';
 import { HttpPortTransport } from './http-port-transport';
 import { MemoryPortStateStore } from './port-state-store';
@@ -213,7 +214,7 @@ describe('DS-5f owner access flow: tx-bound owner port calls are non-transaction
     expect(comps.map((c) => (c.input as { args: { where: { id: string } } }).args.where.id).sort()).toEqual(['f1', 'f2']);
   });
 
-  it('a second remote step failing (409 from the owner) triggers the compensation of the first write and rethrows the typed ConflictException', async () => {
+  it('a second remote step failing (409 from the owner) triggers the compensation of the first write and rethrows the typed ApiError 409', async () => {
     seed('labOrder', 'lo1', { status: 'ISSUED', supersededBy: null });
     failures.push({ delegate: 'labOrder', op: 'create', error: Object.assign(new Error('unique'), { code: 'P2002' }) });
     const { prisma } = fakePrisma();
@@ -221,7 +222,7 @@ describe('DS-5f owner access flow: tx-bound owner port calls are non-transaction
       await access.labOrder(t).update({ where: { id: 'lo1' }, data: { status: 'SUPERSEDED', supersededBy: 'x' } });
       return access.labOrder(t).create({ data: { id: 'lo2', status: 'ISSUED' } });
     }).catch((x) => x as Error);
-    expect(e).toBeInstanceOf(ConflictException);
+    expect(e).toBeInstanceOf(ApiError); expect((e as ApiError).getStatus()).toBe(409);
     expect(stores.labOrder.get('lo1')).toMatchObject({ status: 'ISSUED', supersededBy: null });
     expect(stores.labOrder.has('lo2')).toBe(false);
     expect(callLog.filter((c) => c.op === 'accessWrite' && c.key?.startsWith('comp:'))).toHaveLength(1);
