@@ -46,6 +46,8 @@ export const SVC = {
   providerCredentials: Symbol('SVC_PROVIDER_CREDENTIALS'),
   /** The canonical organisation registry (MasterOrganization, IdentityMapping lineage) is provider-owned: callers elsewhere (revenue-assurance trace) resolve a product-local id through it instead of reading its tables (DEFECT-18). */
   organizationRegistry: Symbol('SVC_ORGANIZATION_REGISTRY'),
+  /** Pay is provider-owned: the marketplace outbox row pay.refund_credit_expired is delivered to the provider by this keyed command instead of running Pay logic on the marketplace database. */
+  payRefundCredit: Symbol('SVC_PAY_REFUND_CREDIT'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
 

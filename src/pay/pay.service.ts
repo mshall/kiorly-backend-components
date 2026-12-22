@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { SVC } from '../common/ports/service-handles';
+import { isPortRemote } from '../service-ports/port-config-public';
 import { PayLink, PaymentIntent, Prisma } from '@kiorly/prisma-client';
 import { cfg } from '../common/config';
 import { badRequest, conflict, notFound } from '../common/errors';
@@ -71,7 +73,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
   boundIntent?: (b: { purpose: 'DEPOSIT' | 'PHARMACY' | 'LAB'; bookingId?: string; orderRef?: string; sub?: string | null; clinicId: string; amountMinor: number; currency: string; rewardMinor?: number; sponsoredMinor?: number; corporateMinor?: number; subjectType: string; subjectId: string }) => Promise<PaymentIntent | null>;
   webhookInbox?: { enabled(): boolean; accept(psp: string, ev: PspWebhookEvent, rawBody: string): Promise<{ status: string }>; rejected(psp: string): void };
   private orderHandlers = new Map<string, (p: { paymentId: string; orderRef: string; amountMinor: number }) => Promise<void>>();
-  constructor(private readonly prisma: PrismaService, private readonly zoneReads: ZoneReads, private readonly outbox: OutboxService, @Inject(CLINIC_LINK) private readonly kiorly: ClinicLinkPort, private readonly flags: FlagsService, @Optional() @Inject(REWARDS_PORT) private readonly rewards?: RewardsPort, @Optional() @Inject(SPONSORED_PAY_PORT) private readonly sponsored?: SponsoredPayPort, @Optional() @Inject(CORPORATE_BENEFIT_PORT) private readonly corporate?: CorporateBenefitPort, @Optional() @Inject(PAYMENT_SIGNALS_PORT) private readonly signals?: PaymentSignalsPort, @Optional() private readonly pspConfig?: PspConfigService, @Optional() private readonly recon?: PayReconcileService, @Optional() @Inject(COMMISSION_NETTING_PORT) private readonly netting?: CommissionNettingPort, @Optional() @Inject(PAYOUT_ROUTE_GATE_PORT) private readonly routeGate?: PayoutRouteGatePort) {}
+  constructor(private readonly prisma: PrismaService, private readonly zoneReads: ZoneReads, private readonly outbox: OutboxService, @Inject(CLINIC_LINK) private readonly kiorly: ClinicLinkPort, private readonly flags: FlagsService, @Optional() @Inject(REWARDS_PORT) private readonly rewards?: RewardsPort, @Optional() @Inject(SPONSORED_PAY_PORT) private readonly sponsored?: SponsoredPayPort, @Optional() @Inject(CORPORATE_BENEFIT_PORT) private readonly corporate?: CorporateBenefitPort, @Optional() @Inject(PAYMENT_SIGNALS_PORT) private readonly signals?: PaymentSignalsPort, @Optional() private readonly pspConfig?: PspConfigService, @Optional() private readonly recon?: PayReconcileService, @Optional() @Inject(COMMISSION_NETTING_PORT) private readonly netting?: CommissionNettingPort, @Optional() @Inject(PAYOUT_ROUTE_GATE_PORT) private readonly routeGate?: PayoutRouteGatePort, @Optional() @Inject(SVC.payRefundCredit) private readonly refundCreditPort?: { refundCreditExpired(p: { lotId: string; amountMinor: number; refundId?: string }): Promise<unknown> }) {}
 
   /** What the Pay ledger holds for a deposit: the card money still held plus the credit part posted into HELD (GRW-P2-B2). Equals amountMinor - refundedMinor when no credit was used. */
   private heldMinor(p: { amountMinor: number; refundedMinor: number; rewardPostedMinor?: number; sponsoredPostedMinor?: number; corporatePostedMinor?: number }): number { return p.amountMinor - p.refundedMinor + (p.rewardPostedMinor ?? 0) + (p.sponsoredPostedMinor ?? 0) + (p.corporatePostedMinor ?? 0); } // GRW-P2-S: plus the sponsored part posted into HELD (only when postToPayLedger)
@@ -94,7 +96,12 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
         if (amountMinor && got < amountMinor && (await c.bookingUse(bookingId)).held > 0) throw new Error('CORPORATE_REDEEM_PENDING'); // the capture's redeem has not run yet: retry, never lose the reversal
       } else await c.release(bookingId, reason, amountMinor, key);
     });
-    this.outbox.register('pay.refund_credit_expired', async (e) => { await this.refundCreditExpired(e.payload); }); // GRW-P2-B2: the unspent rest of an expired refund credit goes back to the ORIGINAL payment method
+    this.outbox.register('pay.refund_credit_expired', async (e) => { // the durable row stays where it was enqueued; in a split deployment it is delivered to the Pay owner (the provider) by a keyed port command and no Pay logic runs on this database
+      if (isPortRemote('service-handle-provider' as never)) {
+        if (!this.refundCreditPort) throw new Error('pay.refund_credit_expired: the provider is remote but its Pay port is not bound (the row is retried, never run on this database)');
+        await this.refundCreditPort.refundCreditExpired(e.payload);
+      } else await this.refundCreditExpired(e.payload);
+    }); // GRW-P2-B2: the unspent rest of an expired refund credit goes back to the ORIGINAL payment method
     this.outbox.register('pay.order_captured', async (e) => { // vertical modules subscribe per purpose (PHARMACY | LAB)
       const fn = this.orderHandlers.get(e.payload.purpose);
       if (!fn) throw new Error(`no order handler for purpose ${e.payload.purpose}`);
