@@ -5,7 +5,7 @@ import { CredentialsService } from './credentials.service';
 type Ref = { kind: string; id: string };
 
 /**
- * The provider-owned credential decision as a db-free handle (SVC.providerCredentials). The caller never sends a transaction: the owner answers from its own database, so a service that does not
+ * The credential decision as a db-free handle (served by the marketplace process, consumed by the provider) (SVC.providerCredentials). The caller never sends a transaction: the owner answers from its own database, so a service that does not
  * own the credential tables (marketplace surgical care) asks the owner instead of reading `identityCredential` through its own client. Reads only: a blocked answer is the same 409
  * IDENTITY_CREDENTIAL_NOT_VALID with the reasons the in-process engine raised.
  */

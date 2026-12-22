@@ -227,11 +227,11 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Compensation: the marketplace calls reserve INSIDE its hold transaction, so a failed reserve rolls the hold back (hold without calendar cannot exist); if reserve succeeds and the marketplace commit
   // then fails, the calendar entry is a HELD entry with holdExpiresAt (it expires by itself) and a retry converges on the same key; a cancel runs release, a no-op for an unknown or already released hold.
   // Caller allow-list: the provider serves this port to the `marketplace` caller only (SEPARATION_PORT_ALLOWED_CALLERS=marketplace, enforced by the port server for every port it serves).
-  // Credential decisions are provider-owned (identityCredential): reads, db-free (the caller never sends its transaction). assertCredentialsAllow answers the owner's own 409 IDENTITY_CREDENTIAL_NOT_VALID
-  // with the reasons (an ApiError on the caller). Fail closed: no `soft`, an unreachable provider is a typed 503 and the caller must not let a surgery proceed. Callers allow-list: marketplace.
-  providerCredentials: { zone: 'PROVIDER', read: ['blockingReasonsFor', 'assertCredentialsAllow'], command: [] },
-  // DEFECT-18: the revenue-assurance trace resolves the canonical registry id behind a partner ref (follows merges). One db-free read of the provider-owned registry; null means nobody mapped it yet.
-  organizationRegistry: { zone: 'PROVIDER', read: ['resolveMapping'], command: [] },
+  // Credential decisions are served by the MARKETPLACE process (IdentityCredential is a PLATFORM/SHARED table written only there today; DEFECT-22 under DEFECT-10 decides the final owner): reads, db-free (the caller never sends its transaction). assertCredentialsAllow answers the owner's own 409 IDENTITY_CREDENTIAL_NOT_VALID
+  // with the reasons (an ApiError on the caller). Fail closed: no `soft`, an unreachable marketplace is a typed 503 and the caller (the provider) denies and must not let a surgery proceed. Callers allow-list: provider.
+  providerCredentials: { zone: 'MARKETPLACE', read: ['blockingReasonsFor', 'assertCredentialsAllow'], command: [] },
+  // DEFECT-18: the canonical registry id behind a partner ref (follows merges). One db-free read served by the marketplace process (IdentityMapping is PLATFORM/SHARED, written there); fails closed, typed 503; null means nobody mapped it yet.
+  organizationRegistry: { zone: 'MARKETPLACE', read: ['resolveMapping'], command: [] },
   // Pay money command: the unspent rest of an expired REFUND_CREDIT lot goes back to the ORIGINAL payment method exactly once. Business key = lot + source refund + amount (a replay returns the first
   // answer; the owner method is itself idempotent per lot and amount). Strict, fail closed: an unreachable provider is a typed 503 and the marketplace outbox retries with backoff, never dropping the row.
   // The marketplace keeps the durable outbox row; its handler is a thin caller of this command and runs no Pay logic. Callers allow-list: marketplace.
