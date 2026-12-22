@@ -27,7 +27,7 @@ export interface PortCallContext { port: PortName; op: string; idempotencyKey?: 
 
 /** The callee refused or failed in a way the caller must not retry blindly (4xx other than 409/429). */
 export class PortError extends Error {
-  constructor(public readonly status: number, public readonly code: string, message?: string, public readonly extra?: Record<string, unknown>) { super(message ?? code); }
+  constructor(public readonly status: number, public readonly code: string, message?: string, public readonly extra?: Record<string, unknown>, /** A 5xx the owner raised on purpose as its own domain answer (see DOMAIN_ANSWER_5XX_CODES): definitive, not a transport failure. */ public readonly domain?: boolean) { super(message ?? code); }
 }
 /** Timeout, network error, 5xx/429 or open circuit: the outcome is UNKNOWN or the peer is down. Retry with the same idempotency key. */
 export class PortUnavailableError extends PortError {
@@ -42,14 +42,20 @@ export const portPath = (port: string, op: string) => `${PORT_PATH_PREFIX}/${por
 /** JSON round trip: both adapters hand the callee and the caller the same plain shapes (no Dates, classes or undefined slipping through in process only). */
 export const wire = <T>(v: T): T => (v === undefined ? (undefined as T) : (JSON.parse(JSON.stringify(v)) as T));
 
+/**
+ * 5xx answers that are the owner's own definitive domain answer, not a transport failure (a domain command that cannot run because ITS dependency is missing keeps its code and status
+ * across the port, exactly as in one process). Every other 5xx stays an unknown outcome: retried with the same key, counted against the breaker, answered 503 OWNER_PORT_UNAVAILABLE.
+ */
+export const DOMAIN_ANSWER_5XX_CODES: readonly string[] = ['DOMAIN_COMMAND_UNAVAILABLE'];
+
 /** A Nest HttpException below 500 raised by a handler (not found, validation, conflict) is a definitive answer: it crosses the port as a PortError with the same status and code. */
 export function toPortError(e: unknown): unknown {
   const he = e as { getStatus?: () => number; getResponse?: () => unknown };
   if (e instanceof PortError || typeof he?.getStatus !== 'function') return e;
   const status = he.getStatus();
-  if (status >= 500) return e;
   const r = he.getResponse?.();
   const code = typeof r === 'object' && r && typeof (r as { code?: unknown }).code === 'string' ? (r as { code: string }).code : `HTTP_${status}`;
+  if (status >= 500) return DOMAIN_ANSWER_5XX_CODES.includes(code) ? new PortError(status, code, undefined, portErrorExtra(r), true) : e;
   return new PortError(status, code, undefined, portErrorExtra(r));
 }
 

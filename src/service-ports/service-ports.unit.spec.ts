@@ -118,6 +118,16 @@ describe('http transport', () => {
     expect(verifyPortRequest({ headers: h, method: 'POST', path: '/api/v1/internal/ports/booking/hold', body: calls[2].init.body as string, secrets: [SECRET] }).ok).toBe(true);
     expect(bodyHash(calls[2].init.body as string)).toHaveLength(64);
   });
+  it('the owner\'s own 503 domain answer (DOMAIN_COMMAND_UNAVAILABLE) is definitive: kept with its code, status and fields, no retry; any other 503 is still retried as an unknown outcome', async () => {
+    const f = jest.fn(async () => ok({ code: 'DOMAIN_COMMAND_UNAVAILABLE', extra: { faked: false, message: 'plans door missing' }, domain: true }, 503));
+    const t = new HttpPortTransport({ env, fetchImpl: f as never, sleep: noSleep, breakerThreshold: 1 });
+    await expect(t.call(PORT_DEFS.booking, 'hold', {}, 'k')).rejects.toMatchObject({ status: 503, code: 'DOMAIN_COMMAND_UNAVAILABLE', domain: true, extra: { faked: false } });
+    expect(f).toHaveBeenCalledTimes(1);
+    await expect(t.call(PORT_DEFS.booking, 'hold', {}, 'k')).rejects.toMatchObject({ code: 'DOMAIN_COMMAND_UNAVAILABLE' }); // the breaker never opened on a domain answer
+    const g = jest.fn(async () => ok({ code: 'DOMAIN_COMMAND_UNAVAILABLE' }, 503)); // no domain marker (not from a port server): still a transport failure
+    await expect(new HttpPortTransport({ env, fetchImpl: g as never, sleep: noSleep, retries: 1 }).call(PORT_DEFS.booking, 'hold', {}, 'k')).rejects.toMatchObject({ code: 'PORT_5XX' });
+    expect(g.mock.calls.length).toBeGreaterThan(1);
+  });
   it('a 4xx is definitive: no retry, not counted against the breaker', async () => {
     const f = jest.fn(async () => ok({ code: 'SLOT_TAKEN' }, 409));
     const t = new HttpPortTransport({ env, fetchImpl: f as never, sleep: noSleep, breakerThreshold: 1 });

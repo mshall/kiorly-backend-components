@@ -39,7 +39,7 @@ export class PortServerController {
       res.setHeader('x-idempotent-replay', r.replayed ? 'true' : 'false');
       return send(200, { result: wire(r.body) });
     } catch (e) {
-      if (e instanceof PortError) return send(e.status, e.extra ? { code: e.code, extra: e.extra } : { code: e.code });
+      if (e instanceof PortError) return send(e.status, { code: e.code, ...(e.extra ? { extra: e.extra } : {}), ...(e.domain ? { domain: true } : {}) });
       return send(500, { code: 'PORT_HANDLER_FAILED' }); // detail stays in the callee log, never on the wire
     }
   }
