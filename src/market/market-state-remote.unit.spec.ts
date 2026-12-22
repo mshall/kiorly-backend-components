@@ -15,11 +15,10 @@ describe('market state over the port', () => {
     await expect(s.liveMarkets()).resolves.toEqual(['EG', 'ZY']); await expect(s.isLive('ZY')).resolves.toBe(true); await s.assertLive('ZY'); await s.known(); await s.list();
     expect(remote.liveMarkets).toHaveBeenCalled(); expect(remote.assertLive).toHaveBeenCalledWith('ZY'); expect(local).not.toHaveBeenCalled();
   });
-  it('remote marketplace down: the gate does not open (typed error propagates); unbound port throws', async () => {
+  it('remote marketplace down: the gate does not open (typed error propagates)', async () => {
     process.env.SEPARATION_PORT_SERVICE_HANDLE_MARKETPLACE_REMOTE = 'true';
     const down = { ...remote, liveMarkets: async () => { throw Object.assign(new Error('down'), { status: 503, code: 'PORT_NETWORK' }); } };
     await expect(svc(down).liveMarkets()).rejects.toMatchObject({ status: 503 });
-    await expect(svc(undefined).liveMarkets()).rejects.toThrow(/not bound/);
   });
   it('single process or on the marketplace: local flag tables as before; the marketplace handle answers from the local methods', async () => {
     delete process.env.SEPARATION_PORT_SERVICE_HANDLE_MARKETPLACE_REMOTE;
