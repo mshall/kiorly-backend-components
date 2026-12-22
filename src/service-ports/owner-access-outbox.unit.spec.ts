@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
-import { ConflictException, Logger } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
+import { ApiError } from '../common/errors';
 import { PROVIDER_OWNED_ACCESS } from '../common/ports/owner-reads.port';
 import { HttpPortTransport } from './http-port-transport';
 import { MemoryPortStateStore } from './port-state-store';
@@ -423,7 +424,7 @@ describe('DS-5f durable owner-access intent outbox: intents survive a crash, the
     expect(intents.rows.size).toBe(0);
   });
 
-  it('a second remote write rejected by the owner (409) compensates the first durable write and rethrows the typed ConflictException; the failed create needs no inverse', async () => {
+  it('a second remote write rejected by the owner (409) compensates the first durable write and rethrows the typed ApiError 409; the failed create needs no inverse', async () => {
     seed('labOrder', 'lo1', { status: 'ISSUED', supersededBy: null });
     failures.push({ delegate: 'labOrder', op: 'create', error: Object.assign(new Error('unique'), { code: 'P2002' }) });
     const { prisma } = transactionPrisma(intents);
@@ -431,7 +432,7 @@ describe('DS-5f durable owner-access intent outbox: intents survive a crash, the
       await access.labOrder(t).update({ where: { id: 'lo1' }, data: { status: 'SUPERSEDED', supersededBy: 'x' } });
       return access.labOrder(t).create({ data: { id: 'lo2', status: 'ISSUED' } });
     }).catch((x) => x as Error);
-    expect(e).toBeInstanceOf(ConflictException);
+    expect(e).toBeInstanceOf(ApiError); expect((e as ApiError).getStatus()).toBe(409);
     expect(stores.labOrder.get('lo1')).toMatchObject({ status: 'ISSUED', supersededBy: null });
     expect(stores.labOrder.has('lo2')).toBe(false);
     const rows = [...intents.rows.values()].sort((a, b) => a.seq - b.seq);

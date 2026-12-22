@@ -1,5 +1,6 @@
 import { ForbiddenException, HttpException } from '@nestjs/common';
-import { PortError, portErrorExtra, toPortError } from './port-contract';
+import { PortError, PortUnavailableError, portErrorExtra, toPortError } from './port-contract';
+import { ApiError } from '../common/errors';
 import { ownerPortHttpError } from './owner-port-clients';
 
 describe('the owner 4xx body crosses a port with its client-facing fields (launch gate parity)', () => {
@@ -28,5 +29,13 @@ describe('the owner 4xx body crosses a port with its client-facing fields (launc
     expect(he.getStatus()).toBe(503); expect(he.getResponse()).toMatchObject({ code: 'DOMAIN_COMMAND_UNAVAILABLE', faked: false });
     const other = new HttpException({ code: 'SOMETHING_ELSE', message: 'x' }, 503);
     expect(toPortError(other)).toBe(other);
+  });
+
+  it('a remote owner failure is an ApiError (the class every caller already catches) with the owner code, status and fields; an unreachable owner is an ApiError 503', () => {
+    const e = ownerPortHttpError(new PortError(409, 'SLOT_TAKEN', undefined, { reason: 'x' }), 'p') as ApiError;
+    expect(e).toBeInstanceOf(ApiError); expect(e.getStatus()).toBe(409); expect(e.code).toBe('SLOT_TAKEN'); expect(e.getResponse()).toMatchObject({ code: 'SLOT_TAKEN', reason: 'x' });
+    const nf = ownerPortHttpError(new PortError(404, 'RECORD_NOT_FOUND'), 'p') as ApiError; expect([nf instanceof ApiError, nf.getStatus(), nf.code]).toEqual([true, 404, 'RECORD_NOT_FOUND']);
+    const down = ownerPortHttpError(new PortUnavailableError('PORT_NETWORK'), 'p') as ApiError;
+    expect([down instanceof ApiError, down.getStatus(), down.code]).toEqual([true, 503, 'OWNER_PORT_UNAVAILABLE']);
   });
 });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictException, HttpException, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { HttpException, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { ApiError } from '../common/errors';
 import { READ_OPS, type BookingEventReads, type BookingIntentReads, type BookingIntentTxPort, type MarketplaceOwnedAccess, type MarketplaceOwnedReads, type ProviderDirectoryReads, type ProviderIndexWritePort, type ProviderOwnedAccess, type ProviderOwnedReads } from '../common/ports/owner-reads.port';
 import type { ZoneReadCatalogue, ZoneReadModel } from '../prisma/zone-reads';
 import { HttpPortTransport } from './http-port-transport';
@@ -14,11 +15,15 @@ const log = new Logger('OwnerPortRemote');
 
 /** Maps a port failure to the typed HTTP exception the caller's code already handles. An unreachable peer is ALWAYS an error (503), never an empty result. */
 export function ownerPortHttpError(e: unknown, port: string): unknown {
-  if (e instanceof PortUnavailableError) return new ServiceUnavailableException({ code: 'OWNER_PORT_UNAVAILABLE', port, reason: e.code, message: `the owning service did not answer (${port}): ${e.code}` });
+  // ApiError (an HttpException with `.code`) on purpose: the marketplace and provider code that already handled the owner's error in one process catches `instanceof ApiError` and reads `.code`,
+  // so the same failure over the wire must be the same class, status and body fields (a plain HttpException slipped past those catches and surfaced as an unrelated fallback).
+  if (e instanceof PortUnavailableError) return new ApiError(503, 'OWNER_PORT_UNAVAILABLE', `the owning service did not answer (${port}): ${e.code}`, { port, reason: e.code });
   if (e instanceof PortError) {
-    if (e.status === 404 && e.code === 'RECORD_NOT_FOUND') return new NotFoundException({ code: e.code });
-    if (e.status === 409) return new ConflictException({ ...e.extra, code: e.code });
-    return new HttpException({ ...e.extra, code: e.code, port }, e.status); // the owner's own client-facing fields, never overriding code/port
+    const { code: _c, port: _p, message: m, ...fields } = (e.extra ?? {}) as Record<string, unknown>; // the owner's own client-facing fields; they never override code, port or status
+    const message = typeof m === 'string' ? m : e.message || e.code;
+    if (e.status === 404 && e.code === 'RECORD_NOT_FOUND') return new ApiError(404, e.code, e.code);
+    if (e.status === 409) return new ApiError(409, e.code, message, fields);
+    return new ApiError(e.status, e.code, message, { ...fields, port });
   }
   return e;
 }
