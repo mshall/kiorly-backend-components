@@ -89,12 +89,12 @@ describe('marketplace-owned handles over the signed port', () => {
     await expect((remoteServiceHandle(down, 'providerCredentials') as { assertCredentialsAllow(q: unknown, at: Date): Promise<unknown> }).assertCredentialsAllow({}, new Date())).rejects.toMatchObject({ status: 503 });
   });
 
-  it('organizationRegistry (DEFECT-18): resolveMapping is a db-free marketplace-served read and fails closed when the marketplace is down', async () => {
+  it('organizationRegistry (DEFECT-18): resolveMapping is a db-free provider-served read (registry records are provider-owned) and fails closed when the provider is down', async () => {
     const calls: Array<{ port: string; op: string; input: any }> = [];
     const up = { call: async (port: string, op: string, input: any) => { calls.push({ port, op, input }); return 'canon_1'; } } as unknown as OwnerPortRemote;
     const h = remoteServiceHandle(up, 'organizationRegistry') as { resolveMapping(t: string, p: string, l: string): Promise<unknown> };
     await expect(h.resolveMapping('FACILITY', 'SURGICAL_CARE', 'fac_9')).resolves.toBe('canon_1');
-    expect(calls[0]).toMatchObject({ port: 'service-handle-marketplace', op: 'read', input: { key: 'organizationRegistry', method: 'resolveMapping' } });
+    expect(calls[0]).toMatchObject({ port: 'service-handle-provider', op: 'read', input: { key: 'organizationRegistry', method: 'resolveMapping' } });
     expect(typeof (SVC as Record<string, unknown>).organizationRegistry).toBe('symbol');
     const down = { call: async () => { throw new PortError(503, 'PORT_NETWORK'); } } as unknown as OwnerPortRemote;
     await expect((remoteServiceHandle(down, 'organizationRegistry') as { resolveMapping(t: string, p: string, l: string): Promise<unknown> }).resolveMapping('FACILITY', 'P', 'x')).rejects.toMatchObject({ status: 503 });
