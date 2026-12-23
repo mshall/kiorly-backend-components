@@ -54,6 +54,29 @@ jobs:
       - uses: ./.github/actions/prepare
         with: { libs-key: "${{ hashFiles('libs.lock.json', 'moved.json') }}" }
       - run: npm run test:unit
+  # AH-C5: outbox relay claim/lease + JobLeader tests against REAL PostgreSQL (FOR UPDATE SKIP LOCKED, now(), fencing, heartbeat, fairness).
+  # Each suite creates and drops its own database on OUTBOX_TEST_ADMIN_URL; the product repos own the lease-column migration, so the suite adds
+  # the three nullable columns itself on its private database (and tests the old-schema path in a database without them).
+  outbox-db:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: postgres }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        with: { libs-key: "${{ hashFiles('libs.lock.json', 'moved.json') }}" }
+      - run: npm run test:outbox-db
+        env:
+          OUTBOX_TEST_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+
   # Build, pack, install the tarball into two scratch consumers with different schemas, boot Nest, prove one copy at runtime.
   pack-and-boot-proof:
     needs: changes
@@ -101,7 +124,7 @@ jobs:
   ci-required:
     name: ci-required
     if: always()
-    needs: [changes, tree-gate, typecheck, unit, pack-and-boot-proof, consumer-guard, package-guards, gitleaks]
+    needs: [changes, tree-gate, typecheck, unit, outbox-db, pack-and-boot-proof, consumer-guard, package-guards, gitleaks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

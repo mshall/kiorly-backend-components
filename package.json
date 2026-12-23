@@ -54,6 +54,7 @@
     "test:tools": "node --test tools/",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects unit",
+    "test:outbox-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects outbox-db --runInBand",
     "pack:vendor": "node tools/pack-vendor.mjs",
     "setup": "node tools/dev-setup.mjs"
   },
