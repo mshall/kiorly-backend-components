@@ -2,7 +2,8 @@
 // AH-D1 runtime cycle gate. Builds the module-level (first directory under src/) RUNTIME import graph, finds cycles
 // (strongly connected components with more than one module) and compares them with tools/cycle-baseline.json.
 // Ratchet: a new cycle, a module joining a cycle, or a new import edge inside a cycle FAILS. Removing cycles or edges PASSES
-// (then run `node tools/cycle-gate.mjs --update` to shrink the baseline; --update refuses to grow it).
+// (then run `node tools/cycle-gate.mjs --update` to shrink the baseline). The baseline carries `maxEver` {modules, edges}: --update can only lower it and the
+// gate fails when the baseline's own cycle exceeds it, so raising the baseline JSON by hand fails unless maxEver is raised in the same diff (visible in review).
 // Ignored: spec files, `import type`, `export type`, and imports whose specifiers are all `type`-prefixed (erased at emit, isolatedModules).
 // Limit (CODE-READ): a plain `import { X }` used only as a type is elided by tsc but counted here as a runtime edge (regex, no type checker, zero dependencies).
 import fs from 'node:fs';
@@ -95,9 +96,23 @@ export function snapshot(g) {
   return { sccs, edges: edges.sort() };
 }
 
+/** maxEver only moves down: min of the previous maxEver (when present) and the measured snapshot. */
+export function withMaxEver(cur, prev) {
+  const modules = Math.max(0, ...cur.sccs.map((c) => c.length)), edges = cur.edges.length;
+  const old = prev?.maxEver;
+  return { ...cur, maxEver: { modules: Math.min(modules, old?.modules ?? Infinity), edges: Math.min(edges, old?.edges ?? Infinity) } };
+}
+
 /** Violations of the ratchet; empty list = pass. `improvements` lists what shrank. */
 export function compare(cur, base) {
   const violations = [], improvements = [];
+  const me = base.maxEver;
+  if (!me || !Number.isInteger(me.modules) || !Number.isInteger(me.edges)) violations.push('baseline has no maxEver {modules, edges}: generate it with --update (it can only be lowered)');
+  else {
+    const size = Math.max(0, ...base.sccs.map((c) => c.length));
+    if (size > me.modules) violations.push(`baseline raised: largest cycle ${size} > maxEver.modules ${me.modules}`);
+    if (base.edges.length > me.edges) violations.push(`baseline raised: ${base.edges.length} cyclic edges > maxEver.edges ${me.edges}`);
+  }
   const baseSccs = base.sccs.map((c) => new Set(c));
   for (const c of cur.sccs) {
     if (!baseSccs.some((b) => c.every((m) => b.has(m)))) {
@@ -120,14 +135,14 @@ function main(argv) {
   const cur = snapshot(buildGraph(src));
   const sizes = cur.sccs.map((c) => c.length).join(', ') || 'none';
   console.log(`cycle-gate: ${cur.sccs.length} cycle(s), sizes: ${sizes}, ${cur.edges.length} edge(s) inside cycles`);
-  if (argv.includes('--init')) { fs.writeFileSync(basePath, JSON.stringify(cur, null, 2) + '\n'); console.log(`cycle-gate: wrote ${basePath}`); return 0; }
+  if (argv.includes('--init')) { fs.writeFileSync(basePath, JSON.stringify(withMaxEver(cur, fs.existsSync(basePath) ? JSON.parse(fs.readFileSync(basePath, 'utf8')) : undefined), null, 2) + '\n'); console.log(`cycle-gate: wrote ${basePath}`); return 0; }
   if (!fs.existsSync(basePath)) { console.error(`cycle-gate: FAIL baseline missing: ${basePath}`); return 1; }
   const base = JSON.parse(fs.readFileSync(basePath, 'utf8'));
   const { violations, improvements } = compare(cur, base);
   if (violations.length) { for (const v of violations) console.error(`  ${v}`); console.error(`cycle-gate: FAIL (${violations.length}). Break the new import; the baseline never grows.`); return 1; }
   if (improvements.length) {
     console.log(`cycle-gate: ${improvements.length} improvement(s) vs baseline:`); for (const i of improvements.slice(0, 20)) console.log(`  ${i}`);
-    if (argv.includes('--update')) { fs.writeFileSync(basePath, JSON.stringify(cur, null, 2) + '\n'); console.log('cycle-gate: baseline shrunk'); }
+    if (argv.includes('--update')) { fs.writeFileSync(basePath, JSON.stringify(withMaxEver(cur, base), null, 2) + '\n'); console.log('cycle-gate: baseline shrunk'); }
     else console.log('cycle-gate: run `node tools/cycle-gate.mjs --update` and commit the smaller baseline');
   }
   console.log('cycle-gate: OK');

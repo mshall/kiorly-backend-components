@@ -1,4 +1,4 @@
-import { DEFAULT_MARKET } from '../market/market-core-public';
+import { DEFAULT_MARKET } from './market-registry';
 import { FLAGS } from '@kiorly/contracts';
 
 /**
