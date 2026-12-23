@@ -61,3 +61,10 @@ export {
 } from './finance-scopes';
 
 export type { FinanceAccess, FinanceGrant, FinanceScope } from './finance-scopes';
+
+// Control Center helpers consumed by ops through this facade (no deep ops -> auth imports).
+export * from './control-center-enablement';
+export * from './control-center-jit';
+export * from './control-center-p12-core';
+export { isControlCenterKillSwitchPath } from './control-center-kill-switch-path';
+export { allowedMarketsForAssignmentsEnv } from './control-center-markets-env';
