@@ -86,7 +86,9 @@ const shapes = new WeakMap<Map<string, SnapshotFlag>, FlagSnapshotShape>();
 export function evaluateFlag(flags: Map<string, SnapshotFlag>, key: string, ctx: EvalContext = {}): EvalResult {
   let shape = shapes.get(flags);
   if (!shape) {
-    shape = { product: 'kiorly', version: 0, generatedAt: new Date(0).toISOString(), flags: [...flags.values()] as FlagSnapshotShape['flags'] };
+    // AH-B8: a per-flag `expiresAt` is stripped before the contracts evaluator sees the shape. An OFF override is lifted only by the
+    // authoritative sweep (a new snapshot version), never by the evaluating process's own clock; `load()` already drops expired rows.
+    shape = { product: 'kiorly', version: 0, generatedAt: new Date(0).toISOString(), flags: [...flags.values()].map(({ expiresAt: _expiresAt, ...rest }) => rest) as FlagSnapshotShape['flags'] };
     shapes.set(flags, shape);
   }
   // `entitled` is forwarded to the contracts rule 4: an unentitled plan stays OFF whatever any scope says.
