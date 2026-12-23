@@ -34,6 +34,14 @@
       "types": "./dist/test-kit/index.d.ts",
       "default": "./dist/test-kit/index.js"
     },
+    "./test-kit/pay-fixtures": {
+      "types": "./dist/test-kit/pay-fixtures/index.d.ts",
+      "default": "./dist/test-kit/pay-fixtures/index.js"
+    },
+    "./test-kit/fake-passport-mapr-reader": {
+      "types": "./dist/test-kit/fake-passport-mapr-reader.d.ts",
+      "default": "./dist/test-kit/fake-passport-mapr-reader.js"
+    },
     "./*": {
       "types": "./dist/*.d.ts",
       "default": "./dist/*.js"
