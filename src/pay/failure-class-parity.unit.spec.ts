@@ -9,8 +9,8 @@ import { PspCircuitOpenError } from './psp-breaker';
 const codes = ['RATE_LIMITED', 'UNAUTHORIZED', 'INVALID_REQUEST', 'REJECTED', 'TIMEOUT', 'NETWORK', 'PROVIDER_UNAVAILABLE', 'BAD_RESPONSE', 'SOMETHING_NEW'];
 const samples: Array<[string, unknown]> = [
   ...codes.map((c): [string, unknown] => [`ProviderError ${c}`, new ProviderError(c as never, true)]),
-  ['circuit open', new PspCircuitOpenError('acct')],
-  ['real mode not approved', new RealModeNotApprovedError('acct')],
+  ['circuit open', new PspCircuitOpenError('acct', 1000)],
+  ['real mode not approved', new RealModeNotApprovedError('acct', 'x')],
   ...[404, 429, 503, 400, 402, 403, 409, 422, 500, 502].map((st): [string, unknown] => [`HTTP ${st}`, new HttpException({ code: `H${st}` }, st)]),
   ['plain Error', new Error('boom')], ['string', 'x'], ['null', null],
 ];
