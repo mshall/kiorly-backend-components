@@ -245,6 +245,23 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
     zone: 'PROVIDER', read: [], command: ['refundCreditExpired'],
     wire: { refundCreditExpired: ([p]) => { const x = (p ?? {}) as { lotId?: unknown; refundId?: unknown; amountMinor?: unknown }; if (typeof x.lotId !== 'string' || !x.lotId || typeof x.amountMinor !== 'number') throw new Error('payRefundCredit.refundCreditExpired needs lotId and amountMinor'); return { args: [p], businessKey: `refund-credit-expired:${x.lotId}:${typeof x.refundId === 'string' ? x.refundId : 'none'}:${x.amountMinor}` }; } },
   },
+  // DEFECT-24: Pay is provider-owned, so a revenue-assurance fee payment is created, read, posted and reversed there (one owner for fake-checkout, intents, webhooks, receipts and refunds). The marketplace keeps the fee state.
+  // Only SURGICAL_FEE order intents can be opened here (the handle is not a general payment API). Keys come from the business object, so a retry from any process replays: checkout per (fee, amount, already collected),
+  // ledger post per (fee, payment), reversal per original ledger key. getIntent is a db-free read. Strict, fail closed: an unreachable provider is a typed 503, no payment is created on the marketplace database.
+  payOrder: {
+    zone: 'PROVIDER', read: ['getIntent'], command: ['createOrderIntent', 'postFeeReceived', 'reverseFeeLedger'],
+    wire: {
+      createOrderIntent: ([i]) => { const x = (i ?? {}) as { orderRef?: unknown; amountMinor?: unknown; collectedMinor?: unknown }; if (typeof x.orderRef !== 'string' || !x.orderRef || typeof x.amountMinor !== 'number') throw new Error('payOrder.createOrderIntent needs orderRef and amountMinor'); return { args: [i], businessKey: `ra-fee-checkout:${x.orderRef}:${x.amountMinor}:${typeof x.collectedMinor === 'number' ? x.collectedMinor : 0}` }; },
+      postFeeReceived: ([i]) => { const x = (i ?? {}) as { feeId?: unknown; paymentId?: unknown }; if (typeof x.feeId !== 'string' || typeof x.paymentId !== 'string' || !x.feeId || !x.paymentId) throw new Error('payOrder.postFeeReceived needs feeId and paymentId'); return { args: [i], businessKey: `ra-fee:${x.feeId}:${x.paymentId}` }; },
+      reverseFeeLedger: ([i]) => { const x = (i ?? {}) as { ledgerKey?: unknown }; if (typeof x.ledgerKey !== 'string' || !x.ledgerKey) throw new Error('payOrder.reverseFeeLedger needs ledgerKey'); return { args: [i], businessKey: `ra-fee-reverse:${x.ledgerKey}` }; },
+    },
+  },
+  // DEFECT-24: the provider (Pay owner) tells the marketplace that a SURGICAL_FEE payment was captured. The marketplace applies it to the fee (idempotent per payment) and answers whether the money was applied;
+  // only then does the provider post the fee legs. Strict, fail closed: an unreachable marketplace is a typed 503 and the provider's durable pay.order_captured row is retried, never dropped.
+  raFeeCapture: {
+    zone: 'MARKETPLACE', read: [], command: ['onCaptured'],
+    wire: { onCaptured: ([i]) => { const x = (i ?? {}) as { paymentId?: unknown }; if (typeof x.paymentId !== 'string' || !x.paymentId) throw new Error('raFeeCapture.onCaptured needs paymentId'); return { args: [i], businessKey: `ra-fee-captured:${x.paymentId}` }; } },
+  },
   // The surgeon's time is provider-owned: a facility hold on the marketplace reserves, extends or releases it through this handle. reserve answers PRACTITIONER_NOT_AVAILABLE (409) on a clash and is
   // keyed per hold and confirmation state, so a retry converges; extend is keyed per target time; release is naturally idempotent (it cancels what is active), keyed per call so a later hold/release cycle runs again.
   surgicalSchedule: {

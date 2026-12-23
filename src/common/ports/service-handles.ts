@@ -48,6 +48,10 @@ export const SVC = {
   organizationRegistry: Symbol('SVC_ORGANIZATION_REGISTRY'),
   /** Pay is provider-owned: the marketplace outbox row pay.refund_credit_expired is delivered to the provider by this keyed command instead of running Pay logic on the marketplace database. */
   payRefundCredit: Symbol('SVC_PAY_REFUND_CREDIT'),
+  /** Pay is provider-owned (DEFECT-24): the marketplace opens a revenue-assurance fee checkout, reads the payment and asks for the fee ledger legs through this handle, so the payment lives where Pay routes every follow-up call. */
+  payOrder: Symbol('SVC_PAY_ORDER'),
+  /** The marketplace owns the revenue-assurance fee state: the provider (Pay owner) reports a captured SURGICAL_FEE payment here and posts the fee ledger legs once the marketplace applied it. */
+  raFeeCapture: Symbol('SVC_RA_FEE_CAPTURE'),
   /** Live-market state (market.<cc>.live flag definitions, values and gate evidence) is written by the marketplace (wizard publish, super admin); the provider reads it over the signed port, fail closed. */
   marketState: Symbol('SVC_MARKET_STATE'),
   /** Review-integrity check (nobody reviews themselves, their facility or their agency): the provider reads the practitioner links, affiliations and relationships, so it serves the check; the marketplace feedback service asks it. */
