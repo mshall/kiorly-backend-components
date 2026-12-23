@@ -75,11 +75,16 @@ test('CLI: exits 1 when a cycle is added to a copy of the real tree, 0 on the un
   fs.writeFileSync(path.join(copy, 'zz-new-b/b.ts'), `import { a } from '../zz-new-a/a';\nexport const b = a;\n`);
   const bad = run(); assert.equal(bad.status, 1); assert.match(bad.stderr, /new cycle: zz-new-a <-> zz-new-b/);
   fs.rmSync(path.join(copy, 'zz-new-a'), { recursive: true }); fs.rmSync(path.join(copy, 'zz-new-b'), { recursive: true });
-  // growth: an extra module joins the 21-module cycle (outbox <-> messaging style edge pair)
-  fs.mkdirSync(path.join(copy, 'zz-join'));
-  fs.writeFileSync(path.join(copy, 'zz-join/j.ts'), `import { cfg } from '../common/config';\nexport const j = cfg;\n`);
-  fs.appendFileSync(path.join(copy, 'common/config.ts'), `\nimport { j } from '../zz-join/j';\nexport const jj = j;\n`);
-  const grown = run(); assert.equal(grown.status, 1); assert.match(grown.stderr, /cycle grew: zz-join joined a baseline cycle/);
+  // growth: an extra module joins an existing baseline cycle (taken from the committed baseline, so the test follows the ratchet; skipped once the graph is acyclic)
+  const baseSccs = JSON.parse(fs.readFileSync(REAL_BASE, 'utf8')).sccs;
+  if (baseSccs.length) {
+    const m = [...baseSccs].sort((a, b) => b.length - a.length)[0][0];
+    const file = fs.readdirSync(path.join(copy, m)).find((n) => /\.ts$/.test(n) && !/\.(spec|test|d)\.ts$/.test(n));
+    fs.mkdirSync(path.join(copy, 'zz-join'));
+    fs.writeFileSync(path.join(copy, 'zz-join/j.ts'), `import * as x from '../${m}/${file.replace(/\.ts$/, '')}';\nexport const j = x;\n`);
+    fs.appendFileSync(path.join(copy, m, file), `\nimport { j as zzj } from '../zz-join/j';\nexport const zzjj = zzj;\n`);
+    const grown = run(); assert.equal(grown.status, 1); assert.match(grown.stderr, /cycle grew: zz-join joined a baseline cycle/);
+  }
 });
 
 test('NEGATIVE: raising the baseline JSON above maxEver fails; a missing maxEver fails', () => {

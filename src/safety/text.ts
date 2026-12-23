@@ -1,4 +1,4 @@
-import { foldLatin, unifyHyphens } from '../common/latin-fold';
+import { foldLatin, unifyHyphens } from './latin-fold';
 
 /**
  * Normalise Arabic, English, French and Spanish free text for keyword matching.
