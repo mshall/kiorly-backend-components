@@ -82,10 +82,10 @@ test('CLI: exits 1 when a cycle is added to a copy of the real tree, 0 on the un
   const grown = run(); assert.equal(grown.status, 1); assert.match(grown.stderr, /cycle grew: zz-join joined a baseline cycle/);
 });
 
-test('BASELINE: committed baseline equals the real tree today (one cycle of 21 modules) and stays in step', () => {
+test('BASELINE: committed baseline is at most the original 21-module cycle (ceiling only moves down) and stays in step with the tree', () => {
   const base = JSON.parse(fs.readFileSync(REAL_BASE, 'utf8'));
   assert.equal(base.sccs.length, 1);
-  assert.equal(base.sccs[0].length, 21);
+  assert.ok(base.sccs[0].length <= 21, `baseline cycle grew beyond 21 modules: ${base.sccs[0].length}`);
   const cur = snapshot(buildGraph(REAL_SRC));
   assert.deepEqual(compare(cur, base).violations, []);
 });

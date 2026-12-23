@@ -26,11 +26,11 @@ import {
   requiresPrivilegedSessionCheck,
 } from './privileged-access';
 import { PrismaService } from '../prisma/prisma.service';
-import {
-  allowedMarketsForAssignmentsEnv, assertMarketAllowed,
-  controlCenterEnabled, deploymentSupportedMarkets, isControlCenterKillSwitchPath, jitActiveGrantQuery,
-  resolveActiveJitRoles, shouldEnforceCountryScope,
-} from '../ops/ops-public';
+import { allowedMarketsForAssignmentsEnv } from './control-center-markets-env';
+import { assertMarketAllowed, deploymentSupportedMarkets, shouldEnforceCountryScope } from './control-center-p12-core';
+import { controlCenterEnabled } from './control-center-enablement';
+import { isControlCenterKillSwitchPath } from './control-center-kill-switch-path';
+import { jitActiveGrantQuery, resolveActiveJitRoles } from './control-center-jit';
 import {
   assignmentFromJitScope, effectiveRolesForClaimState, isFailClosedClaimState, resolveRoleAssignmentsDetailed,
   type RoleAssignment,

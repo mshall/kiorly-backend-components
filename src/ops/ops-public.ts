@@ -178,21 +178,6 @@ export {
 } from '../auth/auth-public';
 export type { RoleAssignment, AssignmentEvalContext } from '../auth/auth-public';
 
-import { allowedMarketsForAssignments as assignmentMarkets } from '../auth/assignments-public';
-import type { RoleAssignment } from '../auth/assignments-public';
-import { deploymentSupportedMarkets } from './control-center-p12';
-
-/** Env-aware wrapper: intersects assignment markets with CONTROL_CENTER_MARKETS. */
-export function allowedMarketsForAssignmentsEnv(
-  assignments: readonly RoleAssignment[],
-  opts: { product?: string; vertical?: string | null; env?: NodeJS.ProcessEnv; now?: Date } = {},
-): string[] {
-  return assignmentMarkets(assignments, {
-    product: opts.product,
-    vertical: opts.vertical,
-    deploymentMarkets: deploymentSupportedMarkets(opts.env),
-    now: opts.now,
-  });
-}
+export { allowedMarketsForAssignmentsEnv } from '../auth/control-center-markets-env';
 export { ControlCenterEmergencyModule } from './control-center-emergency.module';
 export { CONTROL_CENTER_EMERGENCY_GATES, CONTROL_CENTER_EMERGENCY_UNGATED, type EmergencyGate } from './control-center-emergency-gates';
