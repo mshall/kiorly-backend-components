@@ -1,3 +1,4 @@
+import { failoverPolicyProblems } from './pay-failover-gate';
 import {
   WALLET_BRANDS, CAPABILITIES, CAPABILITY_LAYERS, CURRENCY_DIGITS, ENVIRONMENTS, LIFECYCLE_STATES, LIFECYCLE_TRANSITIONS, METHOD_FAMILIES, OPERATING_MODELS, ROUTING_STRATEGIES, SCOPE_DIMENSIONS,
   type Capability, type LifecycleState, type Merchant, type MerchantSelectionRule, type MethodFamily, type PayControlPlaneDoc, type PaymentContext, type ProviderAccount, type Scope, type ScopeDimension,
@@ -122,6 +123,7 @@ export function validateControlPlane(raw: unknown): string[] {
     if (m.isDefault === true) { const k = `${m.tenantRef}|${m.product}`; if (defaults.has(k)) e.push(`/merchants/${i}/isDefault: merchant ${d.merchants[defaults.get(k)!].id} is already the default for this organisation and product`); else defaults.set(k, i); }
     if (m.displayName !== undefined && !(isObj(m.displayName) && [m.displayName.en, m.displayName.ar].every((x) => typeof x === 'string' && x.trim().length > 0 && x.length <= 80))) e.push(`/merchants/${i}/displayName needs en and ar (1-80 characters)`);
   });
+  e.push(...failoverPolicyProblems(d.failoverPolicy, d.providerAccounts.map((a) => a.id)));
   if (d.merchantSelection !== undefined && !Array.isArray(d.merchantSelection)) e.push('/merchantSelection must be an array');
   arr(d.merchantSelection).forEach((r0, i) => {
     const r = r0 as MerchantSelectionRule; const p = `/merchantSelection/${i}`;

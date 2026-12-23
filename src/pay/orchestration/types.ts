@@ -148,6 +148,8 @@ export interface PayControlPlaneDoc {
   productCallbacks?: ProductCallback[];
   /** How a merchant is chosen when an organisation has several for one product (maker-checker like the rest of the document). */
   merchantSelection?: MerchantSelectionRule[];
+  /** Approved failover pairs (W65). Absent = NO failover: a payment whose provider failed before acting fails; it is never sent elsewhere. Maker-checker like the rest of the document. */
+  failoverPolicy?: import('@kiorly/pay-contract').ApprovedFailoverPolicy;
 }
 export interface ProductCallback { product: string; url: string; secretRef: string }
 

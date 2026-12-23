@@ -24,6 +24,7 @@ import { outboundFetch } from '../../common/outbound-http';
 import { paySecretResolver } from '../pay-secrets';
 import { PayControlPlaneService, type InForce } from './pay-control-plane.service';
 import { route, type RouteDecision } from './routing';
+import { failoverTargets, failoverVerdict } from './pay-failover-gate';
 import { lifecycleAllows, CURRENCY_DIGITS, type WalletBrand, type Merchant, type MethodFamily, type PayEnvironment, type PaymentContext, type ProviderOperation } from './types';
 
 /** Who pays for a saved-method operation: a patient by Passport pseudonym, or an organisation (SaaS billing). Neither = the merchant's own organisation. */
@@ -177,7 +178,7 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     const m = this.merchantOf(cp.doc, { product: p.product!, tenantRef: p.clinicId, merchantId: p.merchantId ?? undefined });
     const ctx: PaymentContext = { product: p.product!, tenantRef: p.clinicId, merchantId: m.id, country: o.country ?? m.country, currency: p.currency, amountMinor: p.amountMinor, method: o.method, environment: this.environment(), channel: o.channel, bucketKey: p.id, capability: 'HOSTED_CHECKOUT', ...(o.brand ? { brand: o.brand } : {}) };
     const merchantAccountIds = new Set(m.accounts.filter((a) => a.status === 'ACTIVE' && (!a.methods || a.methods.includes(o.method))).map((a) => a.providerAccountId));
-    const exclude = new Set<string>();
+    const exclude = new Set<string>(); const tried = new Set<string>();
     const suspended = await this.cp.suspendedTargets();
     const blocked = new Map<string, string>();
     for (const a of cp.doc.providerAccounts) { const prov = cp.doc.providers.find((x) => x.id === a.providerId); const r = prov ? adapterFor(prov, a) : { problem: 'PROVIDER_MISSING' }; if ('problem' in r) blocked.set(a.id, r.problem); }
@@ -191,6 +192,10 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
         return this.prisma.paymentIntent.findUniqueOrThrow({ where: { id: p.id } });
       }
       const acct = cp.doc.providerAccounts.find((a) => a.id === d.chosen)!; const prov = cp.doc.providers.find((x) => x.id === acct.providerId)!;
+      if (n > 1) { // the payment-level guard reads the history from the database: an in-flight, UNKNOWN or may-have-charged attempt, or an unapproved pair, stops the move
+        const gv = failoverVerdict(cp.doc.failoverPolicy, await this.prisma.paymentAttempt.findMany({ where: { paymentId: p.id }, orderBy: { seq: 'asc' } }) as never, acct.id, { country: ctx.country, method: o.method });
+        if (gv.kind !== 'ALLOW_NEW_ATTEMPT') { this.log.warn(`failover refused payment=${p.id} to=${acct.id} reason=${gv.reason}`); await this.prisma.paymentIntent.update({ where: { id: p.id }, data: { status: gv.kind === 'RECONCILE' ? 'UNKNOWN' : 'FAILED' } }); return this.prisma.paymentIntent.findUniqueOrThrow({ where: { id: p.id } }); }
+      }
       const seq = (await this.prisma.paymentAttempt.count({ where: { paymentId: p.id } })) + 1;
       const att = await this.prisma.paymentAttempt.create({ data: { id: newId('pat'), paymentId: p.id, seq, operation: 'CREATE_SESSION', providerId: prov.id, providerAccountId: acct.id, adapterVersion: prov.adapterVersion, merchantId: m.id, configVersion: cp.version, routingDecisionId: decisionId, environment: acct.environment, amountMinor: p.amountMinor, currency: p.currency, idempotencyKey: `${p.id}:session:${seq}` } });
       const adapter = (adapterFor(prov, acct) as { adapter: PspAdapter }).adapter;
@@ -224,7 +229,11 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
         }
         await this.prisma.paymentAttempt.update({ where: { id: att.id }, data: { state: 'FAILED', failureClass: v.failureClass, failureCode: v.code, finishedAt: new Date() } });
         if (!v.failoverAllowed) { await this.prisma.paymentIntent.update({ where: { id: p.id }, data: { status: 'FAILED' } }); await this.pay.queueProductEvent(this.prisma, p.id, 'PROCESSING', undefined, v.failureClass); return this.prisma.paymentIntent.findUniqueOrThrow({ where: { id: p.id } }); }
-        exclude.add(acct.id); // nothing happened at this provider: the next eligible account may be tried
+        // W65: nothing happened at this provider, but another one is tried ONLY through an approved failover pair (default: none). Every other account is excluded from routing.
+        tried.add(acct.id);
+        const targets = failoverTargets(cp.doc.failoverPolicy, acct.id, { country: ctx.country, method: o.method }, v.failureClass, [...tried]);
+        if (!targets.length) { await this.prisma.paymentIntent.update({ where: { id: p.id }, data: { status: 'FAILED' } }); await this.pay.queueProductEvent(this.prisma, p.id, 'PROCESSING', undefined, v.failureClass); return this.prisma.paymentIntent.findUniqueOrThrow({ where: { id: p.id } }); }
+        for (const a of cp.doc.providerAccounts) if (!targets.includes(a.id)) exclude.add(a.id);
       }
     }
     await this.prisma.paymentIntent.update({ where: { id: p.id }, data: { status: 'FAILED' } });
