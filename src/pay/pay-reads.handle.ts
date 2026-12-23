@@ -9,13 +9,13 @@ export const PAY_READS_STATUSES = ['CREATED', 'CAPTURED', 'FAILED', 'REFUNDED', 
 
 /** One payment as the marketplace readers need it: ids, amounts, status and dates. No card, PSP or checkout data. */
 export interface PayFact {
-  id: string; sub: string | null; bookingId: string | null; status: string; purpose: string; currency: string;
+  id: string; sub: string | null; bookingId: string | null; clinicId: string | null; status: string; purpose: string; currency: string;
   amountMinor: number; rewardMinor: number; refundedMinor: number; disputeState: string | null; createdAt: string; capturedAt: string | null;
   refunds: Array<{ id: string; paymentId: string; amountMinor: number; status: string; createdAt: string; settledAt: string | null }>;
 }
 
 type Row = {
-  id: string; sub: string | null; bookingId: string | null; status: string; purpose: string; currency: string; amountMinor: number; rewardMinor: number; refundedMinor: number;
+  id: string; sub: string | null; bookingId: string | null; clinicId: string | null; status: string; purpose: string; currency: string; amountMinor: number; rewardMinor: number; refundedMinor: number;
   disputeState: string | null; createdAt: Date; capturedAt: Date | null;
   refunds?: Array<{ id: string; paymentId: string; amountMinor: number; status: string; createdAt: Date; settledAt: Date | null }>;
 };
@@ -86,7 +86,7 @@ export class PayReadsHandle {
 
 function fact(r: Row): PayFact {
   return {
-    id: r.id, sub: r.sub, bookingId: r.bookingId, status: r.status, purpose: r.purpose, currency: r.currency, amountMinor: r.amountMinor, rewardMinor: r.rewardMinor, refundedMinor: r.refundedMinor,
+    id: r.id, sub: r.sub, bookingId: r.bookingId, clinicId: r.clinicId, status: r.status, purpose: r.purpose, currency: r.currency, amountMinor: r.amountMinor, rewardMinor: r.rewardMinor, refundedMinor: r.refundedMinor,
     disputeState: r.disputeState, createdAt: r.createdAt.toISOString(), capturedAt: iso(r.capturedAt),
     refunds: (r.refunds ?? []).map((x) => ({ id: x.id, paymentId: x.paymentId, amountMinor: x.amountMinor, status: x.status, createdAt: x.createdAt.toISOString(), settledAt: iso(x.settledAt) })),
   };
