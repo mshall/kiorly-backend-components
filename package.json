@@ -45,6 +45,10 @@
     "./*": {
       "types": "./dist/*.d.ts",
       "default": "./dist/*.js"
+    },
+    "./test-kit/surgical-registry-fixture": {
+      "types": "./dist/test-kit/surgical-registry-fixture.d.ts",
+      "default": "./dist/test-kit/surgical-registry-fixture.js"
     }
   },
   "files": [
