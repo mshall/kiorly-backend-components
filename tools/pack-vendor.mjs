@@ -26,7 +26,7 @@ try {
   const files = execFileSync('find', [path.join(unpacked, 'package/dist'), '-name', '*.js'], { encoding: 'utf8' }).split('\n').filter(Boolean).length;
   const packed = JSON.parse(fs.readFileSync(path.join(unpacked, 'package/package.json'), 'utf8')); if (packed.devDependencies || packed.scripts) throw new Error('packed package.json still has devDependencies or scripts');
   if (files < 700) throw new Error(`packed dist has only ${files} JavaScript files`);
-  for (const must of ['package/dist/entry/core.js', 'package/dist/entry/core.d.ts', 'package/tools/gen-prisma-client.mjs', 'package/moved.json', 'package/src/entry/core.ts']) if (!fs.existsSync(path.join(unpacked, must))) throw new Error(`packed package misses ${must}`);
+  for (const must of ['package/dist/entry/core.js', 'package/dist/entry/core.d.ts', 'package/tools/gen-prisma-client.mjs', 'package/moved.json', 'package/src/entry/core.ts', 'package/dist/test-kit/pay-fixtures/index.js', 'package/dist/test-kit/pay-fixtures/fixtures/settlement-fawry.csv', 'package/dist/test-kit/fake-passport-mapr-reader.js']) if (!fs.existsSync(path.join(unpacked, must))) throw new Error(`packed package misses ${must}`);
   const spec = execFileSync('find', [path.join(unpacked, 'package/src'), '-name', '*.spec.ts'], { encoding: 'utf8' }).trim(); if (spec) throw new Error('packed src contains spec files');
   console.log(`pack-vendor: ${tgz} ok (${files} JavaScript files)`);
 } finally { fs.rmSync(unpacked, { recursive: true, force: true }); }
