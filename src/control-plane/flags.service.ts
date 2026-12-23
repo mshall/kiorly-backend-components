@@ -415,7 +415,8 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
         for (const [org, co] of c.orgCohort) if (f.cohortOff[co] === 'OFF') orgs[org] = 'OFF';
         values = { ...f.values, orgs };
       }
-      return { key: f.key, class: f.class, scopes: f.scopes, dependsOn: f.dependsOn.map((d) => d), launchLocked: f.launchLocked, gateSatisfied: f.gateSatisfied, values, ...(f.expiresAt ? { expiresAt: f.expiresAt } : {}) };
+      return { key: f.key, class: f.class, scopes: f.scopes, dependsOn: f.dependsOn.map((d) => d), launchLocked: f.launchLocked, gateSatisfied: f.gateSatisfied, values };
+      // AH-B8: `expiresAt` is intentionally not serialised. The server sweep() lifts an expired OFF and bumps the version; a consumer must never revert an OFF on its own clock (stale/offline = fail static).
     });
     const generatedAt = (state?.updatedAt ?? new Date()).toISOString();
     const unsigned = { product, version: c.version, generatedAt, flags };
