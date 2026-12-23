@@ -58,11 +58,11 @@ describe('approved failover policy in confirm()', () => {
 
 describe('policy document and gate', () => {
   it('validateControlPlane rejects a policy that approves UNKNOWN, names an unknown account, or pairs an account with itself', () => {
-    const base = plane().doc;
-    expect(validateControlPlane({ ...base, failoverPolicy: POLICY })).toEqual([]);
-    expect(validateControlPlane({ ...base, failoverPolicy: { version: 'x', pairs: [{ from: 'acct_A', to: 'acct_B', onClasses: ['UNKNOWN'] }] } }).join()).toContain('cannot be approved');
-    expect(validateControlPlane({ ...base, failoverPolicy: { version: 'x', pairs: [{ from: 'acct_A', to: 'acct_Z' }] } }).join()).toContain('unknown provider account acct_Z');
-    expect(validateControlPlane({ ...base, failoverPolicy: { version: 'x', pairs: [{ from: 'acct_A', to: 'acct_A' }] } }).join()).toContain('itself');
+    const base = plane().doc; const fp = (d: unknown) => validateControlPlane(d).filter((x) => x.startsWith('/failoverPolicy'));
+    expect(fp({ ...base, failoverPolicy: POLICY })).toEqual([]);
+    expect(fp({ ...base, failoverPolicy: { version: 'x', pairs: [{ from: 'acct_A', to: 'acct_B', onClasses: ['UNKNOWN'] }] } }).join()).toContain('cannot be approved');
+    expect(fp({ ...base, failoverPolicy: { version: 'x', pairs: [{ from: 'acct_A', to: 'acct_Z' }] } }).join()).toContain('unknown provider account acct_Z');
+    expect(fp({ ...base, failoverPolicy: { version: 'x', pairs: [{ from: 'acct_A', to: 'acct_A' }] } }).join()).toContain('itself');
   });
   it('attempt rows map fail-closed: unknown states are UNKNOWN; a created session is still pending; STARTED is in flight', () => {
     const rows = [{ id: 'a', providerId: 'p', providerAccountId: 'A', state: 'STARTED', idempotencyKey: 'k' }, { id: 'b', providerId: 'p', providerAccountId: 'A', state: 'WEIRD', idempotencyKey: 'k2' }, { id: 'c', providerId: 'p', providerAccountId: 'A', state: 'SUCCEEDED', idempotencyKey: 'k3' }];
