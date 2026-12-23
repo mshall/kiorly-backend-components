@@ -1,9 +1,11 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { cfg } from '../../common/config';
-import { OutboxService, backoffMs, backoffJitteredMs, claimBatch, completeClaimFailed, completeClaimSent, expireExhaustedOutboxLeases, extendOutboxLease, newOutboxOwnerId, outboxLeaseSchemaError, outboxRelayConfig, probeOutboxLeaseColumns } from '../../outbox/outbox-public';
-import type { EnqueueInput, OutboxHandler, OutboxRelayConfig } from '../../outbox/outbox-public';
-import { DataClients, DbClient, SplitClient } from './data-clients';
+// direct file imports (not the outbox-public barrel): the barrel exports OutboxModule, which imports DataSplitModule, which imports this file
+import { OutboxService, backoffMs, backoffJitteredMs, outboxRelayConfig } from '../outbox.service';
+import type { EnqueueInput, OutboxHandler, OutboxRelayConfig } from '../outbox.service';
+import { claimBatch, completeClaimFailed, completeClaimSent, expireExhaustedOutboxLeases, extendOutboxLease, newOutboxOwnerId, outboxLeaseSchemaError, probeOutboxLeaseColumns } from '../outbox-claim';
+import { DataClients, DbClient, SplitClient } from '../../prisma/data-split/data-clients';
 import { DatabaseName } from '../../common/consumer-inputs';
 
 /** Cross-database event types are namespaced so they never collide with in-database outbox types (OutboxService keeps one handler per type). */

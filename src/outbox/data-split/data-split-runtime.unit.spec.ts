@@ -1,6 +1,6 @@
 import { CrossDbEvents, consumeOnce, decodeTargets, encodeTargets, processXdbOutbox } from './cross-db-events';
-import { DataClients, SplitClient } from './data-clients';
-import { resolveDataSplit } from './data-split-config';
+import { DataClients, SplitClient } from '../../prisma/data-split/data-clients';
+import { resolveDataSplit } from '../../prisma/data-split/data-split-config';
 import { ReplicaService, REPLICA_EVENT } from './replica';
 import { MODEL_DATABASE } from '../../common/consumer-inputs';
 import path from 'node:path';

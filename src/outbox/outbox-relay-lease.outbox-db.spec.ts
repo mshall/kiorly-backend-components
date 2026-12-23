@@ -14,7 +14,7 @@ import { Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { OutboxService } from './outbox.service';
 import { JobLeader, type JobLeaderClient } from '../common/job-leader';
-import { processXdbOutbox } from '../prisma/data-split/cross-db-events';
+import { processXdbOutbox } from './data-split/cross-db-events';
 
 const ADMIN_URL = process.env.OUTBOX_TEST_ADMIN_URL ?? 'postgresql://postgres:postgres@127.0.0.1:5433/postgres';
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
