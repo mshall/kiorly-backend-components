@@ -228,7 +228,8 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
           return this.prisma.paymentIntent.findUniqueOrThrow({ where: { id: p.id } });
         }
         await this.prisma.paymentAttempt.update({ where: { id: att.id }, data: { state: 'FAILED', failureClass: v.failureClass, failureCode: v.code, finishedAt: new Date() } });
-        if (!v.failoverAllowed) { await this.prisma.paymentIntent.update({ where: { id: p.id }, data: { status: 'FAILED' } }); await this.pay.queueProductEvent(this.prisma, p.id, 'PROCESSING', undefined, v.failureClass); return this.prisma.paymentIntent.findUniqueOrThrow({ where: { id: p.id } }); }
+        // W65: the classifier says RETRYABLE never fails over BY DEFAULT (#99); an approved pair that lists RETRYABLE may still opt in, so that class alone goes on to the policy check below (it yields no target without such a pair).
+        if (!v.failoverAllowed && v.failureClass !== 'RETRYABLE') { await this.prisma.paymentIntent.update({ where: { id: p.id }, data: { status: 'FAILED' } }); await this.pay.queueProductEvent(this.prisma, p.id, 'PROCESSING', undefined, v.failureClass); return this.prisma.paymentIntent.findUniqueOrThrow({ where: { id: p.id } }); }
         // W65: nothing happened at this provider, but another one is tried ONLY through an approved failover pair (default: none). Every other account is excluded from routing.
         tried.add(acct.id);
         const targets = failoverTargets(cp.doc.failoverPolicy, acct.id, { country: ctx.country, method: o.method }, v.failureClass, [...tried]);
