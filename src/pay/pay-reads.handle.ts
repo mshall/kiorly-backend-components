@@ -12,12 +12,15 @@ export interface PayFact {
   id: string; sub: string | null; bookingId: string | null; clinicId: string | null; status: string; purpose: string; currency: string;
   amountMinor: number; rewardMinor: number; refundedMinor: number; disputeState: string | null; createdAt: string; capturedAt: string | null;
   refunds: Array<{ id: string; paymentId: string; amountMinor: number; status: string; createdAt: string; settledAt: string | null }>;
+  /** Chargebacks of the payment: state and amount only (no PSP reference, reason or evidence). */
+  disputes: Array<{ id: string; paymentId: string; state: string; amountMinor: number; currency: string; openedAt: string }>;
 }
 
 type Row = {
   id: string; sub: string | null; bookingId: string | null; clinicId: string | null; status: string; purpose: string; currency: string; amountMinor: number; rewardMinor: number; refundedMinor: number;
   disputeState: string | null; createdAt: Date; capturedAt: Date | null;
   refunds?: Array<{ id: string; paymentId: string; amountMinor: number; status: string; createdAt: Date; settledAt: Date | null }>;
+  disputes?: Array<{ id: string; paymentId: string; state: string; amountMinor: number; currency: string; openedAt: Date }>;
 };
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -46,7 +49,7 @@ export class PayReadsHandle {
       if (!id || Number.isNaN(d.getTime())) throw badRequest('PAY_READS_BAD_CURSOR', 'Invalid cursor');
       where.OR = [{ createdAt: { lt: d } }, { createdAt: d, id: { lt: id } }];
     }
-    const rows = (await this.prisma.paymentIntent.findMany({ where: where as never, include: { refunds: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit + 1 })) as unknown as Row[];
+    const rows = (await this.prisma.paymentIntent.findMany({ where: where as never, include: { refunds: true, disputes: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit + 1 })) as unknown as Row[];
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
     return { items: page.map(fact), nextBefore: rows.length > limit && last ? `${last.createdAt.toISOString()}|${last.id}` : null };
@@ -57,7 +60,7 @@ export class PayReadsHandle {
     const ids = [...new Set((i?.ids ?? []).filter((x) => typeof x === 'string' && x))];
     if (ids.length > PAY_READS_MAX_IDS) throw badRequest('PAY_READS_TOO_MANY_IDS', `At most ${PAY_READS_MAX_IDS} ids`);
     if (!ids.length) return { items: [] as PayFact[] };
-    const rows = (await this.prisma.paymentIntent.findMany({ where: { id: { in: ids }, ...(i.sub ? { sub: i.sub } : {}) } as never, include: { refunds: true }, orderBy: { createdAt: 'asc' } })) as unknown as Row[];
+    const rows = (await this.prisma.paymentIntent.findMany({ where: { id: { in: ids }, ...(i.sub ? { sub: i.sub } : {}) } as never, include: { refunds: true, disputes: true }, orderBy: { createdAt: 'asc' } })) as unknown as Row[];
     return { items: rows.map(fact) };
   }
 
@@ -89,5 +92,6 @@ function fact(r: Row): PayFact {
     id: r.id, sub: r.sub, bookingId: r.bookingId, clinicId: r.clinicId, status: r.status, purpose: r.purpose, currency: r.currency, amountMinor: r.amountMinor, rewardMinor: r.rewardMinor, refundedMinor: r.refundedMinor,
     disputeState: r.disputeState, createdAt: r.createdAt.toISOString(), capturedAt: iso(r.capturedAt),
     refunds: (r.refunds ?? []).map((x) => ({ id: x.id, paymentId: x.paymentId, amountMinor: x.amountMinor, status: x.status, createdAt: x.createdAt.toISOString(), settledAt: iso(x.settledAt) })),
+    disputes: (r.disputes ?? []).map((d) => ({ id: d.id, paymentId: d.paymentId, state: d.state, amountMinor: d.amountMinor, currency: d.currency, openedAt: d.openedAt.toISOString() })),
   };
 }

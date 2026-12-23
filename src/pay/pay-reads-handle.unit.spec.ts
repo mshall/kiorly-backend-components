@@ -6,7 +6,8 @@ type P = { id: string; sub: string | null; bookingId: string | null; clinicId: s
 type R = { id: string; paymentId: string; amountMinor: number; status: string; createdAt: Date; settledAt: Date | null; reason: string };
 
 /** A small stateful stand-in for the Pay tables: it evaluates exactly the where-shapes the handle uses, with the same atomic guarded updateMany a database gives. */
-function fakeDb(payments: P[], refunds: R[] = []) {
+type D = { id: string; paymentId: string; state: string; amountMinor: number; currency: string; openedAt: Date; pspDisputeRef: string; reasonCode: string };
+function fakeDb(payments: P[], refunds: R[] = [], disputes: D[] = []) {
   const match = (p: P, w: Record<string, any>): boolean => Object.entries(w).every(([k, v]) => {
     if (k === 'OR') return (v as Array<Record<string, any>>).some((x) => match(p, x));
     const val = (p as any)[k];
@@ -24,7 +25,7 @@ function fakeDb(payments: P[], refunds: R[] = []) {
         const dir = Array.isArray(orderBy) ? orderBy[0].createdAt : orderBy?.createdAt;
         rows = rows.sort((a, b) => (dir === 'desc' ? b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1) : a.createdAt.getTime() - b.createdAt.getTime()));
         if (take) rows = rows.slice(0, take);
-        return rows.map((p) => ({ ...p, ...(include?.refunds ? { refunds: refunds.filter((r) => r.paymentId === p.id) } : {}) }));
+        return rows.map((p) => ({ ...p, ...(include?.refunds ? { refunds: refunds.filter((r) => r.paymentId === p.id) } : {}), ...(include?.disputes ? { disputes: disputes.filter((d) => d.paymentId === p.id) } : {}) }));
       }),
       count: jest.fn(async ({ where }: any) => payments.filter((p) => match(p, where)).length),
       findUnique: jest.fn(async ({ where }: any) => payments.find((p) => p.id === where.id) ?? null),
@@ -57,6 +58,14 @@ describe('SVC.payReads (AH-C1 P1)', () => {
     const wire = JSON.stringify(r); expect(wire).not.toContain('psp'); expect(wire).not.toContain('checkoutUrl'); expect(wire).not.toContain('free text'); expect(wire).not.toContain('other');
     await expect(h.listBySubject({ sub: '' })).rejects.toMatchObject({ response: { code: 'PAY_READS_SUB_REQUIRED' } });
     await expect(h.listBySubject({ sub: 'u1', statuses: ['NOPE'] })).rejects.toMatchObject({ response: { code: 'PAY_READS_BAD_STATUS' } });
+  });
+
+  it('facts carry the chargebacks of a payment (state and amount only, no PSP reference or reason)', async () => {
+    const h = new PayReadsHandle(fakeDb([pay({ id: 'p1' }), pay({ id: 'p2' })], [], [{ id: 'dp_1', paymentId: 'p1', state: 'OPEN', amountMinor: 700, currency: 'EGP', openedAt: new Date('2026-12-05T10:00:00Z'), pspDisputeRef: 'psp_dispute_secret', reasonCode: 'fraud' }]) as never);
+    const r = await h.getByIds({ ids: ['p1', 'p2'] });
+    expect(r.items.find((x) => x.id === 'p1')!.disputes).toEqual([{ id: 'dp_1', paymentId: 'p1', state: 'OPEN', amountMinor: 700, currency: 'EGP', openedAt: '2026-12-05T10:00:00.000Z' }]);
+    expect(r.items.find((x) => x.id === 'p2')!.disputes).toEqual([]);
+    expect(JSON.stringify(r)).not.toContain('psp_dispute_secret'); expect(JSON.stringify(r)).not.toContain('fraud');
   });
 
   it('pages without gaps or repeats and caps the limit', async () => {
