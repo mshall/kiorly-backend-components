@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { Logger } from '@nestjs/common';
-import { awsWorkloadCredentials, huaweiWorkloadToken } from '../cloud-credentials';
+import { awsWorkloadCredentials, huaweiWorkloadToken } from '../../cloud-credentials';
 import { hydrateChannelConfig, validateChannelConfig, ChannelConfigError, type ChannelConfigDoc, type HydrateResult } from './channel-config';
 import { setCommsSettings } from './comms-settings';
 import { AwsSecretsManagerBackend, EnvSecretBackend, HuaweiCsmsBackend, SecretResolver, type SecretBackend } from './secret-ref';

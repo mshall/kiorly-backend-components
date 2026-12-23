@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { defaultSecretResolver, loadChannelConfigDoc, providersFor, runtimeChannelEnv, type AnyChannel, type ChannelConfigDoc, type SecretResolver } from '../common/channel-config-core/core-public';
+import { defaultSecretResolver, loadChannelConfigDoc, providersFor, runtimeChannelEnv, type AnyChannel, type ChannelConfigDoc, type SecretResolver } from '../common/providers/channel-config-core/core-public';
 import { badRequest, forbidden, notFound, unavailable, ApiError } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { providers } from '@kiorly/engines';
