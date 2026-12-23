@@ -3,6 +3,7 @@
  * interface; behind it sits either the IN-PROCESS adapter (default: the callee's handler is called directly) or the HTTP adapter (HMAC-signed call to the
  * peer service). The adapter is chosen per call by the port's own flag, default OFF.
  */
+import type { IdempotencyOptions } from '../../service-ports/idempotent-exec';
 export type PortName = 'booking' | 'provider-directory' | 'patient-identity' | 'pay' | 'notify' | OwnerPortName;
 /** DS-5c: one port per owner-port token #441 did not cover (the three single-token ports of the PROVIDER zone). */
 export type OwnerTokenPortName = 'owner-booking-event-reads' | 'owner-booking-intent-reads' | 'owner-booking-intent-tx' | 'owner-provider-directory-reads' | 'owner-provider-index-writes';
@@ -18,7 +19,7 @@ export interface OpDef {
   /** mutating op whose effect may be delivered later: on an unavailable peer the call is queued in the outbox and retried with the SAME key */
   durable?: boolean;
   /** per-call storage rules of the idempotent answer (e.g. keep a one-time secret out of the stored copy); input is the decoded request body */
-  idempotency?: (input: any) => import('../../service-ports/idempotent-exec').IdempotencyOptions | undefined;
+  idempotency?: (input: any) => IdempotencyOptions | undefined;
 }
 export interface PortDef { name: PortName; callee: CalleeZone; description: string; ops: Record<string, OpDef> }
 
