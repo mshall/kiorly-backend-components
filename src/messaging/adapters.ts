@@ -9,6 +9,7 @@ import { buildDeepLink, isExpoToken, PushSender, pushConfigFromEnv, pushProblems
 import { effectiveMessagingConfig } from './messaging-config';
 import { providerEnvFor, providerOrder, providerProblemsFor } from './provider-select';
 import { BackoffGate, RateBudget, type Clock } from './throttle';
+import type { BreakerRegistry } from './circuit-breaker';
 import { MessagingAdapter, MsgChannel, OutboundMessage, SendContext, SendResult } from './messaging.types';
 import { isApnsToken } from '../common/providers/vendors/apns';
 import { testBlocked } from './test-mode.adapter';
@@ -32,8 +33,8 @@ export class MockAdapter implements MessagingAdapter {
 export function classifyTransportError(error: string | undefined): { retryable: boolean; providerLevel: boolean } {
   const e = error ?? '';
   return {
-    providerLevel: /^PROVIDER_SMTP_|^PROVIDER_(TIMEOUT|NETWORK|RATE_LIMITED|UNAUTHORIZED|PROVIDER_UNAVAILABLE|BAD_RESPONSE)|^THROTTLED|^RATE_BUDGET|NOT_CONFIGURED|^PROVIDER_ERROR/.test(e),
-    retryable: /^PROVIDER_SMTP_4|^PROVIDER_(TIMEOUT|NETWORK|RATE_LIMITED|PROVIDER_UNAVAILABLE)|^THROTTLED|^RATE_BUDGET/.test(e),
+    providerLevel: /^CIRCUIT_OPEN|^PROVIDER_SMTP_|^PROVIDER_(TIMEOUT|NETWORK|RATE_LIMITED|UNAUTHORIZED|PROVIDER_UNAVAILABLE|BAD_RESPONSE)|^THROTTLED|^RATE_BUDGET|NOT_CONFIGURED|^PROVIDER_ERROR/.test(e),
+    retryable: /^CIRCUIT_OPEN|^PROVIDER_SMTP_4|^PROVIDER_(TIMEOUT|NETWORK|RATE_LIMITED|PROVIDER_UNAVAILABLE)|^THROTTLED|^RATE_BUDGET/.test(e),
   };
 }
 
@@ -99,13 +100,18 @@ export function orderChain<T extends { provider: string }>(chain: T[], order?: s
 
 export class FailoverAdapter implements MessagingAdapter {
   readonly mode = 'real' as const;
-  constructor(public readonly channel: MsgChannel, private readonly chain: Array<{ provider: string; adapter: MessagingAdapter }>) {}
+  /** `breakers` is optional (W64): omitted or disabled = behaviour exactly as before. With it, a provider whose breaker is OPEN is skipped without a call (fail fast), HALF_OPEN lets probes through. */
+  constructor(public readonly channel: MsgChannel, private readonly chain: Array<{ provider: string; adapter: MessagingAdapter }>, private readonly breakers?: BreakerRegistry) {}
   get providers(): string[] { return this.chain.map((c) => c.provider); }
   async send(m: OutboundMessage, ctx?: SendContext): Promise<SendResult> {
     let last: SendResult = { ok: false, providerRef: '', error: 'NO_PROVIDER' };
     for (const { provider, adapter } of orderChain(this.chain, m.providerOrder)) {
+      const br = this.breakers?.for(`${this.channel}:${provider}`);
+      if (br && !br.allow()) { last = { ok: false, providerRef: '', error: 'CIRCUIT_OPEN', retryable: true, provider }; continue; }
       try { last = { ...(await adapter.send(m, ctx)), provider }; } catch { last = { ok: false, providerRef: '', error: 'PROVIDER_ERROR', provider }; }
-      if (last.ok || last.recipientRejected || !classifyTransportError(last.error).providerLevel) return last;
+      const level = classifyTransportError(last.error).providerLevel;
+      if (last.ok) br?.success(); else if (!last.recipientRejected) br?.failure(level);
+      if (last.ok || last.recipientRejected || !level) return last;
     }
     return last;
   }
