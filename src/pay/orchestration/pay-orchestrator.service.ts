@@ -24,6 +24,7 @@ import { outboundFetch } from '../../common/outbound-http';
 import { paySecretResolver } from '../pay-secrets';
 import { PayControlPlaneService, type InForce } from './pay-control-plane.service';
 import { route, type RouteDecision } from './routing';
+import { startedSweeperOn, sweepStartedAttempts } from './pay-started-sweeper';
 import { lifecycleAllows, CURRENCY_DIGITS, type WalletBrand, type Merchant, type MethodFamily, type PayEnvironment, type PaymentContext, type ProviderOperation } from './types';
 
 /** Who pays for a saved-method operation: a patient by Passport pseudonym, or an organisation (SaaS billing). Neither = the merchant's own organisation. */
@@ -74,7 +75,7 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     this.outbox.register('kiorly_pay.subject_event', (e) => this.dispatchSubjectEvent(e.payload as SubjectEvent));
     this.outbox.register('kiorly_pay.product_event', (e) => this.deliverProductEvent(e.id, e.payload as { product: string; eventType: string; data: Record<string, unknown> }, (e.payload as { eventType: string }).eventType === 'PaymentRefundStatusChanged' ? 'PaymentRefund' : 'PaymentIntent', e.aggregateId));
     this.pay.onOrderCaptured('ORCHESTRATED', async (e) => { await this.prisma.auditLog.create({ data: { actor: 'system', action: 'pay.orchestrated_captured', resource: 'PaymentIntent', resourceId: e.paymentId, metadata: { amountMinor: e.amountMinor } } }); });
-    if (cfg().jobsEnabled) { this.timer = setInterval(() => { if (payOrchestrationOn()) void this.resolveUnknown().catch(() => undefined); }, 60_000); this.timer.unref(); }
+    if (cfg().jobsEnabled) { this.timer = setInterval(() => { if (payOrchestrationOn()) { if (startedSweeperOn()) void sweepStartedAttempts(this.prisma as never).catch(() => undefined); void this.resolveUnknown().catch(() => undefined); } }, 60_000); this.timer.unref(); }
   }
   onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
 
