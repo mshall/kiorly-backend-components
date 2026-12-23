@@ -3,7 +3,6 @@
     [
       "commissions",
       "engagement",
-      "market",
       "passport",
       "patient",
       "pay",
@@ -15,16 +14,11 @@
     ]
   ],
   "edges": [
-    "commissions->market",
     "commissions->pay",
-    "engagement->market",
     "engagement->patient",
-    "market->service-ports",
     "outbox->prisma",
     "passport->commissions",
-    "patient->market",
     "patient->service-ports",
-    "pay->market",
     "pay->passport",
     "pay->service-ports",
     "prisma->outbox",
@@ -33,7 +27,7 @@
     "service-ports->pay"
   ],
   "maxEver": {
-    "modules": 7,
-    "edges": 16
+    "modules": 6,
+    "edges": 11
   }
 }
