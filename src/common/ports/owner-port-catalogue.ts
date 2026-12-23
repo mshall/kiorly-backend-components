@@ -6,8 +6,8 @@ import { BOOKING_GROWTH, CORPORATE_BENEFIT_PORT, GROWTH_FACTS, PAYMENT_SIGNALS_P
 import { CROSS_PRODUCT_EVENTS } from './cross-product-events.port';
 import { GROWTH_REVENUE } from './growth-revenue.port';
 import type { ZoneReadModel } from '../../prisma/zone-reads';
-import type { OwnerTokenPortName } from '../../service-ports/port-contract';
-import type { IdempotencyOptions } from '../../service-ports/idempotent-exec';
+import type { OwnerTokenPortName } from '../../service-ports/service-ports-public';
+import type { IdempotencyOptions } from '../../service-ports/service-ports-public';
 
 export type OwnerZone = 'PROVIDER' | 'MARKETPLACE';
 export const zoneSlug = (z: OwnerZone) => z.toLowerCase() as 'provider' | 'marketplace';

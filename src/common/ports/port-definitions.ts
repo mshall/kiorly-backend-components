@@ -1,6 +1,6 @@
 import { READ_OPS } from './owner-reads.port';
 import { SERVICE_HANDLE_EXPOSURE } from './owner-port-catalogue';
-import type { OpDef, OwnerTokenPortName, PortDef, PortName } from '../../service-ports/port-contract';
+import type { OpDef, OwnerTokenPortName, PortDef, PortName } from '../../service-ports/service-ports-public';
 
 /** The first batch of ports of design section 5. Timeouts are the HTTP adapter's; reads are not mutating, so they need no idempotency key. */
 export const PORT_DEFS = {
