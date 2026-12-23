@@ -27,7 +27,9 @@
   "kiorly-link/kiorly.client.ts",
   "kiorly-link/kiorly.module.ts",
   "kiorly-link/kiorly-public.ts",
-  "kiorly-link/kiorly-busy.unit.spec.ts"
+  "kiorly-link/kiorly-busy.unit.spec.ts",
+  "observability/correlation.ts",
+  "observability/correlation.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
