@@ -6,7 +6,7 @@ const env = { SEPARATION_PEER_PROVIDER_URL: 'http://provider.test', SEPARATION_P
 const res = (body: unknown, status = 200, headers: Record<string, string> = {}) => ({ status, text: async () => JSON.stringify(body), headers: { get: (k: string) => headers[k.toLowerCase()] ?? null } }) as unknown as Response;
 const mk = (f: unknown, o: Record<string, unknown> = {}) => {
   const sleeps: number[] = [];
-  const t = new HttpPortTransport({ env, fetchImpl: f as never, sleep: async (ms) => { sleeps.push(ms); }, random: () => 1, ...o } as never);
+  const t = new HttpPortTransport({ env, fetchImpl: f as never, sleep: async (ms: number) => { sleeps.push(ms); }, random: () => 1, ...o } as never);
   return { t, sleeps };
 };
 
