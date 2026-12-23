@@ -1,7 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { cfg } from '../../common/config';
-import { OutboxService, OUTBOX_MAX_ATTEMPTS, backoffMs } from '../../outbox/outbox-public';
-import type { EnqueueInput } from '../../outbox/outbox-public';
+import { OutboxService, backoffMs, backoffJitteredMs, claimBatch, completeClaimFailed, completeClaimSent, expireExhaustedOutboxLeases, extendOutboxLease, newOutboxOwnerId, outboxLeaseSchemaError, outboxRelayConfig, probeOutboxLeaseColumns } from '../../outbox/outbox-public';
+import type { EnqueueInput, OutboxHandler, OutboxRelayConfig } from '../../outbox/outbox-public';
 import { DataClients, DbClient, SplitClient } from './data-clients';
 import { DatabaseName } from '../../common/consumer-inputs';
 
@@ -114,9 +115,27 @@ export class CrossDbEvents implements OnModuleInit, OnModuleDestroy {
   }
 }
 
-/** Delivery pass over ONE database's outbox, cross-database rows only (target "DB:..."). Same backoff and DEAD rule as OutboxService. Returns counts. */
-export async function processXdbOutbox(client: DbClient, deliver: (row: { id: string; type: string; target: string; payload: any }) => Promise<void>, limit = 50): Promise<{ processed: number; sent: number; failed: number; dead: number }> {
+/**
+ * Delivery pass over ONE database's outbox, cross-database rows only (target "DB:..."). Same backoff and DEAD rule as OutboxService. Returns counts.
+ *
+ * AH-C5: OUTBOX_CLAIM_MODE=off keeps the original findMany-then-run pass. lease (and auto when the columns exist) claims the DB: rows through the shared
+ * claim primitive with their own lease + fencing token, so in SPLIT mode the monolith OutboxService (which excludes DB: rows) and this pass own disjoint
+ * rows and a row is dispatched once. lease on an old schema throws the same clear schema error as OutboxService.
+ */
+export async function processXdbOutbox(client: DbClient, deliver: (row: { id: string; type: string; target: string; payload: any }) => Promise<void>, limit = 50, opts?: { owner?: string; token?: string }): Promise<{ processed: number; sent: number; failed: number; dead: number }> {
   const c = client as any;
+  const relay = outboxRelayConfig();
+  if (relay.mode !== 'off') {
+    let missing: string[];
+    try { missing = await probeOutboxLeaseColumns(c); }
+    catch (e) {
+      if (relay.mode === 'lease') throw new Error(`OUTBOX_CLAIM_MODE=lease could not verify the OutboxEvent lease columns (claimedBy, claimToken, leaseExpiresAt): ${String((e as Error)?.message ?? e)}`);
+      missing = ['claimedBy', 'claimToken', 'leaseExpiresAt'];
+    }
+    if (missing.length === 0) return processXdbOutboxLease(c, deliver, limit, relay, opts);
+    if (relay.mode === 'lease') throw new Error(outboxLeaseSchemaError(missing));
+    if (!autoFallbackWarned.has(c)) { autoFallbackWarned.add(c); relayLog.warn('OUTBOX_CLAIM_MODE=auto: lease columns missing on the xdb outbox database; falling back to claim mode off'); }
+  }
   const rows = await c.outboxEvent.findMany({ where: { status: { in: ['PENDING', 'FAILED'] }, target: { startsWith: TARGET_PREFIX }, nextAttemptAt: { lte: new Date(Date.now() + 50) } }, orderBy: [{ aggregateId: 'asc' }, { createdAt: 'asc' }], take: limit });
   let sent = 0, failed = 0, dead = 0;
   for (const row of rows) {
@@ -126,10 +145,52 @@ export async function processXdbOutbox(client: DbClient, deliver: (row: { id: st
       sent++;
     } catch (err) {
       const attempts = row.attempts + 1;
-      const isDead = attempts >= OUTBOX_MAX_ATTEMPTS;
+      const isDead = attempts >= relay.maxAttempts;
       await c.outboxEvent.update({ where: { id: row.id }, data: { status: isDead ? 'DEAD' : 'FAILED', attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + backoffMs(attempts)) } });
       if (isDead) dead++; else failed++;
     }
   }
+  return { processed: rows.length, sent, failed, dead };
+}
+
+const relayLog = new Logger('xdb-events');
+const autoFallbackWarned = new WeakSet<object>();
+
+async function withXdbTimeout(work: Promise<void>, ms: number): Promise<void> {
+  if (!ms || ms <= 0) return work;
+  let t: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([work, new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(`xdb outbox handler timeout after ${ms} ms`)), ms); t.unref?.(); })]);
+  } finally { if (t) clearTimeout(t); }
+}
+
+async function processXdbOutboxLease(c: any, deliver: (row: { id: string; type: string; target: string; payload: any }) => Promise<void>, limit: number, relay: OutboxRelayConfig, opts?: { owner?: string; token?: string }): Promise<{ processed: number; sent: number; failed: number; dead: number }> {
+  const owner = opts?.owner ?? newOutboxOwnerId();
+  const token = opts?.token ?? randomUUID();
+  let dead = 0;
+  const exhausted = await expireExhaustedOutboxLeases(c, relay.maxAttempts, 'only-xdb');
+  for (const r of exhausted) { dead++; relayLog.error(`outbox ${r.id} ${r.type} DEAD after ${r.attempts} attempts (lease expired at the attempt cap)`); }
+  const rows = await claimBatch(c, { limit, leaseMs: relay.leaseMs, owner, token, maxAttempts: relay.maxAttempts, target: 'only-xdb', fair: true });
+  if (!rows.length) return { processed: 0, sent: 0, failed: 0, dead };
+  const hb = setInterval(() => { void extendOutboxLease(c, token, relay.leaseMs).catch((e) => relayLog.warn(`xdb outbox lease heartbeat failed: ${String((e as Error)?.message ?? e)}`)); }, Math.max(20, Math.floor(relay.leaseMs / 3)));
+  hb.unref?.();
+  let sent = 0, failed = 0;
+  const lost = (row: { id: string; type: string }) => relayLog.warn(`outbox lease lost: ${row.id} ${row.type} (owner ${owner}) — another instance owns the row; this completion was dropped`);
+  try {
+    for (const row of rows) {
+      const attempts = Number(row.attempts); // already incremented by the claim
+      try {
+        await withXdbTimeout(deliver({ id: row.id, type: row.type, target: row.target, payload: row.payload }), relay.handlerTimeoutMs);
+        if (!(await completeClaimSent(c, { id: row.id, token }))) { lost(row); continue; }
+        sent++;
+      } catch (err) {
+        const msg = String(err instanceof Error ? err.message : err).slice(0, 500);
+        const isDead = attempts >= relay.maxAttempts;
+        const backoff = relay.jitter ? backoffJitteredMs(attempts) : backoffMs(attempts);
+        if (!(await completeClaimFailed(c, { id: row.id, token, dead: isDead, error: msg, backoffMs: backoff }))) { lost(row); continue; }
+        if (isDead) { dead++; relayLog.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts`); } else failed++;
+      }
+    }
+  } finally { clearInterval(hb); }
   return { processed: rows.length, sent, failed, dead };
 }
