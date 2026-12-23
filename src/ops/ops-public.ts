@@ -178,6 +178,6 @@ export {
 } from '../auth/auth-public';
 export type { RoleAssignment, AssignmentEvalContext } from '../auth/auth-public';
 
-export { allowedMarketsForAssignmentsEnv } from '../auth/control-center-markets-env';
+export { allowedMarketsForAssignmentsEnv } from '../auth/auth-public';
 export { ControlCenterEmergencyModule } from './control-center-emergency.module';
 export { CONTROL_CENTER_EMERGENCY_GATES, CONTROL_CENTER_EMERGENCY_UNGATED, type EmergencyGate } from './control-center-emergency-gates';
