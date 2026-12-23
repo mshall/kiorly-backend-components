@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { SVC } from '../common/ports/service-handles';
-import { isPortRemote } from '../service-ports/port-config-public';
+import { isPortRemote } from '../common/ports/port-config';
 import { PayLink, PaymentIntent, Prisma } from '@kiorly/prisma-client';
 import { cfg } from '../common/config';
 import { badRequest, conflict, notFound } from '../common/errors';
