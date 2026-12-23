@@ -2,11 +2,8 @@
   "sccs": [
     [
       "commissions",
-      "engagement",
       "passport",
-      "patient",
-      "pay",
-      "service-ports"
+      "pay"
     ],
     [
       "outbox",
@@ -15,19 +12,13 @@
   ],
   "edges": [
     "commissions->pay",
-    "engagement->patient",
     "outbox->prisma",
     "passport->commissions",
-    "patient->service-ports",
     "pay->passport",
-    "pay->service-ports",
-    "prisma->outbox",
-    "service-ports->engagement",
-    "service-ports->patient",
-    "service-ports->pay"
+    "prisma->outbox"
   ],
   "maxEver": {
-    "modules": 6,
-    "edges": 11
+    "modules": 3,
+    "edges": 5
   }
 }
