@@ -119,12 +119,24 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: "26" }
       - run: node tools/consumer-guard.mjs
+  # AH-D1: module-level runtime import cycles may only shrink (baseline tools/cycle-baseline.json; negative fixtures in the unit test).
+  cycle-gate:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: "26" }
+      - run: node --test tools/cycle-gate.test.mjs
+      - run: node tools/cycle-gate.mjs
   gitleaks:
     uses: mshall/kiorly-workspace/.github/workflows/kiorly-gitleaks.yml@88d1e5c71857eff6a2c2fd537da72728a1a9774f
   ci-required:
     name: ci-required
     if: always()
-    needs: [changes, tree-gate, typecheck, unit, outbox-db, pack-and-boot-proof, consumer-guard, package-guards, gitleaks]
+    needs: [changes, tree-gate, typecheck, unit, outbox-db, pack-and-boot-proof, consumer-guard, package-guards, cycle-gate, gitleaks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
