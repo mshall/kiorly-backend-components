@@ -2,7 +2,7 @@ import { PayReadsHandle, PAY_READS_MAX_IDS, PAY_READS_MAX_LIMIT } from './pay-re
 import { SERVICE_HANDLE_EXPOSURE } from '../service-ports/owner-port-catalogue';
 import { SVC } from '../common/ports/service-handles';
 
-type P = { id: string; sub: string | null; bookingId: string | null; status: string; purpose: string; currency: string; amountMinor: number; rewardMinor: number; refundedMinor: number; disputeState: string | null; createdAt: Date; capturedAt: Date | null; checkoutUrl?: string; pspRef?: string };
+type P = { id: string; sub: string | null; bookingId: string | null; clinicId: string | null; status: string; purpose: string; currency: string; amountMinor: number; rewardMinor: number; refundedMinor: number; disputeState: string | null; createdAt: Date; capturedAt: Date | null; checkoutUrl?: string; pspRef?: string };
 type R = { id: string; paymentId: string; amountMinor: number; status: string; createdAt: Date; settledAt: Date | null; reason: string };
 
 /** A small stateful stand-in for the Pay tables: it evaluates exactly the where-shapes the handle uses, with the same atomic guarded updateMany a database gives. */
@@ -33,7 +33,7 @@ function fakeDb(payments: P[], refunds: R[] = []) {
   };
   return prisma;
 }
-const pay = (o: Partial<P> & { id: string }): P => ({ sub: 'u1', bookingId: null, status: 'CAPTURED', purpose: 'DEPOSIT', currency: 'EGP', amountMinor: 1000, rewardMinor: 0, refundedMinor: 0, disputeState: null, createdAt: new Date('2026-12-01T10:00:00Z'), capturedAt: new Date('2026-12-01T10:01:00Z'), checkoutUrl: 'https://psp/secret', pspRef: 'psp_1', ...o });
+const pay = (o: Partial<P> & { id: string }): P => ({ sub: 'u1', bookingId: null, clinicId: 'clinic_1', status: 'CAPTURED', purpose: 'DEPOSIT', currency: 'EGP', amountMinor: 1000, rewardMinor: 0, refundedMinor: 0, disputeState: null, createdAt: new Date('2026-12-01T10:00:00Z'), capturedAt: new Date('2026-12-01T10:01:00Z'), checkoutUrl: 'https://psp/secret', pspRef: 'psp_1', ...o });
 
 describe('SVC.payReads (AH-C1 P1)', () => {
   it('is a provider-owned handle with three reads and one keyed command (strict, fail closed)', () => {
@@ -53,7 +53,7 @@ describe('SVC.payReads (AH-C1 P1)', () => {
     const h = new PayReadsHandle(db as never);
     const r = await h.listBySubject({ sub: 'u1', statuses: ['CAPTURED', 'REFUNDED', 'PARTIALLY_REFUNDED'] });
     expect(r.items.map((x) => x.id)).toEqual(['p2', 'p1']); expect(r.nextBefore).toBeNull();
-    expect(r.items[0]).toMatchObject({ amountMinor: 1000, refundedMinor: 400, refunds: [{ id: 'rf1', paymentId: 'p2', amountMinor: 400, status: 'SETTLED' }] });
+    expect(r.items[0]).toMatchObject({ clinicId: 'clinic_1', amountMinor: 1000, refundedMinor: 400, refunds: [{ id: 'rf1', paymentId: 'p2', amountMinor: 400, status: 'SETTLED' }] });
     const wire = JSON.stringify(r); expect(wire).not.toContain('psp'); expect(wire).not.toContain('checkoutUrl'); expect(wire).not.toContain('free text'); expect(wire).not.toContain('other');
     await expect(h.listBySubject({ sub: '' })).rejects.toMatchObject({ response: { code: 'PAY_READS_SUB_REQUIRED' } });
     await expect(h.listBySubject({ sub: 'u1', statuses: ['NOPE'] })).rejects.toMatchObject({ response: { code: 'PAY_READS_BAD_STATUS' } });
