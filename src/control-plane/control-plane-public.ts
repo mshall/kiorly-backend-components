@@ -1,5 +1,7 @@
 export { FlagsService } from './flags.service';
 export { RequiresFlag } from './flag.guard';
+export { FLAG_DECISION_OVERLAY, flagShadowStats, snapshotMode } from './flag-decision-overlay';
+export type { FlagDecisionOverlay, OverlayDecision, ShadowStatsView, SnapshotMode } from './flag-decision-overlay';
 export { ControlPlaneModule } from './control-plane.module';
 export { FLAG_CATALOGUE, KIORLY_OWN_FLAGS } from './flag-catalogue';
 export type { EvalContext, EvalResult } from './flag-evaluator';
