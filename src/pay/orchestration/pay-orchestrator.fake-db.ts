@@ -30,7 +30,8 @@ export class FakePayDb {
     count: async (a: { where: { paymentId?: string; state?: { in: string[] } } }) => { await tick(); return this.attempts.filter((x) => (!a.where.paymentId || x.paymentId === a.where.paymentId) && (!a.where.state || a.where.state.in.includes(x.state))).length; },
     create: async (a: { data: Row }) => { await tick(); const row = { state: 'STARTED', startedAt: new Date(), ...a.data }; this.attempts.push(row); return row; },
     update: async (a: { where: { id: string }; data: Row }) => { await tick(); const r = this.attempts.find((x) => x.id === a.where.id)!; Object.assign(r, a.data); return r; },
-    findMany: async (a: { where?: Row; take?: number }) => { await tick(); return this.attempts.filter((x) => !a.where || Object.entries(a.where).every(([k, v]) => (v && typeof v === 'object' && 'lt' in (v as Row) ? x[k] < (v as Row).lt : x[k] === v))).slice(0, a.take ?? 1e9); },
+    findMany: async (a: { where?: Row; take?: number; include?: Row; orderBy?: Row }) => { await tick(); return this.attempts.filter((x) => !a.where || Object.entries(a.where).every(([k, v]) => (v && typeof v === 'object' && 'lt' in (v as Row) ? x[k] < (v as Row).lt : x[k] === v))).sort((p: Row, q: Row) => +p.startedAt - +q.startedAt).slice(0, a.take ?? 1e9).map((x: Row) => (a.include?.payment ? { ...x, payment: this.intents.get(x.paymentId) } : x)); },
+    updateMany: async (a: { where: Row; data: Row }) => { await tick(); let count = 0; for (const r of this.attempts) if (Object.entries(a.where).every(([k, v]) => r[k] === v)) { Object.assign(r, a.data); count++; } return { count }; },
     groupBy: async () => [],
   };
   payRoutingDecision = { create: async (a: { data: Row }) => { await tick(); this.decisions.push(a.data); return a.data; } };
