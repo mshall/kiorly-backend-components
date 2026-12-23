@@ -18,7 +18,7 @@ import {
   inventoryClinicalAdminInternalRoutes,
   stripClinicalFieldsFromAdminResponse,
 } from './control-center-clinical-deny';
-import { isControlCenterKillSwitchPath } from '../auth/control-center-kill-switch-path';
+import { isControlCenterKillSwitchPath } from '../auth/auth-public';
 export { isControlCenterKillSwitchPath };
 import { assertMarketAllowed, allowedMarketsForRoles, planJitRoles, simulateCommercial } from './control-center-p12';
 
