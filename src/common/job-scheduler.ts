@@ -46,6 +46,13 @@ export function isRelayJobName(name: string): boolean {
   return RELAY_JOB_NAMES.some((n) => name === n || name.startsWith(`${n}#`));
 }
 
+/**
+ * Job names are derived from the file path of the code that creates the timer, so moving a file silently renames a job (and breaks JOBS_ONLY / JOBS_EXCLUDE / JOBS_RELAY /
+ * JOBS_SINGLETON values operators already set). A moved file keeps its previous name here.
+ */
+const PINNED_JOB_NAMES: Readonly<Record<string, string>> = { 'outbox/data-split/cross-db-events': 'prisma/data-split/cross-db-events' };
+export const pinnedJobName = (derived: string): string => PINNED_JOB_NAMES[derived] ?? derived;
+
 /** The application file that created the timer, or null when a library did (node_modules, node: internals). */
 function appCaller(): string | null {
   const frames = (new Error().stack ?? '').split('\n').slice(3);
@@ -179,7 +186,8 @@ export function installJobScheduler(env: NodeJS.ProcessEnv = process.env, opts?:
   runtime = { schedule };
 
   globalThis.setInterval = ((handler: unknown, delay?: number, ...args: unknown[]) => {
-    const where = typeof handler === 'function' && typeof delay === 'number' && delay >= 250 ? appCaller() : null;
+    const caller = typeof handler === 'function' && typeof delay === 'number' && delay >= 250 ? appCaller() : null;
+    const where = caller ? pinnedJobName(caller) : null;
     if (!where) return realSetInterval(handler, delay, ...args);
     let name = where; for (let i = 2; jobs.has(name); i++) name = `${where}#${i}`;
     const stat: JobStat = { name, periodMs: delay!, ticks: 0, lastAt: Date.now(), sinceLog: 0, late: 0, enabled: true };

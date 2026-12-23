@@ -1,16 +1,8 @@
 {
-  "sccs": [
-    [
-      "outbox",
-      "prisma"
-    ]
-  ],
-  "edges": [
-    "outbox->prisma",
-    "prisma->outbox"
-  ],
+  "sccs": [],
+  "edges": [],
   "maxEver": {
-    "modules": 2,
-    "edges": 2
+    "modules": 0,
+    "edges": 0
   }
 }

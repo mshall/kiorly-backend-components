@@ -1,7 +1,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { CrossDbEvents, XdbEvent } from './cross-db-events';
-import { DATABASE_NAMES } from './data-split-config';
-import { DbClient } from './data-clients';
+import { DATABASE_NAMES } from '../../prisma/data-split/data-split-config';
+import { DbClient } from '../../prisma/data-split/data-clients';
 import { DatabaseName } from '../../common/consumer-inputs';
 
 export const REPLICA_EVENT = 'xdb.replica.changed';
