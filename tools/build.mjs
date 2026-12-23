@@ -10,6 +10,8 @@ execFileSync('npx', ['nest', 'build'], { cwd: ROOT, stdio: 'inherit', env: { ...
 const fixtureFrom = path.join(ROOT, 'src/test-kit/pay-fixtures/fixtures');
 const fixtureTo = path.join(ROOT, 'dist/test-kit/pay-fixtures/fixtures');
 fs.cpSync(fixtureFrom, fixtureTo, { recursive: true });
+// Generated model->database ownership map (shared artifact): published from the package root as @kiorly/platform/model-databases.json (exports './*.json' -> dist/*.json)
+fs.copyFileSync(path.join(ROOT, 'src/model-databases.json'), path.join(ROOT, 'dist/model-databases.json'));
 const fixtures = fs.readdirSync(fixtureTo);
 if (fixtures.length !== 11) throw new Error(`build: expected 11 pay fixtures in dist, found ${fixtures.length}`);
 console.log(`build: dist/test-kit/pay-fixtures/fixtures ${fixtures.length} files`);
