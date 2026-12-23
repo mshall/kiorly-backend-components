@@ -8,7 +8,9 @@ import { PspCircuitOpenError } from './psp-breaker';
  * once WS1 publishes `classifyFailure`.
  *
  *  - DEFINITIVE: the provider refused the request before acting (bad request, bad credentials). Nothing happened at the provider.
- *  - RETRYABLE: the provider asked us to come back (rate limit). Nothing happened.
+ *  - RETRYABLE: the provider asked us to come back (rate limit). Nothing happened. Decision (W65, safety rule "failover only when provably not submitted AND the class is approved for it"):
+ *    the same provider with the same idempotency key is the only automatic follow-up; failover on RETRYABLE needs an explicit approved failover policy entry that lists the class, never the default.
+ *    This is also what `@kiorly/pay-contract` FAILURE_POLICY says; failure-class-parity.unit.spec.ts keeps the two equal.
  *  - UNKNOWN: the request may have reached the provider (timeout, connection reset, 5xx, unreadable 2xx). Something MAY have happened: never try another provider, never retry blindly;
  *    ask the ORIGINAL provider (status inquiry), wait for its verified webhook, or reconcile.
  *  - PENDING: the provider accepted it and will confirm asynchronously.
@@ -37,7 +39,7 @@ export function classifyFailure(e: unknown): FailureVerdict {
   if (e instanceof RealModeNotApprovedError) return v('BUSINESS_REJECTION', e.code, false, false, false);
   if (e instanceof ProviderError) {
     switch (e.code) {
-      case 'RATE_LIMITED': return v('RETRYABLE', e.code, false, true, true);
+      case 'RATE_LIMITED': return v('RETRYABLE', e.code, false, false, true); // W65 decision: RETRYABLE retries the SAME provider with the SAME key and never fails over (contract FAILURE_POLICY); parity-tested
       case 'UNAUTHORIZED': case 'INVALID_REQUEST': return v('DEFINITIVE', e.code, false, true, false);
       case 'REJECTED': return v('BUSINESS_REJECTION', e.code, false, false, false);
       case 'TIMEOUT': case 'NETWORK': case 'PROVIDER_UNAVAILABLE': case 'BAD_RESPONSE': default: return v('UNKNOWN', e.code, true, false, false);
