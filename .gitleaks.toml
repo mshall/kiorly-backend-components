@@ -11,4 +11,5 @@ paths = [
   '''\.unit\.spec\.ts$''',
   '''(^|/)src/common/(config|security)\.ts$''',
   '''(^|/)src/ops/internal-dashboards\.service\.ts$''',
+  '''^src/test-kit/pay-fixtures/fixtures/''', # synthetic pay vendor fixture data moved from the service repos (marketplace baseline covered the same files)
 ]
