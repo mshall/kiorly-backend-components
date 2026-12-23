@@ -32,7 +32,7 @@ export class PayOrderHandle implements OnModuleInit {
     // (a fee that was waived or reversed meanwhile keeps the money held for finance to refund). A failure rejects, so the durable pay.order_captured row is retried; both steps replay safely.
     this.pay.onOrderCaptured('SURGICAL_FEE', async (p) => {
       if (!this.raFee) throw new Error('pay.order_captured SURGICAL_FEE: the marketplace fee handle is not bound (the row is retried, the capture is never dropped)');
-      const r = await this.raFee.onCaptured(p);
+      const r = await this.raFee.onCaptured({ paymentId: p.paymentId, orderRef: p.orderRef, amountMinor: p.amountMinor }); // only the fields of the contract cross the wire (the outbox payload also carries the purpose)
       if (r?.applied) await this.postFeeReceived({ feeId: p.orderRef, paymentId: p.paymentId, amountMinor: p.amountMinor });
     });
   }
