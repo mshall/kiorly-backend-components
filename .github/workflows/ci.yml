@@ -33,6 +33,7 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: "26" }
       - run: node tools/tree-gate.mjs
+      - run: node --test tools/ci-docs-only-polarity.test.mjs
   typecheck:
     needs: changes
     if: needs.changes.outputs.code == 'true'
