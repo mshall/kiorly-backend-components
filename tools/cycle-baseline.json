@@ -15,10 +15,6 @@
       "service-ports"
     ],
     [
-      "common",
-      "safety"
-    ],
-    [
       "outbox",
       "prisma"
     ]
@@ -27,7 +23,6 @@
     "channel-config->messaging",
     "commissions->market",
     "commissions->pay",
-    "common->safety",
     "engagement->market",
     "engagement->patient",
     "market->service-ports",
@@ -41,13 +36,12 @@
     "pay->service-ports",
     "prisma->outbox",
     "providers->channel-config",
-    "safety->common",
     "service-ports->engagement",
     "service-ports->patient",
     "service-ports->pay"
   ],
   "maxEver": {
     "modules": 7,
-    "edges": 21
+    "edges": 19
   }
 }
