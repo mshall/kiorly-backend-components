@@ -33,6 +33,7 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: "26" }
       - run: node tools/tree-gate.mjs
+      - run: node --test tools/ci-docs-only-polarity.test.mjs
   typecheck:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -107,4 +108,6 @@ jobs:
       - uses: mshall/kiorly-workspace/.github/actions/aggregate@88d1e5c71857eff6a2c2fd537da72728a1a9774f
         with:
           needs: ${{ toJSON(needs) }}
-          docs-only: ${{ needs.changes.outputs.code != 'true' }}
+          # Fail-safe (AH-V3): docs-only only when `changes` succeeded and code is exactly 'false'.
+          # An empty output or a failed/cancelled/skipped `changes` job means full verification is required.
+          docs-only: ${{ needs.changes.result == 'success' && needs.changes.outputs.code == 'false' }}
