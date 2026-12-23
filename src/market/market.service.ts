@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { SVC } from '../common/ports/service-handles';
-import { isPortRemote } from '../service-ports/port-config-public';
+import { isPortRemote } from '../common/ports/port-config';
 import { ApiError, forbidden } from '../common/errors';
 import { FlagsService } from '../control-plane/control-plane-public';
 import { PrismaService } from '../prisma/prisma.service';
