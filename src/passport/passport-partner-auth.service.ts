@@ -5,7 +5,7 @@ import { cfg } from '../common/config';
 import { ApiError } from '../common/errors';
 import { ipHashOf } from '../common/privacy-hash';
 import { PgRateLimiter, SlidingWindowLimiter, type RateLimiter } from '../common/rate-limit';
-import { clinicAuthMode, clinicOrgSecret } from '../commissions/commissions-public';
+import { clinicAuthMode, clinicOrgSecret } from '../common/commission-partner-signing';
 import { PartnerRegistry } from '../partners/partners-public';
 import { PrismaService } from '../prisma/prisma.service';
 import type { PassportProduct } from './passport-core';

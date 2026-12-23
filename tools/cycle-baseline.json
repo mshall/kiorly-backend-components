@@ -1,24 +1,16 @@
 {
   "sccs": [
     [
-      "commissions",
-      "passport",
-      "pay"
-    ],
-    [
       "outbox",
       "prisma"
     ]
   ],
   "edges": [
-    "commissions->pay",
     "outbox->prisma",
-    "passport->commissions",
-    "pay->passport",
     "prisma->outbox"
   ],
   "maxEver": {
-    "modules": 3,
-    "edges": 5
+    "modules": 2,
+    "edges": 2
   }
 }
