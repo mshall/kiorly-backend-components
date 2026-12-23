@@ -1,4 +1,4 @@
-import type { PortName } from '../../service-ports/port-contract';
+import type { PortName } from '../../service-ports/service-ports-public';
 import { PORT_DEFS } from './port-definitions';
 
 /**

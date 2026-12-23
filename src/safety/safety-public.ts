@@ -5,3 +5,4 @@ export type { SpecialtyCode } from './symptoms';
 export { detectPhi, redactPhi, detectAbuse } from './phi';
 export type { PhiKind } from './phi';
 export { normalizeText } from './text';
+export { foldLatin, unifyHyphens, identityKey } from './latin-fold';

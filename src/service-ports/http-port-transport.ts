@@ -3,7 +3,7 @@ import { CircuitBreaker } from './circuit-breaker';
 import { DOMAIN_ANSWER_5XX_CODES, PortError, PortUnavailableError, portErrorExtra, portPath, wire, type PortDef, type PortName } from './port-contract';
 import { callerName, peerUrl, portSecrets, type Env } from './port-config';
 import { signPortRequest } from './port-signing';
-import { outboundCorrelationHeaders } from '../observability/correlation';
+import { outboundCorrelationHeaders } from '../observability/observability-public';
 
 export interface RetryBudgetOptions { /** token bucket size per port (also the starting level) */ max: number; /** tokens returned by each successful call */ perSuccess: number }
 export interface TransportOptions {
