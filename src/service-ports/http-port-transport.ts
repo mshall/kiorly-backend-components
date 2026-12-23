@@ -3,8 +3,9 @@ import { CircuitBreaker } from './circuit-breaker';
 import { DOMAIN_ANSWER_5XX_CODES, PortError, PortUnavailableError, portErrorExtra, portPath, wire, type PortDef, type PortName } from './port-contract';
 import { callerName, peerUrl, portSecrets, type Env } from './port-config';
 import { signPortRequest } from './port-signing';
+import { outboundCorrelationHeaders } from '../observability/correlation';
 
-export interface TransportOptions { env?: Env; fetchImpl?: typeof fetch; retries?: number; breakerThreshold?: number; breakerResetMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> }
+export interface TransportOptions { env?: Env; fetchImpl?: typeof fetch; retries?: number; breakerThreshold?: number; breakerResetMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; /** Forward x-request-id and traceparent from the current correlation scope (default on; sends nothing when no scope is active). */ propagateCorrelation?: boolean }
 
 /**
  * HTTP adapter: signs, posts, applies the per-op timeout, a per-port circuit breaker and bounded retries. A mutating call is retried ONLY with the same
@@ -34,12 +35,13 @@ export class HttpPortTransport {
     const path = portPath(def.name, op);
     const f = this.o.fetchImpl ?? fetch;
     const attempts = 1 + (this.o.retries ?? 2);
+    const correlation = this.o.propagateCorrelation === false ? {} : outboundCorrelationHeaders(); // empty outside a correlated request
     let last: PortUnavailableError | undefined;
     for (let i = 0; i < attempts; i++) {
       if (!br.allow()) throw new PortUnavailableError('PORT_CIRCUIT_OPEN', `${def.name}: circuit open`);
       const signed = signPortRequest({ caller: callerName(env), secret, method: 'POST', path, body, idempotencyKey, now: (this.o.now ?? Date.now)(), nonce: randomUUID() }); // fresh nonce and timestamp per attempt
       try {
-        const res = await f(`${base}${path}`, { method: 'POST', headers: { ...signed.headers, 'content-type': 'application/json', accept: 'application/json' }, body, signal: AbortSignal.timeout(opDef.timeoutMs) });
+        const res = await f(`${base}${path}`, { method: 'POST', headers: { ...correlation, ...signed.headers, 'content-type': 'application/json', accept: 'application/json' }, body, signal: AbortSignal.timeout(opDef.timeoutMs) });
         const text = await res.text();
         let data: unknown; try { data = text ? JSON.parse(text) : undefined; } catch { data = undefined; }
         const domain = res.status >= 500 && (data as { domain?: unknown } | undefined)?.domain === true && DOMAIN_ANSWER_5XX_CODES.includes(String((data as { code?: unknown }).code)); // the owner's own domain answer, not a transport failure
