@@ -31,7 +31,9 @@ export class PortError extends Error {
 }
 /** Timeout, network error, 5xx/429 or open circuit: the outcome is UNKNOWN or the peer is down. Retry with the same idempotency key. */
 export class PortUnavailableError extends PortError {
-  constructor(code: 'PORT_TIMEOUT' | 'PORT_NETWORK' | 'PORT_5XX' | 'PORT_CIRCUIT_OPEN' | 'PORT_NOT_CONFIGURED', message?: string) { super(503, code, message); }
+  constructor(code: 'PORT_TIMEOUT' | 'PORT_NETWORK' | 'PORT_5XX' | 'PORT_CIRCUIT_OPEN' | 'PORT_NOT_CONFIGURED' | 'PORT_IN_FLIGHT', message?: string) { super(503, code, message); }
+  /** PORT_IN_FLIGHT: the callee still runs the first call with this key, so the outcome is UNCERTAIN (not a definitive refusal); retry with the SAME key or look up later. */
+  get uncertain(): boolean { return this.code === 'PORT_IN_FLIGHT' || this.code === 'PORT_TIMEOUT'; }
 }
 export class PortNotWiredError extends PortError {
   constructor(port: string, op: string) { super(501, 'PORT_OP_NOT_WIRED', `${port}.${op} has a contract but no handler is wired yet`); }
