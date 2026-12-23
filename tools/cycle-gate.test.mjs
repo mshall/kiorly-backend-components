@@ -79,7 +79,7 @@ test('CLI: exits 1 when a cycle is added to a copy of the real tree, 0 on the un
   fs.mkdirSync(path.join(copy, 'zz-join'));
   fs.writeFileSync(path.join(copy, 'zz-join/j.ts'), `import { cfg } from '../common/config';\nexport const j = cfg;\n`);
   fs.appendFileSync(path.join(copy, 'common/config.ts'), `\nimport { j } from '../zz-join/j';\nexport const jj = j;\n`);
-  const grown = run(); assert.equal(grown.status, 1); assert.match(grown.stderr, /joined a baseline cycle: zz-join/);
+  const grown = run(); assert.equal(grown.status, 1); assert.match(grown.stderr, /cycle grew: zz-join joined a baseline cycle/);
 });
 
 test('BASELINE: committed baseline equals the real tree today (one cycle of 21 modules) and stays in step', () => {
