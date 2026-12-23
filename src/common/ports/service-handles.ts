@@ -50,6 +50,8 @@ export const SVC = {
   payRefundCredit: Symbol('SVC_PAY_REFUND_CREDIT'),
   /** Pay is provider-owned (DEFECT-24): the marketplace opens a revenue-assurance fee checkout, reads the payment and asks for the fee ledger legs through this handle, so the payment lives where Pay routes every follow-up call. */
   payOrder: Symbol('SVC_PAY_ORDER'),
+  /** Pay is provider-owned (AH-C1 P1): marketplace payment readers (care-hub, continuity, referral, payment-signals, passport-finance) read payment facts and claim a subject through this handle instead of the PaymentIntent and Refund tables. */
+  payReads: Symbol('SVC_PAY_READS'),
   /** The marketplace owns the revenue-assurance fee state: the provider (Pay owner) reports a captured SURGICAL_FEE payment here and posts the fee ledger legs once the marketplace applied it. */
   raFeeCapture: Symbol('SVC_RA_FEE_CAPTURE'),
   /** Live-market state (market.<cc>.live flag definitions, values and gate evidence) is written by the marketplace (wizard publish, super admin); the provider reads it over the signed port, fail closed. */
