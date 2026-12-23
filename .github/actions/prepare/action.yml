@@ -1,8 +1,8 @@
 name: prepare
-description: Node, the pinned shared libraries (built from their public repositories, cached by libs.lock.json), the dev Prisma client and npm install
+description: Node, the pinned shared libraries (built from their public repositories), the dev Prisma client and npm install. The installed tree (vendor, .dev, node_modules) is cached by an exact digest of every input that shapes it, so the three jobs that call this (and later runs) restore it instead of rebuilding it; a miss rebuilds from scratch exactly as before.
 inputs:
   libs-key:
-    description: hashFiles('libs.lock.json', 'moved.json') of the caller
+    description: hashFiles('libs.lock.json', 'moved.json') of the caller (kept for the vendor cache key)
     required: true
 runs:
   using: composite
@@ -11,7 +11,35 @@ runs:
       with:
         path: vendor
         key: libs-${{ runner.os }}-${{ inputs.libs-key }}
+    - name: Digest of everything that shapes the installed tree
+      id: dig
+      shell: bash
+      run: |
+        set -euo pipefail
+        # hashFiles() is not available in composite actions. Node major, lockfile, manifest, pinned libs, schema source and the setup scripts are all inputs.
+        d="$( { cat package.json package-lock.json libs.lock.json moved.json tools/dev-setup.mjs tools/libs.mjs tools/gen-prisma-client.mjs; printf 'node26'; } | sha256sum | awk '{print $1}')"
+        echo "digest=$d" >> "$GITHUB_OUTPUT"
+    - name: Restore installed tree (exact key, no restore-keys)
+      id: tree
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          node_modules
+          .dev
+          vendor
+        key: tree-${{ runner.os }}-${{ runner.arch }}-${{ steps.dig.outputs.digest }}
     - uses: mshall/kiorly-workspace/.github/actions/setup-node-cached@88d1e5c71857eff6a2c2fd537da72728a1a9774f
       with:
         node-version: "26"
+        install: ${{ steps.tree.outputs.cache-hit != 'true' }}
         install-command: node tools/dev-setup.mjs
+    # Saved straight after the install, before any job step can change the tree.
+    - name: Save installed tree
+      if: steps.tree.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          node_modules
+          .dev
+          vendor
+        key: tree-${{ runner.os }}-${{ runner.arch }}-${{ steps.dig.outputs.digest }}
