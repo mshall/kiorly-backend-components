@@ -2,6 +2,10 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.6.0 (minor, additive; V21 P2 wave 1)
+- New marketplace-served read handle `growthOwner` (`SVC.growthOwner`, `SERVICE_HANDLE_EXPOSURE.growthOwner`, type `GrowthOwnerPort` in `common/ports/growth-owner.port`): `slugSnapshot` (cursor snapshot of the public growth slugs) and `widgetPolicy` (the ACTIVE WIDGET_POLICY or `null`). Contracts `growth.slug-projection.v1` and `growth.widget-policy.v1` (`@kiorly/contracts` 2.1.0). Reads only, strict and fail closed (typed 503; no `soft`). The provider widget module binds the remote client instead of reading the marketplace tables.
+- Compatibility: nothing existing changes; a peer on an older pin simply does not serve `growthOwner` (the provider keeps its current read until it adopts both pins).
+
 ## 0.5.1 (patch, no behaviour change)
 - `media-purge` imports the CDN purge helpers through the package façade `platform/platform-public` instead of the adapter file, so a consumer's module-boundary test (cross-module imports only through `*-public`) passes with this package pinned.
 
