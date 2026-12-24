@@ -238,6 +238,9 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Review integrity (nobody reviews themselves, their own facility or their own agency): the checked rows are provider-owned, so the provider serves the check (a read that throws the owner's 403 SELF_REVIEW). The marketplace
   // feedback service asks it before accepting a review. Strict, no `soft`: an unreachable provider is a typed 503 and the review is refused. Callers allow-list: marketplace.
   reviewGuard: { zone: 'PROVIDER', read: ['check'], command: [] },
+  // V21 P2 wave 1 (contracts growth.slug-projection.v1 and growth.widget-policy.v1, @kiorly/contracts 2.1.0): the marketplace owns the growth slugs and the versioned growth config; the provider widget module reads a cursor snapshot of the public
+  // slugs and the ACTIVE widget policy instead of the tables. Two reads, no commands. Strict, no `soft`: an unreachable marketplace is a typed 503 and the caller keeps its degraded answer (last projection, in-process policy default). Callers allow-list: provider.
+  growthOwner: { zone: 'MARKETPLACE', read: ['slugSnapshot', 'widgetPolicy'], command: [] },
   // Pay money command: the unspent rest of an expired REFUND_CREDIT lot goes back to the ORIGINAL payment method exactly once. Business key = lot + source refund + amount (a replay returns the first
   // answer; the owner method is itself idempotent per lot and amount). Strict, fail closed: an unreachable provider is a typed 503 and the marketplace outbox retries with backoff, never dropping the row.
   // The marketplace keeps the durable outbox row; its handler is a thin caller of this command and runs no Pay logic. Callers allow-list: marketplace.

@@ -58,6 +58,8 @@ export const SVC = {
   marketState: Symbol('SVC_MARKET_STATE'),
   /** Review-integrity check (nobody reviews themselves, their facility or their agency): the provider reads the practitioner links, affiliations and relationships, so it serves the check; the marketplace feedback service asks it. */
   reviewGuard: Symbol('SVC_REVIEW_GUARD'),
+  /** The marketplace owns the growth slugs and the versioned growth config: the provider widget module reads the public slug snapshot and the ACTIVE widget policy through this handle (contracts growth.slug-projection.v1, growth.widget-policy.v1), never the tables. */
+  growthOwner: Symbol('SVC_GROWTH_OWNER'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
 
