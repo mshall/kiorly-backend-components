@@ -125,7 +125,7 @@
     "@types/supertest": "^7.2.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
-    "fast-check": "^4.11.1",
+    "fast-check": "^5.0.1",
     "jest": "^30.5.2",
     "jose": "^6.3.1",
     "pg": "^8.23.1",
@@ -159,5 +159,11 @@
     "supertest": {
       "optional": true
     }
+  },
+  "overrides": {
+    "effect": "3.22.6",
+    "mysql2": "3.27.0",
+    "minimatch": "11.0.22",
+    "glob": "14.0.7"
   }
 }
