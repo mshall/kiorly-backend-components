@@ -1,4 +1,4 @@
-import { batchPaths, CLOUDFRONT_MAX_PATHS, normalisePurgePaths } from '../platform/adapters/cdn/cdn-purge.port';
+import { batchPaths, CLOUDFRONT_MAX_PATHS, normalisePurgePaths } from '../platform/platform-public';
 import { CdnNotImplementedError, type CdnPurgeAdapter, type InvalidationStatus } from './types';
 
 /**
