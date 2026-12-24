@@ -3,5 +3,6 @@
   "core": ["common", "prisma", "auth", "control-plane", "outbox", "market", "service-ports", "service-profile", "platform", "safety", "health", "webhooks", "policy", "ops", "content-i18n", "channel-config", "status", "sandbox", "help", "demo", "kiorly-markets", "reference-catalogue"],
   "pay": ["pay", "commissions", "patient-pay", "finance-documents", "product-plans"],
   "comms": ["comms", "messaging", "engagement"],
+  "messaging": ["messaging"],
   "identity": ["patient", "passport", "passport-v2-g1", "relationships", "organization-registry", "address", "family-hub", "providers", "partners", "reliability", "empi", "qualification", "enterprise-ops"]
 }

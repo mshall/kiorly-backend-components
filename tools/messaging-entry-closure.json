@@ -1,0 +1,6 @@
+{
+  "_doc": "AH-D1 slice 1. Modules (first directory under src) that src/entry/messaging.ts may load at runtime. Ratchet: the closure must stay inside this list; the list may only shrink. `forbidden` can never be added to the list, whatever this file says (the test hard-codes the same names).",
+  "entry": "entry/messaging.ts",
+  "allowed": ["common", "messaging", "prisma", "providers"],
+  "forbidden": ["pay", "commissions", "patient-pay", "finance-documents", "ops", "enterprise-ops", "help", "auth", "passport", "patient", "organization-registry", "service-ports", "control-plane", "channel-config"]
+}
