@@ -5,7 +5,7 @@ import type { Response } from 'express';
 import { AuthUser, CurrentUser, OpsOnly, Public, StepUp, SuperAdminOnly } from '../common/auth';
 import { flagConsoleOf, flagOwner, ownsFlagProduct } from '../auth/flag-owner-public';
 import { badRequest, forbidden } from '../common/errors';
-import { FLAG_CATALOGUE, KIORLY_OWN_FLAGS } from './flag-catalogue';
+import { FLAG_CATALOGUE, KIORLY_OWN_FLAGS, KUXF_KILL_SWITCH_FLAGS } from './flag-catalogue';
 import type { FlagScope } from './flag-catalogue';
 import { LOCAL_HIERARCHY_SCOPES } from './flag-hierarchy';
 import { FlagGuard } from './flag.guard';
@@ -94,7 +94,7 @@ export class ControlPlaneController {
   @ApiOperation({ summary: 'Effective state of every Kiorly flag (for web/mobile to hide entry points)' })
   async effective(@Query('market') market = 'EG') {
     const out: Record<string, { enabled: boolean; reason: string; scope?: string }> = {};
-    for (const f of FLAG_CATALOGUE.filter((x) => KIORLY_OWN_FLAGS.includes(x.key))) {
+    for (const f of FLAG_CATALOGUE.filter((x) => KIORLY_OWN_FLAGS.includes(x.key) || KUXF_KILL_SWITCH_FLAGS.includes(x.key))) {
       const r = await this.flags.evaluate(f.key, { market });
       out[f.key] = { enabled: r.effective, reason: r.reason, scope: r.scope };
     }

@@ -448,3 +448,11 @@ export const flagKeyNames = (key: string): string[] => [key];
     have.add(c.key);
   }
 }
+
+/**
+ * KUXF kill switches (contracts 2.6.0 onwards: `kuxf.*`, product `all`, class Module, default ON, no launch lock, no gate). They are not enforced by a server route, so they are
+ * not part of KIORLY_OWN_FLAGS (whose members the flag-OFF contract tests expect to be enforced), but the apps read them from the public effective-flags answer: absent or true
+ * keeps the shared capability ON, only an explicit false turns it off. Derived from the catalogue so a new contracts kill switch is served with no manual step; a launch-locked or
+ * gated key (none exists today) is never served here.
+ */
+export const KUXF_KILL_SWITCH_FLAGS: string[] = FLAG_CATALOGUE.filter((f) => f.key.startsWith('kuxf.') && f.class === 'MODULE' && !f.launchLocked && !f.gateHint && !(f.gateIds?.length)).map((f) => f.key);
