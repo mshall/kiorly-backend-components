@@ -62,6 +62,8 @@ export const SVC = {
   growthOwner: Symbol('SVC_GROWTH_OWNER'),
   /** The marketplace owns the patient feedback (Review) rows: the provider reads the PUBLIC summary (per-provider rating counts and newest public comments) and one organisation's public feedback through this handle (contract reviews.public-summary.v1), never the table. */
   reviewsPublic: Symbol('SVC_REVIEWS_PUBLIC'),
+  /** The marketplace owns the analytics event rows: the provider liquidity dashboard reads event COUNTS (per name, care type and visit location) through this handle (contract analytics.event.v1), never the table. Events themselves travel as `analytics.event.recorded.v1`. */
+  analyticsAggregate: Symbol('SVC_ANALYTICS_AGGREGATE'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
 
