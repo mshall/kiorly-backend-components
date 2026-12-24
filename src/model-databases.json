@@ -263,7 +263,7 @@
  "PartnerFunnelMark": "MARKETPLACE",
  "PartnerIntakeNonce": "MARKETPLACE",
  "PartnerLead": "MARKETPLACE",
- "PartnerRegistration": "MARKETPLACE",
+ "PartnerRegistration": "PROVIDER",
  "PartnershipCode": "MARKETPLACE",
  "PartnershipCodeRedemption": "MARKETPLACE",
  "PartnershipProgram": "MARKETPLACE",

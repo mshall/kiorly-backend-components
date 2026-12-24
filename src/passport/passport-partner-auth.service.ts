@@ -9,7 +9,7 @@ import { clinicAuthMode, clinicOrgSecret } from '../common/commission-partner-si
 import { PartnerRegistry } from '../partners/partners-public';
 import { PrismaService } from '../prisma/prisma.service';
 import type { PassportProduct } from './passport-core';
-import { MARKETPLACE_OWNED_ACCESS, type MarketplaceOwnedAccess } from '../common/ports/owner-reads.port';
+import { MARKETPLACE_OWNED_ACCESS, type MarketplaceOwnedAccess, PROVIDER_OWNED_ACCESS, type ProviderOwnedAccess } from '../common/ports/owner-reads.port';
 
 export type PassportPartnerReq = { ip?: string; originalUrl: string; method: string; rawBody?: Buffer; headers: Record<string, string | string[] | undefined> };
 export type PassportPartnerAuth = { orgRef: string; product: PassportProduct; clientKey: string; /** opts.tenantOrgRef only: the centre named in X-Kiorly-Org-Ref (multi-centre products) */ tenantOrgRef?: string };
@@ -27,7 +27,7 @@ const lim = (name: string, def: number) => { const n = Number(process.env[name])
 @Injectable()
 export class PassportPartnerAuthService {
   private readonly limiter: RateLimiter;
-  constructor(private readonly prisma: PrismaService, @Inject(MARKETPLACE_OWNED_ACCESS) private readonly marketplaceAccess: MarketplaceOwnedAccess, private readonly partners: PartnerRegistry) {
+  constructor(private readonly prisma: PrismaService, @Inject(MARKETPLACE_OWNED_ACCESS) private readonly marketplaceAccess: MarketplaceOwnedAccess, private readonly partners: PartnerRegistry, @Inject(PROVIDER_OWNED_ACCESS) private readonly providerAccess: ProviderOwnedAccess) {
     this.limiter = process.env.RATE_LIMIT_STORE === 'memory' ? new SlidingWindowLimiter() : new PgRateLimiter(prisma as never);
   }
 
@@ -67,7 +67,7 @@ export class PassportPartnerAuthService {
     let orgRef: string;
     if (product === 'CLINIC') {
       if (!claimedHeader || !ORG_RE.test(claimedHeader)) throw new ApiError(401, 'PARTNER_UNAUTHORIZED', 'X-Kiorly-Org-Ref is required');
-      if (await this.marketplaceAccess.partnerRegistration().findUnique({ where: { id: claimedHeader }, select: { id: true } })) throw new ApiError(403, 'PARTNER_ORG_MISMATCH', 'A partner can only act for its own organisation');
+      if (await this.providerAccess.partnerRegistration().findUnique({ where: { id: claimedHeader }, select: { id: true } })) throw new ApiError(403, 'PARTNER_ORG_MISMATCH', 'A partner can only act for its own organisation');
       orgRef = claimedHeader;
     } else {
       if (!registrationId) throw new ApiError(403, 'PARTNER_ORG_UNKNOWN', 'This client is not a registered partner organisation'); // env-default dev credentials carry no organisation
