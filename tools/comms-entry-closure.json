@@ -1,0 +1,7 @@
+{
+  "_doc": "AH-D1 stage 1. Modules (first directory under src) that src/entry/comms-core.ts (comms + messaging) may load at runtime. Ratchet: the closure must stay inside this list; the list may only shrink. `authFiles` is the only part of `auth` the entry may reach (the pure flag-ownership table behind auth/flag-owner-public); the Nest auth module, guards and session service stay out. MEASURED before cut 6b (control-plane importing the auth barrel): auth 26 files, common 49 files; after: auth 2 files, common 46.",
+  "entry": "entry/comms-core.ts",
+  "allowed": ["auth", "channel-config", "common", "comms", "content-i18n", "control-plane", "messaging", "outbox", "prisma", "providers"],
+  "authFiles": ["auth/flag-owner-public.ts", "auth/internal-roles.ts"],
+  "forbidden": ["pay", "commissions", "patient-pay", "finance-documents", "ops", "enterprise-ops", "help", "patient", "passport", "organization-registry", "service-ports", "engagement", "market"]
+}

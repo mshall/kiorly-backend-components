@@ -3,7 +3,7 @@ import { ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiQuery, A
 import { IsBoolean, IsDateString, IsIn, IsOptional, IsString, IsUrl, MaxLength } from 'class-validator';
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, OpsOnly, Public, StepUp, SuperAdminOnly } from '../common/auth';
-import { flagConsoleOf, flagOwner, ownsFlagProduct } from '../auth/auth-public';
+import { flagConsoleOf, flagOwner, ownsFlagProduct } from '../auth/flag-owner-public';
 import { badRequest, forbidden } from '../common/errors';
 import { FLAG_CATALOGUE, KIORLY_OWN_FLAGS } from './flag-catalogue';
 import type { FlagScope } from './flag-catalogue';

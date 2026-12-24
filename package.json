@@ -31,6 +31,10 @@
       "types": "./dist/entry/messaging.d.ts",
       "default": "./dist/entry/messaging.js"
     },
+    "./comms-core": {
+      "types": "./dist/entry/comms-core.d.ts",
+      "default": "./dist/entry/comms-core.js"
+    },
     "./package.json": "./package.json",
     "./tools/*": "./tools/*",
     "./*.json": "./dist/*.json",
