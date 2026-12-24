@@ -4,3 +4,5 @@ export { RealAdapter, defaultHttp, type HttpFn, type RealConfig, type RealSpec }
 export { templateOf } from './adapters/growth/searchconsole.adapter';
 export * from './adapters/cdn/cdn-purge.port';
 export * from './adapters/object-storage/object-store.port';
+export * from './adapters/object-storage/s3-blob-store';
+export * from './adapters/object-storage/storage-adapter';
