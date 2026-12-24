@@ -32,7 +32,7 @@ export const ZONE_READ_OWNER: Record<ZoneReadModel, OwnerZone> = {
   CustomerSuccessAccount: 'MARKETPLACE', RewardLedgerEntry: 'MARKETPLACE', RefundDestinationChoice: 'MARKETPLACE', SeoSettingVersion: 'MARKETPLACE', RaAgreement: 'MARKETPLACE', TravelSupplierContract: 'MARKETPLACE',
   TravelAgency: 'MARKETPLACE', TravelAgencyMember: 'MARKETPLACE', Lead: 'MARKETPLACE', OpsStaffContact: 'MARKETPLACE', PartnerLead: 'MARKETPLACE', PartnerFunnelMark: 'MARKETPLACE',
   SurgicalCase: 'MARKETPLACE', SurgicalActorScope: 'MARKETPLACE', FollowUpReminder: 'MARKETPLACE', SharedRecord: 'MARKETPLACE', PatientInsuranceMembership: 'MARKETPLACE',
-  PartnerRegistration: 'MARKETPLACE',
+  PartnerRegistration: 'PROVIDER', // F-01 / D10 (W260): the provider owns the partner registry
 };
 
 export const OWNED_DELEGATES: Record<OwnerZone, readonly string[]> = { PROVIDER: PROVIDER_OWNED_DELEGATES, MARKETPLACE: MARKETPLACE_OWNED_DELEGATES };

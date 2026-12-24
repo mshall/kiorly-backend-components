@@ -34,8 +34,11 @@ export const PROVIDER_OWNED_DELEGATES = [
   'registryFacility', 'registryPractitioner', 'registryAffiliation', 'registryPrivilege',
   'labBooking', 'labOrder', 'labFacilityRecord', 'imagingBooking', 'imagingFacilityRecord', 'imagingReferral', 'pharmacyOrder',
   'kiorlyPatientLink', 'partnerConnection', 'partnerEnrolment', 'providerApplication', 'widgetRegistration',
+  // F-01 / D10 (W260): the partner registry is owned by the PROVIDER (onboarding outcome, credentials used at request time). It stays listed under the MARKETPLACE tokens below for ONE
+  // transition release (expand, then contract) so a peer on an older pin keeps answering; nothing in this package reads it through the MARKETPLACE tokens any more.
+  'partnerRegistration',
 ] as const;
-/** Tables the MARKETPLACE zone owns (partner registration, vertical bookings, vault shares, surgical and travel workspace, slugs, analytics); the growth module binds the token. */
+/** Tables the MARKETPLACE zone owns (partner registration is listed for the transition only: its owner is the PROVIDER, see above; vertical bookings, vault shares, surgical and travel workspace, slugs, analytics); the growth module binds the token. */
 export const MARKETPLACE_OWNED_DELEGATES = [
   'partnerRegistration', 'partnerIntakeNonce', 'verticalBooking', 'sharedRecord', 'recordShareConsent',
   'surgicalActorScope', 'surgicalProcedure', 'surgicalCase', 'surgicalQuotation', 'raDispute', 'travelAgency', 'travelAgencyMember', 'travelAgreement', 'review',
@@ -85,6 +88,8 @@ export const PROVIDER_OWNED_ACCESS_OPS = {
   identityRegistration: ['create', 'findMany', 'findUnique', 'update'],
   partnerConnection: ['findFirst'],
   reconciliationRun: ['create', 'findMany', 'findUnique'],
+  /** F-01 / D10: partner credentials and webhook secrets. Every operation the registry needs (inbound webhook auth, outbound conn, onboarding go-live, ops console); no delete. */
+  partnerRegistration: ['count', 'create', 'findFirst', 'findMany', 'findUnique', 'update', 'upsert'],
 } as const;
 export const MARKETPLACE_OWNED_ACCESS_OPS = {
   analyticsEvent: ['create'],
@@ -93,6 +98,7 @@ export const MARKETPLACE_OWNED_ACCESS_OPS = {
   surgicalCase: ['findMany'],
   sharedRecord: ['findMany', 'findUnique'],
   growthConfigVersion: ['create', 'findFirst'],
+  /** TRANSITION ONLY (F-01 / D10): the owner is the PROVIDER (PROVIDER_OWNED_ACCESS_OPS.partnerRegistration). Kept for one release so an older peer pin still resolves; removed in the contract step. */
   partnerRegistration: ['create', 'findFirst', 'findMany', 'findUnique', 'update', 'upsert'],
   recordAccessEvent: ['create'],
   customerSuccessAccount: ['count', 'create', 'findFirst', 'findMany', 'findUnique', 'findUniqueOrThrow', 'updateMany'],

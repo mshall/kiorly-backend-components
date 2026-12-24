@@ -1,7 +1,7 @@
 import { signKiorlyRequest } from '@kiorly/contracts';
 import { canonicalQuery, clinicOrgSecret, signStatementQuery } from './commission-partner-signing';
 import { CommissionPartnerStatementService, type PartnerStatementReq } from './commission-partner-statement.service';
-import { MARKETPLACE_OWNED_ACCESS_OPS, buildAccess } from '../common/ports/owner-reads.port';
+import { MARKETPLACE_OWNED_ACCESS_OPS, PROVIDER_OWNED_ACCESS_OPS, buildAccess } from '../common/ports/owner-reads.port';
 
 const PATH = '/api/v1/partner/commissions/settlement-statement';
 const CLINIC = { key: 'kx_dev_client', secret: 'kx_dev_webhook_secret' };
@@ -18,7 +18,7 @@ function setup() {
     auditLog: { create: async ({ data }: any) => { audits.push(data); } },
   };
   const partners: any = { webhookAuth: async (kind: string, key: string) => (kind === 'PHARMACY' && key === PH.key ? { secret: PH.secret, registrationId: PH.reg } : kind === 'LAB' && key === 'env_lab' ? { secret: 'env_secret', registrationId: null } : null) };
-  const svc = new CommissionPartnerStatementService(prisma, buildAccess(withAllOps(prisma), MARKETPLACE_OWNED_ACCESS_OPS), partners, {} as never);
+  const svc = new CommissionPartnerStatementService(prisma, buildAccess(withAllOps(prisma), MARKETPLACE_OWNED_ACCESS_OPS), partners, {} as never, buildAccess(withAllOps(prisma), PROVIDER_OWNED_ACCESS_OPS));
   const req = (o: { key?: string; secret?: string; org?: string; query?: Record<string, string>; path?: string; ts?: number; nonce?: string; method?: string; ip?: string } = {}): PartnerStatementReq => {
     const s = signKiorlyRequest({ clientKey: o.key ?? CLINIC.key, clientSecret: o.secret ?? CLINIC.secret, method: o.method ?? 'GET', path: o.path ?? PATH, timestamp: o.ts, nonce: o.nonce });
     // Node lower-cases header names
