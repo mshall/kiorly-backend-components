@@ -21,6 +21,8 @@ const consumers = {
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'platform-proof-'));
 const hostNm = path.join(ROOT, 'node_modules');
 let failures = 0; const check = (n, ok, d = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${n}${ok ? '' : ` ${d}`}`); if (!ok) failures += 1; };
+// AH-D1 slice 1: source-level acceptance (messaging-only closure + compatibility). Run here because this job is already required and the workflow file needs a token scope this change did not have; move to its own CI step later.
+try { execFileSync('node', ['--test', path.join(ROOT, 'tools/messaging-entry-closure.test.mjs')], { stdio: 'inherit' }); check('messaging-only entry closure acceptance test (tools/messaging-entry-closure.test.mjs)', true); } catch { check('messaging-only entry closure acceptance test (tools/messaging-entry-closure.test.mjs)', false, 'see output above'); }
 for (const [name, schemaText] of Object.entries(consumers)) {
   const dir = path.join(base, name);
   fs.mkdirSync(path.join(dir, 'vendor/kiorly-platform'), { recursive: true });
