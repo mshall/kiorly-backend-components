@@ -18,6 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 1 }
+      # Prisma CLI pin (W243, workspace prisma-pin W223): fails on an unpinned runner call to the Prisma CLI (the npm latest tag is Prisma 8) or a pin of another major.
+      # Offline, no install, runs on every PR including docs-only. Change `major` in the same PR as any move to another Prisma major.
+      - uses: mshall/kiorly-workspace/.github/actions/prisma-pin@9e8394bc8439e361ba1aa8b40963a4bfff30b5c1
+        with: { major: "7" }
       - id: c
         uses: mshall/kiorly-workspace/.github/actions/changes@88d1e5c71857eff6a2c2fd537da72728a1a9774f
         with:
