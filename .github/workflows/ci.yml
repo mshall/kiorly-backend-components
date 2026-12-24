@@ -70,7 +70,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:19
+        image: postgres:18
         env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: postgres }
         ports: ["5432:5432"]
         options: >-
@@ -91,7 +91,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:19
+        image: postgres:18
         env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: proof }
         ports: ["5432:5432"]
         options: >-
