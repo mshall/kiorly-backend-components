@@ -2,6 +2,11 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.9.0 (minor; four languages on by default)
+- `platform.i18n_fr` and `platform.i18n_es`: class `LAUNCH_LOCKED` -> `MODULE`, no `launchLocked`, no gate hint (founder decision 24 Dec 2026, mirrors contracts 2.5.0). The gate record `PLATFORM-LANGUAGE-ROLLOUT` and its two assignments are removed (a gate with no flag fails `gate-catalogue.unit.spec.ts`). Doc comments in `flag-catalogue.ts` and `engagement/templates.i18n.ts` updated; the MACHINE_DRAFT-never-sent rule and the separate messaging switch are unchanged.
+- New `control-plane/i18n-flags-default-on.unit.spec.ts`.
+- Compatibility: a consumer on this version resolves both keys ON unless an override row exists; `FlagDefinitionSyncService` updates existing `FlagDefinition` rows at boot (class, `launchLocked`, `gateHint`, `gateIds`). Consumers still on 0.8.0 keep the locked definition. Rollback: pin 0.8.0 and run the reverse `UPDATE`. Release is a DRAFT until the founder gate is recorded or the coordinator rules the code path is the approved one (see the contracts 2.5.0 PR).
+
 ## 0.8.0 (minor, additive; provider handle-reads wave 3)
 - New marketplace-served read handle `analyticsAggregate` (`SVC.analyticsAggregate`, `SERVICE_HANDLE_EXPOSURE.analyticsAggregate`, type `AnalyticsAggregatePort` in `common/ports/analytics-aggregate.port`): `aggregate` (event counts per name and per care type and visit location over a window, market and provider scoped, counts only). Contract `analytics.event.v1` (`@kiorly/contracts` 2.3.0). Read only, strict and fail closed (typed 503; no `soft`). The write half of the contract is the event `analytics.event.recorded.v1` through the outbox, so it adds no handle command.
 - Compatibility: nothing existing changes; a peer on an older pin simply does not serve `analyticsAggregate` (the provider keeps its current read until it adopts both pins).

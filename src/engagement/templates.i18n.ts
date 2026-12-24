@@ -5,7 +5,8 @@
  * STATUS: MACHINE_DRAFT, written from the English source with the glossary and style guides of the programme (formal vous and usted, no clinical wording added).
  * Critical wording (financial, consent, clinical) is NEEDS_NATIVE_REVIEW: a native reviewer AND the domain owner must sign it; until then the layer sends the
  * approved English or Arabic source and marks the message as not in the requested language. Nothing here is sent: fr and es stay off for messaging
- * (platform.i18n_fr / platform.i18n_es plus I18N_MESSAGING_FR_ES, all OFF) and a MACHINE_DRAFT is never sent whatever the switches say.
+ * (platform.i18n_fr / platform.i18n_es are ON by default since contracts 2.5.0 but only make the language selectable; I18N_MESSAGING_FR_ES stays OFF) and a
+ * MACHINE_DRAFT is never sent whatever the switches say.
  *
  * Typography for messages: plain ASCII space before `:` `?` `!` and a straight apostrophe, not the NBSP and typographic apostrophe of the UI style guide. The same text rides
  * on SMS, push, WhatsApp, e-mail and the inbox; U+00A0, U+202F and U+2019 are not in the GSM-7 alphabet and would force UCS-2 (70 characters a segment) on SMS for no
