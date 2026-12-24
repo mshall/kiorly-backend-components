@@ -152,13 +152,17 @@ export function requiredSecretDefaults(env: Env = process.env, devDefaults: Reco
  * so the capability's verifier cannot be satisfied by anyone (fail closed) while the process still boots. Everything else keeps `fallback`.
  */
 const scopedRandom = new Map<string, string>();
-export function scopedSecretFallback(name: string, fallback: string, env: Env = process.env): string {
+/** The random value when `name` is a profile-scoped secret that production Business-only left unset OR blank (an empty string from `${VAR:-}` is "unset", never an HMAC key); `undefined` otherwise. */
+export function scopedSecretRandom(name: string, env: Env = process.env): string | undefined {
   if (env.NODE_ENV === 'production' && isBusinessOnlyProfile(env) && PROFILE_SCOPED_SECRETS[name] && !env[name]?.trim() && !PROFILE_SCOPED_SECRETS[name](env)) {
     let v = scopedRandom.get(name);
     if (!v) { v = randomBytes(32).toString('hex'); scopedRandom.set(name, v); }
     return v;
   }
-  return fallback;
+  return undefined;
+}
+export function scopedSecretFallback(name: string, fallback: string, env: Env = process.env): string {
+  return scopedSecretRandom(name, env) ?? fallback;
 }
 
 export function assertProductionSecrets(env: Env = process.env): void {

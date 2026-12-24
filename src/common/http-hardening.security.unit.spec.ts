@@ -142,6 +142,30 @@ describe('V20.2 F-04 profile-scoped production secrets (W163)', () => {
     expect(() => assertProductionSecrets({ ...businessBase, PAYMENT_MODE: 'mock' })).toThrow(/PSP_FAKE_WEBHOOK_SECRET/);
     expect(() => assertProductionSecrets({ ...businessBase, PAYMENT_MODE: '', PSP_MODE: 'sandbox-fake' })).toThrow(/PSP_FAKE_WEBHOOK_SECRET/);
   });
+  it('fail closed: a scoped secret set to an EMPTY or blank value is treated as unset, so it resolves to a random value and never to an empty HMAC key (W250 review)', () => {
+    const save = { ...process.env };
+    try {
+      Object.assign(process.env, businessBase);
+      for (const blank of ['', ' ', '\t ']) {
+        for (const k of scoped) process.env[k] = blank; // compose `${VAR:-}` style: set, but empty
+        expect(() => assertProductionSecrets({ ...process.env })).not.toThrow(); // exempt as unset, same as the unset case
+        const c = cfg();
+        for (const [name, field] of [['KIORLY_CLIENT_SECRET', c.kiorlyClientSecret], ['KIORLY_WEBHOOK_SECRET', c.kiorlyWebhookSecret], ['PSP_FAKE_WEBHOOK_SECRET', c.pspFakeSecret], ['WHATSAPP_WEBHOOK_SECRET', c.whatsappWebhookSecret]] as const) {
+          expect(field.trim()).not.toBe('');
+          expect(field).toMatch(/^[0-9a-f]{64}$/);
+          expect(field).not.toBe(KIORLY_DEV_SECRET_DEFAULTS[name]);
+        }
+        expect(providerEnv('WHATSAPP').webhookSecret).toMatch(/^[0-9a-f]{64}$/);
+      }
+      process.env.KIORLY_WEBHOOK_SECRET = 'strong-' + 'x'.repeat(40); // a real value is used as is
+      expect(cfg().kiorlyWebhookSecret).toBe(process.env.KIORLY_WEBHOOK_SECRET);
+      process.env.NODE_ENV = 'development'; process.env.KIORLY_WEBHOOK_SECRET = ''; // outside production nothing changes (empty stays empty)
+      expect(cfg().kiorlyWebhookSecret).toBe('');
+    } finally {
+      for (const k of Object.keys(process.env)) if (!(k in save)) delete process.env[k];
+      Object.assign(process.env, save);
+    }
+  });
   it('fail closed: an unset scoped secret never falls back to the published value in production Business-only; default profile and development are unchanged', () => {
     const save = { ...process.env };
     try {
