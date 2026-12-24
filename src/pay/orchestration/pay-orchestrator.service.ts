@@ -330,10 +330,22 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     if (i.payer !== undefined && !(typeof i.payer?.sub === 'string' && i.payer.sub.length > 0 && i.payer.sub.length <= 200)) throw badRequest('INVALID_PAYER', 'payer.sub is a non-empty subject id');
     const key = `${i.product}:${i.tenantRef}:link:${i.idempotencyKey}`;
     const lockKey = i.exclusive ? `pay-link-subject:${i.product}:${i.tenantRef}:${i.subject.type}:${i.subject.id}` : `pay-link-key:${key}`;
-    return this.prisma.$transaction(async (tx) => {
+    // In this process the requests of one key go one at a time BEFORE any database connection is taken: the advisory lock below holds one pooled connection while the work runs on another, so N concurrent
+    // identical requests that each held a connection waiting for the lock would exhaust the pool and starve the holder (found by the provider's 20-way real-Postgres test). The database lock still serialises other processes.
+    return this.inProcessSerial(lockKey, () => this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
       return this.issueLink(i, key);
-    }, { timeout: 30_000 });
+    }, { maxWait: 15_000, timeout: 30_000 }));
+  }
+  private readonly serialTails = new Map<string, Promise<void>>();
+  private async inProcessSerial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.serialTails.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((r) => { release = r; });
+    const tail = prev.then(() => mine);
+    this.serialTails.set(key, tail);
+    await prev;
+    try { return await fn(); } finally { release(); if (this.serialTails.get(key) === tail) this.serialTails.delete(key); }
   }
   private async issueLink(i: Parameters<PayOrchestratorService['createPaymentLink']>[0], key: string) {
     const prior = await this.prisma.payLinkIssue.findUnique({ where: { idempotencyKey: key } });
@@ -377,7 +389,8 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
     for (const l of links) {
       const intent = await this.prisma.paymentIntent.findUnique({ where: { idempotencyKey: `${i.product}:${i.tenantRef}:link:${l.id}` } });
-      const open = l.paymentIntentId ? !!intent && !['CAPTURED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'FAILED', 'CANCELED', 'CANCELLED'].includes(intent.status) : l.expiresAt > now;
+      const finished = !!intent && ['CAPTURED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'FAILED', 'CANCELED', 'CANCELLED'].includes(intent.status); // a finished charge frees the subject even if its link was never marked used
+      const open = !finished && (l.paymentIntentId ? !!intent : l.expiresAt > now);
       if (!open) continue;
       if (intent?.sub && intent.sub !== i.payer?.sub) throw conflict('LINK_PAYER_CONFLICT', 'An open payment for this subject belongs to another payer');
       throw conflict('LINK_SUBJECT_BUSY', 'Another payment for this subject is still open');

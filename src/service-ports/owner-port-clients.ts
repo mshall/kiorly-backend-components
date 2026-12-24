@@ -15,11 +15,11 @@ const log = new Logger('OwnerPortRemote');
 
 const PAY_OWNER_PORTS = new Set(['payOrder', 'payReads']);
 /** Maps a port failure to the typed HTTP exception the caller's code already handles. An unreachable peer is ALWAYS an error (503), never an empty result. */
-export function ownerPortHttpError(e: unknown, port: string): unknown {
+export function ownerPortHttpError(e: unknown, port: string, handleKey?: string): unknown {
   // ApiError (an HttpException with `.code`) on purpose: the marketplace and provider code that already handled the owner's error in one process catches `instanceof ApiError` and reads `.code`,
   // so the same failure over the wire must be the same class, status and body fields (a plain HttpException slipped past those catches and surfaced as an unrelated fallback).
   // AH-C1: the Pay owner has its own typed code, so a product maps it to "try again with the SAME key" (classifyPayError) and never to "assume it worked" or "mint a new link"
-  if (e instanceof PortUnavailableError) return new ApiError(503, PAY_OWNER_PORTS.has(port) ? 'PAY_OWNER_UNAVAILABLE' : 'OWNER_PORT_UNAVAILABLE', `the owning service did not answer (${port}): ${e.code}`, { port, reason: e.code });
+  if (e instanceof PortUnavailableError) return new ApiError(503, PAY_OWNER_PORTS.has(handleKey ?? port) ? 'PAY_OWNER_UNAVAILABLE' : 'OWNER_PORT_UNAVAILABLE', `the owning service did not answer (${port}): ${e.code}`, { port, reason: e.code });
   if (e instanceof PortError) {
     const { code: _c, port: _p, message: m, ...fields } = (e.extra ?? {}) as Record<string, unknown>; // the owner's own client-facing fields; they never override code, port or status
     const message = typeof m === 'string' ? m : e.message || e.code;
@@ -35,7 +35,7 @@ export class OwnerPortRemote {
   constructor(private readonly transport: HttpPortTransport) {}
   async call(port: PortName, op: string, input: unknown, idempotencyKey?: string): Promise<unknown> {
     let res: unknown;
-    try { res = await this.transport.call(PORT_DEFS[port], op, input, idempotencyKey); } catch (e) { throw ownerPortHttpError(e, port); }
+    try { res = await this.transport.call(PORT_DEFS[port], op, input, idempotencyKey); } catch (e) { throw ownerPortHttpError(e, port, (input as { key?: unknown } | null)?.key as string | undefined); } // a service handle call carries its key (payOrder, payReads): the Pay owner has its own typed code
     if (res === undefined) throw new ServiceUnavailableException({ code: 'OWNER_PORT_BAD_RESPONSE', port, message: 'the owning service answered without a result' });
     return decodeWire(res);
   }

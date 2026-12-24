@@ -61,6 +61,17 @@ describe('createPaymentLink (owner): payer, idempotency, one link per key', () =
     expect(db.links.size).toBe(1); expect(db.intents.size).toBe(1);
   });
 
+  it('in one process the requests of a key take at most ONE database transaction at a time (a held connection per waiting request would starve the pool)', async () => {
+    const { db, svc } = setup();
+    let open = 0; let peak = 0;
+    const tx = db.$transaction.bind(db);
+    (db as any).$transaction = async (fn: never, o: never) => { open++; peak = Math.max(peak, open); try { return await (tx as any)(fn, o); } finally { open--; } };
+    await Promise.all(Array.from({ length: 20 }, () => svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }))));
+    expect(peak).toBe(1); expect(db.links.size).toBe(1);
+    const other = await Promise.all(['a', 'b', 'c'].map((s) => svc.createPaymentLink(req({ payer: { sub: `sub_${s}` }, idempotencyKey: `pf-k-${s}-xxxx`, subject: { type: 'PASSPORT_INSTALLMENT', id: `pl_x:${s}` } }))));
+    expect(new Set(other.map((x) => x.id)).size).toBe(3); // different keys are not serialised against each other
+  });
+
   it('retry after partial persistence: the link was keyed but its payment was never written (crash): the retry completes it under the same key, no second link', async () => {
     const { db, svc } = setup();
     const create = db.paymentIntent.create; let crashed = false;
@@ -120,6 +131,14 @@ describe('createPaymentLink (owner): payer, idempotency, one link per key', () =
     expect(res.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(res.filter((r) => r.status === 'rejected')).toHaveLength(1);
     expect(db.links.size).toBe(1); expect(db.intents.size).toBe(1);
+  });
+
+  it('exclusive: a finished charge (failed or captured) frees the subject for a fresh link even though its link was never marked used', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }));
+    db.intents.get(a.intentId!)!.status = 'FAILED';
+    const b = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, idempotencyKey: 'pf-pl_1-1-0-33334-h_a2', exclusive: true }));
+    expect(b.id).not.toBe(a.id); expect(db.intents.get(b.intentId!)!.status).toBe('CREATED');
   });
 
   it('exclusive: once the first link is cancelled the subject is free again', async () => {
