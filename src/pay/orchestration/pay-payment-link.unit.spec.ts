@@ -1,0 +1,139 @@
+import { PayOrchestratorService } from './pay-orchestrator.service';
+import { FakePayDb, fakeControlPlane } from './pay-orchestrator.fake-db';
+
+/**
+ * AH-C1 PR-1: createPaymentLink on the Pay owner. A link is one payment; the payer is part of the payment from the insert and is never overwritten; a retry (after a crash, a timeout or a double click)
+ * answers with the same link and the same payment and never issues a second one; another payer never receives the first payer's link. In-memory store with a faithful advisory-lock model (no Postgres in this repo's unit project).
+ */
+const env = process.env;
+beforeAll(() => { process.env.KX_PAY_ORCHESTRATION = 'true'; process.env.PAY_LINK_SECRET = process.env.PAY_LINK_SECRET ?? 'unit-link-secret-0123456789abcdef0123456789'; });
+afterAll(() => { process.env = env; });
+
+const now = () => new Date();
+function setup() {
+  const db = new FakePayDb({ lock: true });
+  let n = 0;
+  const unified = {
+    createLink: async (a: { subjectId: string; organisationId: string; amountMinor: number; currency: string; ttlSec?: number }) => {
+      const id = `lnk_${++n}`;
+      db.links.set(id, { id, subjectId: a.subjectId, organisationId: a.organisationId, amountMinor: a.amountMinor, currency: a.currency, cancelledAt: null, usedAt: null, paymentIntentId: null, idempotencyKey: null, tokenEnc: null, createdAt: now(), expiresAt: new Date(Date.now() + 86_400_000) });
+      return { id, token: `tok_${id}`, url: `https://pay.test/pay/l/tok_${id}`, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), qr: { kind: 'LINK', content: 'x' } };
+    },
+    cancelLink: async (id: string) => { db.links.get(id)!.cancelledAt = now(); return { id, status: 'CANCELLED' }; },
+  };
+  const cps = { inForce: async () => fakeControlPlane(), suspendedTargets: async () => new Set<string>() } as never;
+  const svc = new PayOrchestratorService(db as never, { queueProductEvent: async () => undefined } as never, cps, {} as never, unified as never);
+  return { db, svc };
+}
+const req = (o: Record<string, unknown> = {}) => ({ product: 'kiorly-clinic', tenantRef: 'org_1', subject: { type: 'PASSPORT_INSTALLMENT', id: 'pl_1:1' }, amountMinor: 33_334, currency: 'EGP', idempotencyKey: 'pf-pl_1-1-0-33334-h_a', ...o });
+const live = (db: FakePayDb) => [...db.links.values()].filter((l) => !l.cancelledAt);
+
+describe('createPaymentLink (owner): payer, idempotency, one link per key', () => {
+  it('with a payer: the payment carries that subject from the insert and the answer says so', async () => {
+    const { db, svc } = setup();
+    const r = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }));
+    expect(r.replayed).toBe(false); expect(r.payer).toEqual({ sub: 'sub_a', state: 'BOUND' }); expect(r.intentId).toBeTruthy();
+    expect(db.intents.get(r.intentId!)!.sub).toBe('sub_a');
+    expect(live(db)).toHaveLength(1);
+  });
+
+  it('a retry with the same key and payer is the same link and payment, flagged replayed (a double click or a timeout retry)', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }));
+    const b = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }));
+    expect(b).toMatchObject({ id: a.id, intentId: a.intentId, replayed: true });
+    expect(b.url!.split('/pay/l/')[1]).toBe(a.url!.split('/pay/l/')[1]); // the same token, so the same link for the payer
+    expect(db.links.size).toBe(1); expect(db.intents.size).toBe(1);
+  });
+
+  it('two concurrent identical requests: one link, one payment, both answers name it', async () => {
+    const { db, svc } = setup();
+    const [a, b] = await Promise.all([svc.createPaymentLink(req({ payer: { sub: 'sub_a' } })), svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }))]);
+    expect(a.id).toBe(b.id); expect(a.intentId).toBe(b.intentId);
+    expect([a.replayed, b.replayed].sort()).toEqual([false, true]);
+    expect(db.links.size).toBe(1); expect(db.intents.size).toBe(1);
+  });
+
+  it('twenty concurrent identical requests still open exactly one link and one payment', async () => {
+    const { db, svc } = setup();
+    const all = await Promise.all(Array.from({ length: 20 }, () => svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }))));
+    expect(new Set(all.map((x) => x.id)).size).toBe(1);
+    expect(db.links.size).toBe(1); expect(db.intents.size).toBe(1);
+  });
+
+  it('retry after partial persistence: the link was keyed but its payment was never written (crash): the retry completes it under the same key, no second link', async () => {
+    const { db, svc } = setup();
+    const create = db.paymentIntent.create; let crashed = false;
+    db.paymentIntent.create = async (a: { data: Record<string, unknown> }) => { if (!crashed) { crashed = true; throw new Error('crash between the two inserts'); } return create(a); };
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }))).rejects.toThrow('crash');
+    expect(db.links.size).toBe(1); expect(db.intents.size).toBe(0);
+    const r = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }));
+    expect(r.replayed).toBe(true); expect(db.links.size).toBe(1); expect(db.intents.size).toBe(1);
+    expect(db.intents.get(r.intentId!)!.sub).toBe('sub_a');
+  });
+
+  it('an unknown payment is not lost or doubled: the payment row of a known link is gone, the retry recreates that one payment (same link, same key), never a second link', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }));
+    db.intents.delete(a.intentId!);
+    const b = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }));
+    expect(b.id).toBe(a.id); expect(db.links.size).toBe(1); expect(db.intents.size).toBe(1);
+    expect(db.intents.get(b.intentId!)!.sub).toBe('sub_a');
+  });
+
+  it('a payment that exists without a payer gets one by a guarded update; another payer is never written over it', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req());
+    expect(db.intents.get(a.intentId!)!.sub).toBeNull();
+    await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } })); // same key: binds the payer now
+    expect(db.intents.get(a.intentId!)!.sub).toBe('sub_a');
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_b' } }))).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'IDEMPOTENCY_KEY_REUSED' }) });
+    expect(db.intents.get(a.intentId!)!.sub).toBe('sub_a');
+  });
+
+  it('another payer (their own key, as callers build it) is not handed the first payer\'s link: a separate link and payment', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }));
+    const b = await svc.createPaymentLink(req({ payer: { sub: 'sub_b' }, idempotencyKey: 'pf-pl_1-1-0-33334-h_b' }));
+    expect(b.id).not.toBe(a.id); expect(b.url!.split('/pay/l/')[1]).not.toBe(a.url!.split('/pay/l/')[1]);
+    expect(db.intents.get(a.intentId!)!.sub).toBe('sub_a'); expect(db.intents.get(b.intentId!)!.sub).toBe('sub_b');
+  });
+
+  it('exclusive: while the first payer\'s payment is open another payer is refused LINK_PAYER_CONFLICT and no second link or payment is created', async () => {
+    const { db, svc } = setup();
+    await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }));
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_b' }, idempotencyKey: 'pf-pl_1-1-0-33334-h_b', exclusive: true }))).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'LINK_PAYER_CONFLICT' }) });
+    expect(db.links.size).toBe(1); expect(db.intents.size).toBe(1);
+  });
+
+  it('exclusive: the same payer with a drifted key (the remainder changed between retries) gets LINK_SUBJECT_BUSY, not a second charge; the same key still replays', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }));
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, idempotencyKey: 'pf-pl_1-1-0-20000-h_a', amountMinor: 20_000, exclusive: true }))).rejects.toMatchObject({ response: expect.objectContaining({ code: 'LINK_SUBJECT_BUSY' }) });
+    expect((await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }))).id).toBe(a.id);
+    expect(db.links.size).toBe(1);
+  });
+
+  it('exclusive: concurrent requests from two payers for one subject: exactly one wins, the other is refused, one link exists', async () => {
+    const { db, svc } = setup();
+    const res = await Promise.allSettled([svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true })), svc.createPaymentLink(req({ payer: { sub: 'sub_b' }, idempotencyKey: 'pf-pl_1-1-0-33334-h_b', exclusive: true }))]);
+    expect(res.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(res.filter((r) => r.status === 'rejected')).toHaveLength(1);
+    expect(db.links.size).toBe(1); expect(db.intents.size).toBe(1);
+  });
+
+  it('exclusive: once the first link is cancelled the subject is free again', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }));
+    db.links.get(a.id)!.cancelledAt = now();
+    const b = await svc.createPaymentLink(req({ payer: { sub: 'sub_b' }, idempotencyKey: 'pf-pl_1-1-0-33334-h_b', exclusive: true }));
+    expect(b.id).not.toBe(a.id);
+  });
+
+  it('orchestration off: 404 FEATURE_DISABLED (not a missing payment); a blank payer is a 400', async () => {
+    const { svc } = setup();
+    await expect(svc.createPaymentLink(req({ payer: { sub: '' } }))).rejects.toMatchObject({ status: 400 });
+    process.env.KX_PAY_ORCHESTRATION = 'false';
+    try { await expect(svc.createPaymentLink(req())).rejects.toMatchObject({ status: 404, response: expect.objectContaining({ code: 'FEATURE_DISABLED' }) }); } finally { process.env.KX_PAY_ORCHESTRATION = 'true'; }
+  });
+});
