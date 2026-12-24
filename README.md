@@ -26,3 +26,5 @@ Scope: backend code needed by more than one service. Service-specific code stays
 
 ## Contributing
 See CONTRIBUTING.md.
+
+Since 0.11.0: `@kiorly/platform/share-token`, the secure-sharing token capability (`docs/SHARE_TOKEN.md`).
