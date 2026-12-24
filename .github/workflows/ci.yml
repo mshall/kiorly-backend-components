@@ -39,6 +39,7 @@ jobs:
       - run: node tools/tree-gate.mjs
       - run: node --test tools/ci-docs-only-polarity.test.mjs
       - run: node --test tools/artifact-fetch.test.mjs
+      - run: node --test tools/platform-artifact.test.mjs
       - run: node --test tools/product-port-grants.test.mjs
   typecheck:
     needs: changes
