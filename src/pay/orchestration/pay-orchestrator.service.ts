@@ -51,6 +51,8 @@ export const MAX_ATTEMPTS_PER_CONFIRM = 3;
 export interface CreatePaymentInput {
   product: string; tenantRef: string; merchantId?: string; subject: { type: string; id: string }; amountMinor: number; currency: string; country?: string;
   captureMode?: 'AUTO' | 'MANUAL'; method?: MethodFamily; brand?: WalletBrand; returnUrl?: string; channel?: PaymentContext['channel']; idempotencyKey: string; requestHash: string;
+  /** The payer (Passport subject) the payment belongs to from the start; written in the same insert, never overwritten. */
+  sub?: string;
 }
 export type IntentState = 'REQUIRES_METHOD' | 'REQUIRES_ACTION' | 'PROCESSING' | 'AUTHORIZED' | 'SUCCEEDED' | 'PARTIALLY_REFUNDED' | 'REFUNDED' | 'CANCELED' | 'FAILED' | 'UNKNOWN';
 
@@ -146,7 +148,7 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     const m = this.merchantOf(cp.doc, i);
     const id = newId('pay');
     try {
-      const p = await this.prisma.paymentIntent.create({ data: { id, clinicId: i.tenantRef, merchantId: m.id, operatingModel: m.operatingModel, product: i.product, productRef: `${i.subject.type}:${i.subject.id}`.slice(0, 200), amountMinor: i.amountMinor, currency: i.currency, psp: 'unrouted', purpose: 'ORCHESTRATED', orderRef: `${i.subject.type}:${i.subject.id}`.slice(0, 200), captureMode: i.captureMode ?? 'AUTO', method: i.method ?? null, configVersion: cp.version, idempotencyKey: `${i.product}:${i.tenantRef}:${i.idempotencyKey}`, requestHash: i.requestHash, status: 'CREATED' } });
+      const p = await this.prisma.paymentIntent.create({ data: { id, clinicId: i.tenantRef, merchantId: m.id, operatingModel: m.operatingModel, product: i.product, productRef: `${i.subject.type}:${i.subject.id}`.slice(0, 200), amountMinor: i.amountMinor, currency: i.currency, psp: 'unrouted', purpose: 'ORCHESTRATED', orderRef: `${i.subject.type}:${i.subject.id}`.slice(0, 200), captureMode: i.captureMode ?? 'AUTO', method: i.method ?? null, configVersion: cp.version, idempotencyKey: `${i.product}:${i.tenantRef}:${i.idempotencyKey}`, requestHash: i.requestHash, status: 'CREATED', ...(i.sub ? { sub: i.sub } : {}) } });
       return i.method ? this.confirm(p.id, { method: i.method, brand: i.brand, channel: i.channel, country: i.country, tenantRef: i.tenantRef, product: i.product }) : p;
     } catch (e) {
       if ((e as { code?: string }).code === 'P2002') return this.create(i); // a concurrent request with the same key won the race: answer with its payment
@@ -315,21 +317,71 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
 
   // ───────────── payment links through the product API ─────────────
 
-  /** Issue a signed, expiring, amount-locked, single-use link (the existing link engine) that is paid as an orchestrated payment. Idempotent on the caller's key. */
-  async createPaymentLink(i: { product: string; tenantRef: string; merchantId?: string; subject: { type: string; id: string }; amountMinor: number; currency: string; method?: MethodFamily; ttlSec?: number; idempotencyKey: string }) {
+  /**
+   * Issue a signed, expiring, amount-locked, single-use link (the existing link engine) that is paid as an orchestrated payment. Idempotent on the caller's key.
+   * AH-C1 PR-1 (additive): `payer` binds the payment to that Passport subject in the same insert (never overwritten; a replay with another payer is 409 IDEMPOTENCY_KEY_REUSED);
+   * `exclusive` refuses (409 LINK_PAYER_CONFLICT when the open payment belongs to another payer, else LINK_SUBJECT_BUSY) while another open link or payment exists for the same subject.
+   * The whole issue runs under one advisory lock (the subject for `exclusive`, the key otherwise), so two concurrent identical requests answer with one link and one payment.
+   */
+  async createPaymentLink(i: { product: string; tenantRef: string; merchantId?: string; subject: { type: string; id: string }; amountMinor: number; currency: string; method?: MethodFamily; ttlSec?: number; idempotencyKey: string; payer?: { sub: string }; exclusive?: boolean }) {
     if (!payOrchestrationOn()) throw new ApiError(404, 'FEATURE_DISABLED', 'Kiorly Pay orchestration is not enabled');
     if (!Number.isSafeInteger(i.amountMinor) || i.amountMinor <= 0) throw badRequest('INVALID_AMOUNT', 'amountMinor must be a positive whole number of minor units');
     if (!(i.currency in CURRENCY_DIGITS)) throw badRequest('UNSUPPORTED_CURRENCY', 'Unsupported ISO 4217 currency');
+    if (i.payer !== undefined && !(typeof i.payer?.sub === 'string' && i.payer.sub.length > 0 && i.payer.sub.length <= 200)) throw badRequest('INVALID_PAYER', 'payer.sub is a non-empty subject id');
     const key = `${i.product}:${i.tenantRef}:link:${i.idempotencyKey}`;
+    const lockKey = i.exclusive ? `pay-link-subject:${i.product}:${i.tenantRef}:${i.subject.type}:${i.subject.id}` : `pay-link-key:${key}`;
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      return this.issueLink(i, key);
+    }, { timeout: 30_000 });
+  }
+  private async issueLink(i: Parameters<PayOrchestratorService['createPaymentLink']>[0], key: string) {
     const prior = await this.prisma.payLinkIssue.findUnique({ where: { idempotencyKey: key } });
-    if (prior) return { ...(await this.linkView(prior.id, { tenantRef: i.tenantRef, product: i.product })), url: prior.tokenEnc ? `${cfg().webBaseUrl}/pay/l/${decryptField(prior.tokenEnc)}` : null };
+    if (prior) return this.replayedLink(prior, i);
+    if (i.exclusive) await this.assertSubjectFree(i);
     const m = this.merchantOf((await this.cp.inForce()).doc, { product: i.product, tenantRef: i.tenantRef, merchantId: i.merchantId });
     const ttl = Math.min(Math.max(i.ttlSec ?? 7 * 86400, 300), 30 * 86400);
     const out = await this.unified.createLink({ context: 'OTHER', subjectId: i.subject.id, organisationId: i.tenantRef, amountMinor: i.amountMinor, currency: i.currency, rail: i.method === 'wallet' ? 'wallet' : 'card', ttlSec: ttl, actor: `product:${i.product}` });
-    await this.prisma.payLinkIssue.update({ where: { id: out.id }, data: { product: i.product, merchantId: m.id, method: i.method ?? null, subjectType: i.subject.type, idempotencyKey: key, tokenEnc: encryptField(out.token) } });
+    try {
+      await this.prisma.payLinkIssue.update({ where: { id: out.id }, data: { product: i.product, merchantId: m.id, method: i.method ?? null, subjectType: i.subject.type, idempotencyKey: key, tokenEnc: encryptField(out.token) } });
+    } catch (e) {
+      if ((e as { code?: string }).code !== 'P2002') throw e;
+      await this.unified.cancelLink(out.id, `product:${i.product}`).catch(() => undefined); // a concurrent request with this key won: ours is never handed out
+      const winner = await this.prisma.payLinkIssue.findUnique({ where: { idempotencyKey: key } });
+      if (!winner) throw e;
+      return this.replayedLink(winner, i);
+    }
     // the link's payment exists from the start (REQUIRES_METHOD), so a product can match every callback to an intent it knows (WS5 Radiology finding); the payer confirms THIS intent
-    const intent = await this.create({ product: i.product, tenantRef: i.tenantRef, merchantId: m.id, subject: i.subject, amountMinor: i.amountMinor, currency: i.currency, idempotencyKey: `link:${out.id}`, requestHash: `link:${out.id}` });
-    return { id: out.id, url: out.url, qr: out.qr, expiresAt: out.expiresAt, status: 'ACTIVE', amount: { amountMinor: i.amountMinor, currency: i.currency }, subject: i.subject, intentId: intent.id, paymentId: null };
+    const intent = await this.linkIntent(out.id, i, m.id);
+    return { id: out.id, url: out.url, qr: out.qr, expiresAt: out.expiresAt, status: 'ACTIVE', amount: { amountMinor: i.amountMinor, currency: i.currency }, subject: i.subject, intentId: intent.id, paymentId: null, payer: i.payer ? { sub: i.payer.sub, state: 'BOUND' as const } : null, replayed: false };
+  }
+  /** The key was used before: answer with that link. A link whose payment was never written (a crash between the two inserts) gets its payment now, under the same key, so a retry completes the work and never issues a second link. */
+  private async replayedLink(prior: { id: string; merchantId: string | null; tokenEnc: string | null }, i: Parameters<PayOrchestratorService['createPaymentLink']>[0]) {
+    const intent = await this.linkIntent(prior.id, i, prior.merchantId ?? undefined);
+    const view = await this.linkView(prior.id, { tenantRef: i.tenantRef, product: i.product });
+    return { ...view, intentId: intent.id, url: prior.tokenEnc ? `${cfg().webBaseUrl}/pay/l/${decryptField(prior.tokenEnc)}` : null, payer: i.payer ? { sub: i.payer.sub, state: 'BOUND' as const } : null, replayed: true };
+  }
+  /** The payment of one link (idempotent on the link id). With a payer it carries that subject from the insert; an existing payment without one is bound by one guarded update; another subject is never overwritten. */
+  private async linkIntent(linkId: string, i: Parameters<PayOrchestratorService['createPaymentLink']>[0], merchantId?: string) {
+    let intent = await this.create({ product: i.product, tenantRef: i.tenantRef, merchantId, subject: i.subject, amountMinor: i.amountMinor, currency: i.currency, idempotencyKey: `link:${linkId}`, requestHash: `link:${linkId}`, ...(i.payer ? { sub: i.payer.sub } : {}) });
+    if (i.payer && !intent.sub) {
+      await this.prisma.paymentIntent.updateMany({ where: { id: intent.id, sub: null }, data: { sub: i.payer.sub } });
+      intent = await this.prisma.paymentIntent.findUniqueOrThrow({ where: { id: intent.id } });
+    }
+    if (i.payer && intent.sub !== i.payer.sub) throw conflict('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was used for another payer');
+    return intent;
+  }
+  /** `exclusive`: another link for the subject is open when it can still be paid (not cancelled, not expired, unused) or was used and its payment is not final. */
+  private async assertSubjectFree(i: Parameters<PayOrchestratorService['createPaymentLink']>[0]) {
+    const links = await this.prisma.payLinkIssue.findMany({ where: { product: i.product, organisationId: i.tenantRef, subjectType: i.subject.type, subjectId: i.subject.id, cancelledAt: null }, take: 50 });
+    const now = new Date();
+    for (const l of links) {
+      const intent = await this.prisma.paymentIntent.findUnique({ where: { idempotencyKey: `${i.product}:${i.tenantRef}:link:${l.id}` } });
+      const open = l.paymentIntentId ? !!intent && !['CAPTURED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'FAILED', 'CANCELED', 'CANCELLED'].includes(intent.status) : l.expiresAt > now;
+      if (!open) continue;
+      if (intent?.sub && intent.sub !== i.payer?.sub) throw conflict('LINK_PAYER_CONFLICT', 'An open payment for this subject belongs to another payer');
+      throw conflict('LINK_SUBJECT_BUSY', 'Another payment for this subject is still open');
+    }
   }
   async linkView(id: string, scope: { tenantRef: string; product: string }) {
     const row = await this.prisma.payLinkIssue.findUnique({ where: { id } });
@@ -347,7 +399,7 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
   private async payLink(l: { id: string; product: string; organisationId: string; merchantId: string | null; subjectType: string | null; subjectId: string; amountMinor: number; currency: string; method: string | null }, sub?: string) {
     let p = await this.create({ product: l.product, tenantRef: l.organisationId, merchantId: l.merchantId ?? undefined, subject: { type: l.subjectType ?? 'link', id: l.subjectId }, amountMinor: l.amountMinor, currency: l.currency, idempotencyKey: `link:${l.id}`, requestHash: `link:${l.id}` });
     if (p.status === 'CREATED' && !p.pspRef) p = await this.confirm(p.id, { method: (l.method ?? 'card') as MethodFamily, tenantRef: l.organisationId, product: l.product });
-    if (sub && !p.sub) await this.prisma.paymentIntent.update({ where: { id: p.id }, data: { sub, payLinkToken: null } });
+    if (sub && !p.sub) await this.prisma.paymentIntent.updateMany({ where: { id: p.id, sub: null }, data: { sub, payLinkToken: null } }); // guarded: a payer who bound the payment first is never overwritten
     return { paymentId: p.id, checkoutUrl: p.checkoutUrl, status: PayOrchestratorService.stateOf(p), nextAction: PayOrchestratorService.nextAction(p) };
   }
 
