@@ -5,6 +5,7 @@ import { badRequest, conflict, notFound } from '../common/errors';
 export const PAY_READS_DEFAULT_LIMIT = 200;
 export const PAY_READS_MAX_LIMIT = 500;
 export const PAY_READS_MAX_IDS = 200;
+export const PAY_READS_REF_MAX = 50;
 export const PAY_READS_STATUSES = ['CREATED', 'CAPTURED', 'FAILED', 'REFUNDED', 'PARTIALLY_REFUNDED'] as const;
 
 /** One payment as the marketplace readers need it: ids, amounts, status and dates. No card, PSP or checkout data. */
@@ -59,9 +60,25 @@ export class PayReadsHandle {
   async getByIds(i: { ids: string[]; sub?: string }) {
     const ids = [...new Set((i?.ids ?? []).filter((x) => typeof x === 'string' && x))];
     if (ids.length > PAY_READS_MAX_IDS) throw badRequest('PAY_READS_TOO_MANY_IDS', `At most ${PAY_READS_MAX_IDS} ids`);
-    if (!ids.length) return { items: [] as PayFact[] };
+    if (!ids.length) return { items: [] as PayFact[], known: [] as string[] };
     const rows = (await this.prisma.paymentIntent.findMany({ where: { id: { in: ids }, ...(i.sub ? { sub: i.sub } : {}) } as never, include: { refunds: true, disputes: true }, orderBy: { createdAt: 'asc' } })) as unknown as Row[];
-    return { items: rows.map(fact) };
+    const items = rows.map(fact);
+    return { items, known: items.map((x) => x.id) }; // `known` = the ids this owner holds, so a caller tells an unknown id from a payment that is simply not final
+  }
+
+  /**
+   * Payments and links of ONE business reference (an instalment `planId:seq`): at most 50, newest first, facts only. The double-charge guard and the reconciliation job read it to see what the owner holds
+   * for a reference without guessing from ids. Scoped to the product and tenant that issued them.
+   */
+  async listBySubjectRef(i: { type: string; id: string; product: string; tenantRef: string }) {
+    if (!i?.type || !i.id || !i.product || !i.tenantRef) throw badRequest('PAY_READS_REF_REQUIRED', 'type, id, product and tenantRef are required');
+    const links = await this.prisma.payLinkIssue.findMany({ where: { product: i.product, organisationId: i.tenantRef, subjectType: i.type, subjectId: i.id } as never, orderBy: { createdAt: 'desc' }, take: PAY_READS_REF_MAX });
+    const rows = (await this.prisma.paymentIntent.findMany({ where: { product: i.product, clinicId: i.tenantRef, orderRef: `${i.type}:${i.id}`.slice(0, 200) } as never, include: { refunds: true, disputes: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: PAY_READS_REF_MAX })) as unknown as Row[];
+    const now = Date.now();
+    return {
+      payments: rows.map(fact),
+      links: links.map((l) => ({ id: l.id, status: l.cancelledAt ? 'CANCELLED' : l.paymentIntentId ? 'USED' : l.expiresAt.getTime() < now ? 'EXPIRED' : 'ACTIVE', paymentId: l.paymentIntentId ?? null, amountMinor: l.amountMinor, currency: l.currency, createdAt: l.createdAt.toISOString() })),
+    };
   }
 
   /** How many payments of this booking were refunded (fully or partly) or are in an open or lost dispute (PAY-READY: a chargeback counts as refunded). */

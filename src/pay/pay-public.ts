@@ -1,6 +1,6 @@
 export { PayService } from './pay.service';
 export { PayRefundCreditHandle } from './pay-refund-credit.handle';
-export { PayOrderHandle, SURGICAL_FEE_ACCOUNT } from './pay-order.handle';
+export { PayOrderHandle, SURGICAL_FEE_ACCOUNT, PORT_LINK_SUBJECT_TYPES, type PayLinkIssued } from './pay-order.handle';
 export { PayReadsHandle, PAY_READS_DEFAULT_LIMIT, PAY_READS_MAX_LIMIT, PAY_READS_MAX_IDS, type PayFact } from './pay-reads.handle';
 export { PayModule } from './pay.module';
 export * as ledger from './ledger';

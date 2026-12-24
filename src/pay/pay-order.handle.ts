@@ -4,12 +4,17 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SVC } from '../common/ports/service-handles';
 import { badRequest, conflict } from '../common/errors';
 import { PayService } from './pay.service';
+import { PayOrchestratorService } from './orchestration/pay-orchestrator.service';
 import * as ledger from './ledger';
 import { postLedgerTx, reverseLedgerTx } from './pay-ledger';
 
 /** Credit-normal account of the canonical Kiorly Pay ledger for surgical service fees received through a payment rail. Not a second ledger. */
 export const SURGICAL_FEE_ACCOUNT = 'SURGICAL_SERVICE_FEES';
+/** Business objects other than fees whose payment links may be issued through this handle (AH-C1 PR-3): an explicit allow-list, so the handle is never a general payment API. */
+export const PORT_LINK_SUBJECT_TYPES: readonly string[] = ['PASSPORT_INSTALLMENT'];
 
+/** The link as the Pay owner answers it (no token or PSP data beyond the url the payer opens). */
+export interface PayLinkIssued { id: string; url: string | null; qr?: unknown; expiresAt: string; status: string; amount: { amountMinor: number; currency: string }; subject: { type: string; id: string }; intentId: string | null; paymentId: string | null; payer?: { sub: string; state: 'BOUND' } | null; replayed?: boolean }
 type Captured = { paymentId: string; orderRef: string; amountMinor: number };
 
 /**
@@ -26,6 +31,7 @@ export class PayOrderHandle implements OnModuleInit {
   ) {}
 
   private get pay(): PayService { return this.moduleRef.get(PayService, { strict: false }); }
+  private get orch(): PayOrchestratorService { return this.moduleRef.get(PayOrchestratorService, { strict: false }); }
 
   onModuleInit() {
     // The capture arrives here (webhook or fake checkout) in the Pay owner's process. The fee state is the marketplace's: report the capture, and post the fee legs only when the marketplace applied the money
@@ -43,6 +49,18 @@ export class PayOrderHandle implements OnModuleInit {
     const p = await this.pay.createOrderIntent({ orderRef: i.orderRef, purpose: 'SURGICAL_FEE', sub: i.sub, partnerId: i.partnerId, amountMinor: i.amountMinor, currency: i.currency, ...(i.psp ? { psp: i.psp } : {}) });
     return this.view(p);
   }
+
+  /**
+   * AH-C1 PR-3: the payment link of an allowed business object (an instalment) is created BY THE OWNER, so the payment and its payer exist in one place (never created on the caller and claimed afterwards).
+   * Idempotent per (product, tenant, key); the key carries a hash of the payer; `payer` binds the payment in the same insert; `exclusive` refuses while another payer holds an open payment for the subject.
+   */
+  async createPaymentLink(i: { product: string; tenantRef: string; merchantId?: string; subject: { type: string; id: string }; amountMinor: number; currency: string; method?: 'card' | 'wallet'; ttlSec?: number; idempotencyKey: string; payer?: { sub: string }; exclusive?: boolean }): Promise<PayLinkIssued> {
+    if (!i?.subject || !PORT_LINK_SUBJECT_TYPES.includes(i.subject.type)) throw badRequest('PAY_ORDER_SUBJECT_NOT_ALLOWED', 'This payment link subject type cannot be issued through the owner port');
+    if (!i.idempotencyKey || !i.product || !i.tenantRef) throw badRequest('PAY_ORDER_LINK_BAD_INPUT', 'product, tenantRef and idempotencyKey are required');
+    return (await this.orch.createPaymentLink(i)) as PayLinkIssued;
+  }
+  async getPaymentLink(i: { id: string; product: string; tenantRef: string }): Promise<Omit<PayLinkIssued, 'url' | 'qr'>> { return (await this.orch.linkView(i.id, { tenantRef: i.tenantRef, product: i.product })) as Omit<PayLinkIssued, 'url' | 'qr'>; }
+  async cancelPaymentLink(i: { id: string; product: string; tenantRef: string }): Promise<Omit<PayLinkIssued, 'url' | 'qr'>> { return (await this.orch.cancelPaymentLink(i.id, { tenantRef: i.tenantRef, product: i.product })) as Omit<PayLinkIssued, 'url' | 'qr'>; }
 
   /** db-free read for the marketplace: null when the payment does not exist here. */
   async getIntent(paymentId: string) {
