@@ -2,6 +2,9 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.5.1 (patch, no behaviour change)
+- `media-purge` imports the CDN purge helpers through the package façade `platform/platform-public` instead of the adapter file, so a consumer's module-boundary test (cross-module imports only through `*-public`) passes with this package pinned.
+
 ## 0.5.0 (minor, expand step of an ownership move; V20.2 F-01 / D10)
 - The partner registry (`PartnerRegistration`: client key, encrypted client and webhook secrets, base URL) is now owned by the PROVIDER. `PartnerRegistry` (`conn`, `webhookAuth`, `webhookSecret`, `webhookTarget`, `activeRegistrations`, `registration`, `list`, `upsert`, `seedDev`) reads and writes through `PROVIDER_OWNED_ACCESS` only; it no longer injects `MARKETPLACE_OWNED_ACCESS`. A Business deployment authenticates inbound partner events from its own database with the Marketplace absent; the Marketplace reaches the registry through the provider-owned port (the allowed direction).
 - `partnerRegistration` is added to `PROVIDER_OWNED_DELEGATES` and `PROVIDER_OWNED_ACCESS_OPS` (count, create, findFirst, findMany, findUnique, update, upsert; no delete), `ZONE_READ_OWNER.PartnerRegistration` and `model-databases.json` say PROVIDER. `CommissionPartnerStatementService` and `PassportPartnerAuthService` take `PROVIDER_OWNED_ACCESS` as a NEW LAST constructor argument for the registration existence check (their replay ledger stays on the Marketplace access).

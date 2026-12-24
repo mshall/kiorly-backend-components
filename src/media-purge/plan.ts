@@ -1,4 +1,4 @@
-import { batchPaths, normalisePurgePaths } from '../platform/adapters/cdn/cdn-purge.port';
+import { batchPaths, normalisePurgePaths } from '../platform/platform-public';
 import type { InventoryResult } from './types';
 
 export interface PurgePlan { invalidatePaths: string[]; probePaths: string[]; fallbackCause: string | null }
