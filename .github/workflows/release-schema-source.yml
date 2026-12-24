@@ -1,0 +1,130 @@
+# Publish the schema inputs of a consumer's own-schema derivation ONCE as an immutable GitHub Release asset (gate G02, AH-C2 schema derivation): the two Marketplace-owned files
+# `apps/api/prisma/schema.prisma` and `apps/api/boundaries/table-database-map.json` at the `moved.json` schemaSource commit, copied verbatim and recorded with their own SHA-256.
+# A consumer pins the tarball by SHA-256 in `artifacts.schemaSource` of its libs.lock.json and never contacts the Marketplace. THIS producer job reads those two blobs once per
+# release (the single Marketplace read, recorded in SOURCE.json). Free-only: public repository, standard runner, no secrets, no registry. See docs/SCHEMA_SOURCE_ARTIFACT.md.
+#   workflow_dispatch (run from main): source_ref = a commit on main whose `ci-required` check is green (blank = the dispatched commit), mode = build-only | release
+# The tag is schema-source-<first 12 hex of the schema commit>; an existing release or tag is never changed or deleted (the job stops).
+name: release-schema-source
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Commit on main whose moved.json names the schema commit (40-char sha). Blank = the dispatched commit."
+        required: false
+        default: ""
+      mode:
+        description: "build-only: pack, inspect and upload as a workflow artifact. release: also create the GitHub Release."
+        required: true
+        default: build-only
+        type: choice
+        options: [build-only, release]
+permissions:
+  contents: read
+concurrency:
+  group: release-schema-source-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      source: ${{ steps.src.outputs.source }}
+      tag: ${{ steps.pack.outputs.tag }}
+      tgz: ${{ steps.pack.outputs.tgz }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { path: tooling, fetch-depth: 0, persist-credentials: false }
+      - name: Resolve and guard the source commit (on main, ci-required green)
+        id: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.source_ref }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd tooling
+          want="${INPUT_REF:-$GITHUB_SHA}"
+          [[ "$want" =~ ^[0-9a-f]{40}$ ]] || { echo "source_ref must be a full 40-char commit sha"; exit 1; }
+          git fetch -q origin main
+          git cat-file -e "$want^{commit}" || git fetch -q origin "$want"
+          git merge-base --is-ancestor "$want" origin/main || { echo "$want is not on main"; exit 1; }
+          ok="$(gh api "repos/$REPO/commits/$want/check-runs?per_page=100" --jq '[.check_runs[] | select(.name=="ci-required") | .conclusion] | index("success") != null')"
+          [ "$ok" = "true" ] || { echo "ci-required is not green on $want"; exit 1; }
+          echo "source=$want" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: "26" }
+      - name: Read moved.json of the source commit
+        id: moved
+        env: { SOURCE: "${{ steps.src.outputs.source }}" }
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C tooling show "$SOURCE:moved.json" > moved.json
+          node -e '
+            const m = JSON.parse(require("fs").readFileSync("moved.json","utf8")); const s = m.schemaSource ?? m.source;
+            if (!/^[0-9a-f]{40}$/.test(s.sha) || !/^https:\/\/github\.com\/mshall\/kiorly-marketplace\.git$/.test(s.repo)) { console.error("moved.json schemaSource is not a marketplace commit"); process.exit(1); }
+            console.log(`repo=${s.repo}\nsha=${s.sha}`);' >> "$GITHUB_OUTPUT"
+      - name: Existing release stops the job early (immutable)
+        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ steps.moved.outputs.sha }}", REPO: "${{ github.repository }}" }
+        if: inputs.mode == 'release'
+        run: |
+          tag="schema-source-${SHA:0:12}"
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then echo "release $tag already exists: immutable, nothing to do"; exit 1; fi
+      - name: Read the two schema inputs at the schema commit (the one Marketplace read of this release, blobs only)
+        env: { REPO_URL: "${{ steps.moved.outputs.repo }}", SHA: "${{ steps.moved.outputs.sha }}" }
+        run: |
+          set -euo pipefail
+          mkdir inputs fetch && git -C fetch init -q
+          git -C fetch fetch -q --depth 1 --filter=blob:none "$REPO_URL" "$SHA"
+          [ "$(git -C fetch rev-parse FETCH_HEAD)" = "$SHA" ]
+          git -C fetch show "FETCH_HEAD:apps/api/prisma/schema.prisma" > inputs/schema.prisma
+          git -C fetch show "FETCH_HEAD:apps/api/boundaries/table-database-map.json" > inputs/table-database-map.json
+      - name: Pack, inspect, write sha256
+        id: pack
+        env: { SOURCE: "${{ steps.src.outputs.source }}" }
+        run: |
+          set -euo pipefail
+          node tooling/tools/schema-source-artifact.mjs pack --schema inputs/schema.prisma --map inputs/table-database-map.json --moved moved.json --source "$SOURCE" --out assets --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          tgz="$(ls assets/*.tgz)"; [ "$(echo "$tgz" | wc -l)" = 1 ]; tgz="$(basename "$tgz")"
+          (cd assets && sha256sum -c "$tgz.sha256")
+          node tooling/tools/schema-source-artifact.mjs inspect --tgz "assets/$tgz"
+          tag="${tgz#kiorly-schema-source-}"; tag="schema-source-${tag%.tgz}"
+          echo "tgz=$tgz" >> "$GITHUB_OUTPUT"; echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          { echo "### schema-source artifact"; echo '```'; cat "assets/$tgz.sha256"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: { name: schema-source-artifact, path: assets/, if-no-files-found: error, retention-days: 30 }
+  publish:
+    needs: build
+    if: inputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: { name: schema-source-artifact, path: assets }
+      - name: Digest still matches
+        env: { TGZ: "${{ needs.build.outputs.tgz }}" }
+        run: cd assets && sha256sum -c "$TGZ.sha256"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with: { subject-path: "assets/${{ needs.build.outputs.tgz }}" }
+      - name: Create the release (never touches an existing one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SOURCE: ${{ needs.build.outputs.source }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then echo "release $TAG already exists: immutable, stopping"; exit 1; fi
+          if git ls-remote --exit-code --tags "https://github.com/$REPO.git" "refs/tags/$TAG" >/dev/null 2>&1; then echo "tag $TAG already exists without a release: stopping"; exit 1; fi
+          gh release create "$TAG" --repo "$REPO" --target "$SOURCE" --title "Schema source $TAG" \
+            --notes "Schema inputs of a consumer's own-schema derivation, copied verbatim at the schema commit named in SOURCE.json (workflow release-schema-source). Pin by SHA-256 in libs.lock.json artifacts.schemaSource; see docs/SCHEMA_SOURCE_ARTIFACT.md. Never edited or deleted." \
+            assets/*
