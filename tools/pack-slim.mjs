@@ -3,8 +3,10 @@
 // `@kiorly/platform/flag-snapshot` (src/flag-snapshot/**, nothing copied or edited), with no Nest, Prisma, class-validator, pg or jose in its tree: its only
 // runtime import besides `node:*` is `@kiorly/contracts` (a peer, the consumer's own copy). A consumer therefore needs neither `tools/dev-setup.mjs`
 // (marketplace schema fetch, Prisma client) nor `nest build` nor the whole platform pack.
-//   node tools/pack-slim.mjs [--contracts <dir of the built @kiorly/contracts>] [--out <dir>] [--no-smoke]
-// Run from the repository root (this repository) or from a consumer repository with `node <checkout>/tools/pack-slim.mjs --contracts vendor/kiorly-contracts --out vendor`.
+//   node tools/pack-slim.mjs [--contracts <installed node_modules/@kiorly/contracts>] [--out <dir>] [--clean] [--no-smoke]
+// Run from the repository root (this repository) or from a consumer repository with `node <checkout>/tools/pack-slim.mjs --contracts node_modules/@kiorly/contracts --out <dir>`.
+// `--contracts` must be an INSTALLED copy (its dependencies, e.g. ajv, resolve beside it): an unpacked tarball fails early with a clear message.
+// `--out` never deletes anything: a non-empty `--out` is refused unless `--clean` is given, and even then only the tarball of the same name is overwritten (W230).
 // Needs `typescript` and `@types/node` resolvable from the current directory or from this repository (consumers have both). No registry, no network.
 // Like pack-vendor.mjs: build first, check the exit code (never pipe it), then smoke-install the tarball in a scratch project and load the entry. A bare `npm pack` is never used.
 import { execFileSync } from 'node:child_process';
@@ -83,21 +85,55 @@ function resolveFrom(bases, spec) {
   return null;
 }
 
+/** The tsc entry of the resolvable `typescript` package: read `bin` from its package.json (always exported, also by TypeScript 7 whose `exports` map hides `bin/tsc`). */
+export function resolveTscBin(bases) {
+  const pkgFile = resolveFrom(bases, 'typescript/package.json');
+  if (!pkgFile) return null;
+  const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+  const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.tsc ?? 'bin/tsc';
+  const file = path.join(path.dirname(pkgFile), bin);
+  return fs.existsSync(file) ? file : null;
+}
+
+/** Problem with the `--contracts` directory, or null when it is an installed copy: a package.json and every runtime dependency resolving from its real location. */
+export function contractsProblem(dir) {
+  if (!fs.existsSync(path.join(dir, 'package.json'))) return `${dir} has no package.json`;
+  const real = fs.realpathSync(dir);
+  const pkg = JSON.parse(fs.readFileSync(path.join(real, 'package.json'), 'utf8'));
+  const req = createRequire(path.join(real, 'noop.js'));
+  const missing = Object.keys(pkg.dependencies ?? {}).filter((d) => { try { req.resolve(`${d}/package.json`); return false; } catch (e) { return e?.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED'; } });
+  if (missing.length) return `${dir} is not an installed copy: its dependencies (${missing.join(', ')}) do not resolve beside it. Pass <project>/node_modules/@kiorly/contracts of an npm install, not an unpacked tarball`;
+  return null;
+}
+
+/** `--out` rule: never delete. A missing or empty directory is fine; a non-empty one needs `--clean`; a file is refused. `explicit` is false for the tool's own default directory. */
+export function outProblem(out, { clean, explicit }) {
+  if (!fs.existsSync(out)) return null;
+  if (!fs.statSync(out).isDirectory()) return `${out} exists and is not a directory`;
+  if (fs.readdirSync(out).length === 0 || clean || !explicit) return null;
+  return `${out} is not empty; pack-slim never deletes files. Use an empty or new --out and copy the tarball, or pass --clean to write into it (only the tarball of the same name is overwritten, nothing else is touched)`;
+}
+
 function main() {
   const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const bases = [process.cwd(), ROOT];
   const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const out = path.resolve(arg('--out') ?? path.join(ROOT, 'dist-pack-slim'));
+  const outBad = outProblem(out, { clean: process.argv.includes('--clean'), explicit: arg('--out') !== undefined });
+  if (outBad) throw new Error(`pack-slim: ${outBad}`);
   const contractsArg = arg('--contracts');
   const contracts = [contractsArg, path.join(process.cwd(), 'vendor/kiorly-contracts'), path.join(ROOT, 'vendor/kiorly-contracts')]
     .filter(Boolean).map((p) => path.resolve(p)).find((p) => fs.existsSync(path.join(p, 'package.json')));
-  if (!contracts) throw new Error('pack-slim: built @kiorly/contracts not found (pass --contracts <dir>, or build vendor/kiorly-contracts first)');
-  const tscBin = resolveFrom(bases, 'typescript/bin/tsc');
+  if (!contracts) throw new Error('pack-slim: built @kiorly/contracts not found (pass --contracts <project>/node_modules/@kiorly/contracts, or build vendor/kiorly-contracts first)');
+  const contractsBad = contractsProblem(contracts);
+  if (contractsBad) throw new Error(`pack-slim: --contracts: ${contractsBad}`);
+  const tscBin = resolveTscBin(bases);
   if (!tscBin) throw new Error('pack-slim: typescript is not resolvable from the current directory or this repository');
   const typesNode = resolveFrom(bases, '@types/node/package.json');
   if (!typesNode) throw new Error('pack-slim: @types/node is not resolvable from the current directory or this repository');
 
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'flag-snapshot-slim-'));
+  let tgz;
   try {
     // 1. the module sources, byte for byte
     const srcDir = path.join(ROOT, 'src/flag-snapshot');
@@ -121,12 +157,15 @@ function main() {
     fs.rmSync(path.join(stage, 'tsconfig.json'));
     const stagedProblems = slimProblems(stage);
     if (stagedProblems.length) throw new Error(`pack-slim: staged package is not fit to ship:\n  ${stagedProblems.join('\n  ')}`);
-    fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
-    run('npm', ['pack', '--pack-destination', out], { cwd: stage });
+    // pack inside the stage, then copy ONE file into `out`: nothing in `out` is ever removed
+    const packed = path.join(stage, '.pack'); fs.mkdirSync(packed);
+    run('npm', ['pack', '--pack-destination', packed], { cwd: stage });
+    const made = fs.readdirSync(packed).filter((f) => f.endsWith('.tgz'));
+    if (made.length !== 1) throw new Error('pack-slim: npm pack did not produce exactly one tarball');
+    tgz = made[0];
+    fs.mkdirSync(out, { recursive: true });
+    fs.copyFileSync(path.join(packed, tgz), path.join(out, tgz));
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
-
-  const tgz = fs.readdirSync(out).find((f) => f.endsWith('.tgz'));
-  if (!tgz) throw new Error('pack-slim: npm pack produced no tarball');
   if (process.argv.includes('--no-smoke')) { console.log(`pack-slim: ${tgz} (smoke skipped)`); return; }
   smoke(path.join(out, tgz), contracts);
   console.log(`pack-slim: ${tgz} ok`);

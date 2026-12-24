@@ -477,6 +477,19 @@ describe('flag snapshot consumer: contract', () => {
       expect(h.c.meta().servedStaleReads).toBe(2);
     });
 
+    it('B35b [RAD, DEN D-RAD-3] blocks() honours a launch lock CARRIED BY THE SNAPSHOT when EXPIRED, even if the caller passes no launchLocked (consumer manifest does not mark the key)', async () => {
+      const h = harness();
+      // a gate-satisfied, launch-locked flag in the snapshot; the product's own manifest does not mark it, so the caller passes nothing
+      await warm(h, snap(1, [lockedFlag(true), flag('ordinary.on')]));
+      expect(h.c.blocks(LOCKED)).toBe(false); // FRESH: follows the gate bit (satisfied = not blocked)
+      h.clock.advance(25 * HOUR);
+      expect(h.c.cacheState()).toBe('EXPIRED');
+      expect(h.c.blocks(LOCKED)).toBe(true); // EXPIRED: closes on the snapshot's own launchLocked bit; stricter, fails closed
+      expect(h.c.blocks(LOCKED, { launchLocked: false })).toBe(true); // an explicit false from the product does not lower it either
+      expect(h.c.blocks('ordinary.on')).toBe(false); // an ordinary flag keeps its value
+      expect(h.c.blocks('absent.key')).toBe(false); // a key the snapshot does not know is never blocked on expiry alone
+    });
+
     it('B36 [CLI g6] break-glass localOff: names only, malformed tokens dropped; forces a listed flag OFF with and without a snapshot; never widens', async () => {
       expect([...parseLocalOffKeys(' a.b , c-d,,bad token, ;x ,E_F')].sort()).toEqual(['E_F', 'a.b', 'c-d']);
       expect(parseLocalOffKeys(undefined).size).toBe(0);
