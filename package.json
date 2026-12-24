@@ -27,6 +27,10 @@
       "types": "./dist/entry/identity.d.ts",
       "default": "./dist/entry/identity.js"
     },
+    "./messaging": {
+      "types": "./dist/entry/messaging.d.ts",
+      "default": "./dist/entry/messaging.js"
+    },
     "./package.json": "./package.json",
     "./tools/*": "./tools/*",
     "./*.json": "./dist/*.json",

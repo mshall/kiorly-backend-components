@@ -130,6 +130,8 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: "26" }
       - run: node --test tools/cycle-gate.test.mjs
+      # AH-D1 slice 1: the messaging-only entry must not load Pay, ops, auth or other heavy modules; old entries stay (compatibility facade).
+      - run: node --test tools/messaging-entry-closure.test.mjs
       - run: node tools/cycle-gate.mjs
   gitleaks:
     uses: mshall/kiorly-workspace/.github/workflows/kiorly-gitleaks.yml@88d1e5c71857eff6a2c2fd537da72728a1a9774f

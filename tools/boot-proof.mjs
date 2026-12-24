@@ -37,7 +37,7 @@ for (const [name, schemaText] of Object.entries(consumers)) {
 require('reflect-metadata');
 const { NestFactory } = require('@nestjs/core'); const { Module } = require('@nestjs/common');
 const { PrismaModule } = require('@kiorly/platform/prisma/prisma.module'); const { OutboxModule } = require('@kiorly/platform/outbox/outbox.module'); const { PrismaService } = require('@kiorly/platform/prisma/prisma.service');
-for (const e of ['core', 'pay', 'comms', 'identity']) require('@kiorly/platform/' + e);
+for (const e of ['core', 'pay', 'comms', 'identity', 'messaging']) require('@kiorly/platform/' + e);
 class Consumer {} Module({ imports: [PrismaModule, OutboxModule] })(Consumer);
 (async () => {
   const app = await NestFactory.createApplicationContext(Consumer, { logger: ['error'], abortOnError: false });
@@ -55,6 +55,16 @@ class Consumer {} Module({ imports: [PrismaModule, OutboxModule] })(Consumer);
   await app.close();
 })().catch((e) => { console.error(e); process.exit(1); });
 `);
+  // AH-D1 slice 1: the messaging-only entry, loaded alone in a fresh process, must not pull Pay, commissions, ops, auth or the other heavy modules.
+  fs.writeFileSync(path.join(dir, 'messaging-only.cjs'), `
+require('reflect-metadata');
+const m = require('@kiorly/platform/messaging');
+const mods = new Set(Object.keys(require.cache).map((k) => k.replace(/\\\\/g, '/')).map((k) => (k.match(/kiorly-platform\\/dist\\/([^/]+)\\//) || [])[1]).filter(Boolean));
+console.log(JSON.stringify({ hasHub: typeof m.messaging.MessagingHub === 'function', mods: [...mods].sort() }));
+`);
+  const mo = JSON.parse(execFileSync('node', ['messaging-only.cjs'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop());
+  const heavy = ['pay', 'commissions', 'patient-pay', 'finance-documents', 'ops', 'auth', 'help', 'enterprise-ops'];
+  check(`[${name}] messaging-only entry exports MessagingHub and loads no heavy module (loaded: ${mo.mods.join(', ')})`, mo.hasHub && !mo.mods.some((x) => heavy.includes(x)), JSON.stringify(mo));
   const r = JSON.parse(execFileSync('node', ['boot.cjs'], { cwd: dir, encoding: 'utf8', env: { ...process.env, DATABASE_URL: DB } }).trim().split('\n').pop());
   check(`[${name}] Nest context boots PrismaModule from the packed package and SELECT 1 answers`, r.select1 === 1);
   check(`[${name}] PrismaService is built on THIS consumer's generated client`, r.isConsumerClient && r.clientCopies === 1);

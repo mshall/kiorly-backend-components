@@ -8,6 +8,7 @@ One package, one copy at runtime per service, one version. A service never forks
 | Import | Contents |
 |---|---|
 | `@kiorly/platform/core` `/pay` `/comms` `/identity` | the public barrels (`<dir>/<dir>-public.ts`) of the directories of that group, each as a namespace (`import { pay } from '@kiorly/platform/pay'`) |
+| `@kiorly/platform/messaging` | AH-D1 slice 1 (additive, semver-minor): the public barrel of `messaging` only. A messaging-only consumer imports this and does not load Pay, commissions, ops, auth or the other heavy modules (runtime closure: `messaging`, `common`, `prisma`, `providers`; checked by `tools/messaging-entry-closure.test.mjs` and, on the packed tarball, `tools/boot-proof.mjs`). `/comms` still exports the same `messaging` namespace, so existing imports keep working; nothing is removed. Rollback: delete the `./messaging` export and `src/entry/messaging.ts` (no consumer uses them yet) |
 | `@kiorly/platform/<dir>/<file>` | deep import of one module. Allowed while services migrate (the same path a service used relatively before). Only `*-public` barrels and the group entry points are covered by semver; other files may change in a minor version |
 | `@kiorly/platform/tools/*` | `gen-prisma-client.mjs`, `libs.mjs` (build helpers) |
 
