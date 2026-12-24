@@ -1,6 +1,17 @@
 {
  "_doc": "Package-owned files: edited directly in this repository and never overwritten by tools/extract.mjs (the re-extract keeps the package copy and still lists the path in moved.json so consumers delete their copy). skip: files derived from a consumer's own schema or module tree; they stay in the consumer and are not extracted (the package reads them as JSON, see docs/EXTENDING.md).",
  "files": [
+  "sync-contract/types.ts",
+  "sync-contract/headers.ts",
+  "sync-contract/fingerprint.ts",
+  "sync-contract/revision.ts",
+  "sync-contract/apply.ts",
+  "sync-contract/http.ts",
+  "sync-contract/memory.ts",
+  "sync-contract/sync-contract-public.ts",
+  "sync-contract/client-reference.testutil.ts",
+  "sync-contract/sync-contract.testkit.testutil.ts",
+  "sync-contract/sync-contract.contract.unit.spec.ts",
   "share-token/types.ts",
   "share-token/config.ts",
   "share-token/secret.ts",
