@@ -26,6 +26,10 @@ export const cfg = () => ({
   kiorlyClientSecret: env('KIORLY_CLIENT_SECRET', 'kx_dev_secret_change_me'),
   kiorlyWebhookSecret: env('KIORLY_WEBHOOK_SECRET', 'kx_dev_webhook_secret'),
   kiorlyTimeoutMs: num('KIORLY_TIMEOUT_MS', 8000),
+  /** W172: a provider's OWN site calling the Clinic `/direct/v1` API (not the Marketplace one): own base URL and its own DIRECT_SITE credential. Unset outside local development: the direct calls then fail closed. */
+  kiorlyDirectBaseUrl: devOnly('KIORLY_DIRECT_BASE_URL', 'http://localhost:4000/direct/v1'),
+  kiorlyDirectClientKey: env('KIORLY_DIRECT_CLIENT_KEY'),
+  kiorlyDirectClientSecret: env('KIORLY_DIRECT_CLIENT_SECRET'),
   fieldKey: env('FIELD_ENCRYPTION_KEY', 'a2lvcmx5LWRldi1vbmx5LWZpZWxkLWtleS0zMmJ5dGU='),
   /** PAYMENT_MODE=mock|real (legacy PSP_MODE=sandbox-fake|real still honoured). `sandbox-fake` == mock. */
   pspMode: (providerEnv('PAYMENT').mode === 'real' ? 'real' : 'sandbox-fake') as 'sandbox-fake' | 'real',
