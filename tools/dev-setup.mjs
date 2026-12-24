@@ -15,7 +15,7 @@ run('node', ['tools/libs.mjs']);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'schema-'));
 try {
   const g = (...a) => execFileSync('git', ['-C', tmp, ...a], { stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1 << 28 });
-  g('init', '-q'); g('fetch', '-q', '--depth', '1', '--filter=blob:none', moved.source.repo, moved.source.sha);
+  g('init', '-q'); g('fetch', '-q', '--depth', '1', '--filter=blob:none', (moved.schemaSource ?? moved.source).repo, (moved.schemaSource ?? moved.source).sha);
   fs.mkdirSync(path.join(ROOT, '.dev'), { recursive: true });
   fs.writeFileSync(path.join(ROOT, '.dev/schema.prisma'), g('show', 'FETCH_HEAD:apps/api/prisma/schema.prisma'));
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
