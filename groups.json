@@ -6,5 +6,6 @@
   "messaging": ["messaging"],
   "comms-core": ["comms", "messaging"],
   "flag-snapshot": ["flag-snapshot"],
+  "share-token": ["share-token"],
   "identity": ["patient", "passport", "passport-v2-g1", "relationships", "organization-registry", "address", "family-hub", "providers", "partners", "reliability", "empi", "qualification", "enterprise-ops"]
 }
