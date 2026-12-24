@@ -156,3 +156,79 @@ describe('createPaymentLink (owner): payer, idempotency, one link per key', () =
     try { await expect(svc.createPaymentLink(req())).rejects.toMatchObject({ status: 404, response: expect.objectContaining({ code: 'FEATURE_DISABLED' }) }); } finally { process.env.KX_PAY_ORCHESTRATION = 'true'; }
   });
 });
+
+describe('createPaymentLink (owner): the link remembers its payer (PayLinkIssue.payerSub, W342)', () => {
+  const crashOnce = (db: FakePayDb) => { const create = db.paymentIntent.create; let crashed = false; db.paymentIntent.create = async (a: { data: Record<string, unknown> }) => { if (!crashed) { crashed = true; throw new Error('crash between the two inserts'); } return create(a); }; };
+  const actions = (db: FakePayDb, action: string) => db.audit.filter((a) => a.action === action);
+
+  it('the payer is written on the link row with the key (same update), and null when the link is issued without a payer', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }));
+    expect(db.links.get(a.id)!.payerSub).toBe('sub_a');
+    const b = await svc.createPaymentLink(req({ idempotencyKey: 'pf-no-payer-xxxx', subject: { type: 'PASSPORT_INSTALLMENT', id: 'pl_9:1' } }));
+    expect(db.links.get(b.id)!.payerSub).toBeNull();
+  });
+
+  it('twenty concurrent identical requests: one link, one stored payer, one payer-bound audit row (idempotent for the same payer)', async () => {
+    const { db, svc } = setup();
+    const all = await Promise.all(Array.from({ length: 20 }, () => svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }))));
+    expect(new Set(all.map((x) => x.id)).size).toBe(1);
+    expect(db.links.size).toBe(1); expect([...db.links.values()][0].payerSub).toBe('sub_a');
+    expect(actions(db, 'pay.link_payer_bound')).toHaveLength(1);
+  });
+
+  it('conflict from the LINK alone: the first payer\'s link exists but its payment row was never written (crash), another payer is still refused LINK_PAYER_CONFLICT (not LINK_SUBJECT_BUSY) and nothing is created', async () => {
+    const { db, svc } = setup(); crashOnce(db);
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }))).rejects.toThrow('crash');
+    expect(db.links.size).toBe(1); expect(db.intents.size).toBe(0);
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_b' }, idempotencyKey: 'pf-pl_1-1-0-33334-h_b', exclusive: true }))).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'LINK_PAYER_CONFLICT' }) });
+    expect(db.links.size).toBe(1); expect(db.intents.size).toBe(0);
+    // the same payer (a drifted key) is not a payer conflict: it is the ordinary busy answer
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, idempotencyKey: 'pf-pl_1-1-0-20000-h_a', amountMinor: 20_000, exclusive: true }))).rejects.toMatchObject({ response: expect.objectContaining({ code: 'LINK_SUBJECT_BUSY' }) });
+  });
+
+  it('the refusal is audited without the subject: action, link id, hashed requested payer only', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }));
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_b' }, idempotencyKey: 'pf-pl_1-1-0-33334-h_b', exclusive: true }))).rejects.toMatchObject({ status: 409 });
+    const rows = actions(db, 'pay.link_payer_conflict');
+    expect(rows).toHaveLength(1); expect(rows[0]).toMatchObject({ resource: 'PayLinkIssue', resourceId: a.id });
+    const text = JSON.stringify(db.audit);
+    expect(text).not.toContain('sub_a'); expect(text).not.toContain('sub_b');
+  });
+
+  it('replay of a key with ANOTHER payer is refused at the link, before any payment is created or read back (crash case: no payment exists yet)', async () => {
+    const { db, svc } = setup(); crashOnce(db);
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }))).rejects.toThrow('crash');
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_b' } }))).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'IDEMPOTENCY_KEY_REUSED' }) });
+    expect(db.intents.size).toBe(0); // the other payer never gets a payment under the first payer's link
+    const again = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } })); // the first payer's own retry still completes it
+    expect(again.replayed).toBe(true); expect(db.intents.get(again.intentId!)!.sub).toBe('sub_a');
+  });
+
+  it('a payer-less replay of a payer-bound key is refused too (the key belongs to that payer)', async () => {
+    const { db, svc } = setup();
+    await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }));
+    await expect(svc.createPaymentLink(req())).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'IDEMPOTENCY_KEY_REUSED' }) });
+    expect(db.links.size).toBe(1);
+  });
+
+  it('a link from before the column (payerSub null) is bound once on a replay with a payer; a refused replay never binds it', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req());
+    expect(db.links.get(a.id)!.payerSub).toBeNull();
+    db.intents.get(a.intentId!)!.sub = 'sub_z'; // the payment already belongs to someone else
+    await expect(svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }))).rejects.toMatchObject({ response: expect.objectContaining({ code: 'IDEMPOTENCY_KEY_REUSED' }) });
+    expect(db.links.get(a.id)!.payerSub).toBeNull();
+    db.intents.get(a.intentId!)!.sub = null;
+    await svc.createPaymentLink(req({ payer: { sub: 'sub_a' } }));
+    expect(db.links.get(a.id)!.payerSub).toBe('sub_a');
+  });
+
+  it('tenant scoped: another organisation\'s open link for a subject with the same id is not a conflict', async () => {
+    const { db, svc } = setup();
+    db.links.set('lnk_other', { id: 'lnk_other', product: 'kiorly-clinic', organisationId: 'org_2', subjectType: 'PASSPORT_INSTALLMENT', subjectId: 'pl_1:1', payerSub: 'sub_x', cancelledAt: null, usedAt: null, paymentIntentId: null, expiresAt: new Date(Date.now() + 86_400_000), createdAt: now() });
+    const r = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }));
+    expect(r.replayed).toBe(false); expect(db.links.get(r.id)!.payerSub).toBe('sub_a');
+  });
+});

@@ -355,7 +355,7 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     const ttl = Math.min(Math.max(i.ttlSec ?? 7 * 86400, 300), 30 * 86400);
     const out = await this.unified.createLink({ context: 'OTHER', subjectId: i.subject.id, organisationId: i.tenantRef, amountMinor: i.amountMinor, currency: i.currency, rail: i.method === 'wallet' ? 'wallet' : 'card', ttlSec: ttl, actor: `product:${i.product}` });
     try {
-      await this.prisma.payLinkIssue.update({ where: { id: out.id }, data: { product: i.product, merchantId: m.id, method: i.method ?? null, subjectType: i.subject.type, idempotencyKey: key, tokenEnc: encryptField(out.token) } });
+      await this.prisma.payLinkIssue.update({ where: { id: out.id }, data: { product: i.product, merchantId: m.id, method: i.method ?? null, subjectType: i.subject.type, idempotencyKey: key, tokenEnc: encryptField(out.token), payerSub: i.payer?.sub ?? null } }); // the payer is written by the same update that claims the key: the link never exists keyed but unbound
     } catch (e) {
       if ((e as { code?: string }).code !== 'P2002') throw e;
       await this.unified.cancelLink(out.id, `product:${i.product}`).catch(() => undefined); // a concurrent request with this key won: ours is never handed out
@@ -365,11 +365,21 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     }
     // the link's payment exists from the start (REQUIRES_METHOD), so a product can match every callback to an intent it knows (WS5 Radiology finding); the payer confirms THIS intent
     const intent = await this.linkIntent(out.id, i, m.id);
+    if (i.payer) await this.audit(`product:${i.product}`, 'pay.link_payer_bound', out.id, { product: i.product, tenantRef: i.tenantRef, subjectType: i.subject.type, payer: PayOrchestratorService.payerRef(i.payer.sub) });
     return { id: out.id, url: out.url, qr: out.qr, expiresAt: out.expiresAt, status: 'ACTIVE', amount: { amountMinor: i.amountMinor, currency: i.currency }, subject: i.subject, intentId: intent.id, paymentId: null, payer: i.payer ? { sub: i.payer.sub, state: 'BOUND' as const } : null, replayed: false };
   }
   /** The key was used before: answer with that link. A link whose payment was never written (a crash between the two inserts) gets its payment now, under the same key, so a retry completes the work and never issues a second link. */
-  private async replayedLink(prior: { id: string; merchantId: string | null; tokenEnc: string | null }, i: Parameters<PayOrchestratorService['createPaymentLink']>[0]) {
+  private async replayedLink(prior: { id: string; merchantId: string | null; tokenEnc: string | null; payerSub?: string | null }, i: Parameters<PayOrchestratorService['createPaymentLink']>[0]) {
+    // The link remembers who it was issued for: another subject (or none) asking with this key is refused BEFORE anything is created or read back. A link from before the column (null) is bound once, by a guarded update, after its payment accepted that payer.
+    if (prior.payerSub && prior.payerSub !== i.payer?.sub) throw conflict('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was used for another payer');
     const intent = await this.linkIntent(prior.id, i, prior.merchantId ?? undefined);
+    if (!prior.payerSub && i.payer) { // only after the payment accepted this payer, so a refused request never leaves the link bound to it
+      const bound = await this.prisma.payLinkIssue.updateMany({ where: { id: prior.id, payerSub: null }, data: { payerSub: i.payer.sub } });
+      if (!bound.count) { // another request bound it first: re-read, never overwrite
+        const now = await this.prisma.payLinkIssue.findUnique({ where: { id: prior.id } });
+        if (now?.payerSub && now.payerSub !== i.payer.sub) throw conflict('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was used for another payer');
+      }
+    }
     const view = await this.linkView(prior.id, { tenantRef: i.tenantRef, product: i.product });
     return { ...view, intentId: intent.id, url: prior.tokenEnc ? `${cfg().webBaseUrl}/pay/l/${decryptField(prior.tokenEnc)}` : null, payer: i.payer ? { sub: i.payer.sub, state: 'BOUND' as const } : null, replayed: true };
   }
@@ -383,6 +393,11 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     if (i.payer && intent.sub !== i.payer.sub) throw conflict('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was used for another payer');
     return intent;
   }
+  /** A short one-way reference of a payer for the audit trail: the subject itself is never written to a log. */
+  private static payerRef(sub: string) { return createHash('sha256').update(sub).digest('hex').slice(0, 16); }
+  private async audit(actor: string, action: string, resourceId: string, metadata: Record<string, unknown>) {
+    await this.prisma.auditLog.create({ data: { actor, action, resource: 'PayLinkIssue', resourceId, metadata: metadata as never } });
+  }
   /** `exclusive`: another link for the subject is open when it can still be paid (not cancelled, not expired, unused) or was used and its payment is not final. */
   private async assertSubjectFree(i: Parameters<PayOrchestratorService['createPaymentLink']>[0]) {
     const links = await this.prisma.payLinkIssue.findMany({ where: { product: i.product, organisationId: i.tenantRef, subjectType: i.subject.type, subjectId: i.subject.id, cancelledAt: null }, take: 50 });
@@ -392,7 +407,11 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
       const finished = !!intent && ['CAPTURED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'FAILED', 'CANCELED', 'CANCELLED'].includes(intent.status); // a finished charge frees the subject even if its link was never marked used
       const open = !finished && (l.paymentIntentId ? !!intent : l.expiresAt > now);
       if (!open) continue;
-      if (intent?.sub && intent.sub !== i.payer?.sub) throw conflict('LINK_PAYER_CONFLICT', 'An open payment for this subject belongs to another payer');
+      const holder = l.payerSub ?? intent?.sub ?? null; // the link's own payer first (it exists even when the payment row is not written yet), else the payment's
+      if (holder && holder !== i.payer?.sub) {
+        await this.audit(`product:${i.product}`, 'pay.link_payer_conflict', l.id, { product: i.product, tenantRef: i.tenantRef, subjectType: i.subject.type, requested: i.payer ? PayOrchestratorService.payerRef(i.payer.sub) : null });
+        throw conflict('LINK_PAYER_CONFLICT', 'An open payment for this subject belongs to another payer');
+      }
       throw conflict('LINK_SUBJECT_BUSY', 'Another payment for this subject is still open');
     }
   }
