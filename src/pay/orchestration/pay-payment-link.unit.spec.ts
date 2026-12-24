@@ -133,6 +133,14 @@ describe('createPaymentLink (owner): payer, idempotency, one link per key', () =
     expect(db.links.size).toBe(1); expect(db.intents.size).toBe(1);
   });
 
+  it('exclusive: a finished charge (failed or captured) frees the subject for a fresh link even though its link was never marked used', async () => {
+    const { db, svc } = setup();
+    const a = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }));
+    db.intents.get(a.intentId!)!.status = 'FAILED';
+    const b = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, idempotencyKey: 'pf-pl_1-1-0-33334-h_a2', exclusive: true }));
+    expect(b.id).not.toBe(a.id); expect(db.intents.get(b.intentId!)!.status).toBe('CREATED');
+  });
+
   it('exclusive: once the first link is cancelled the subject is free again', async () => {
     const { db, svc } = setup();
     const a = await svc.createPaymentLink(req({ payer: { sub: 'sub_a' }, exclusive: true }));

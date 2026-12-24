@@ -389,7 +389,8 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
     for (const l of links) {
       const intent = await this.prisma.paymentIntent.findUnique({ where: { idempotencyKey: `${i.product}:${i.tenantRef}:link:${l.id}` } });
-      const open = l.paymentIntentId ? !!intent && !['CAPTURED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'FAILED', 'CANCELED', 'CANCELLED'].includes(intent.status) : l.expiresAt > now;
+      const finished = !!intent && ['CAPTURED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'FAILED', 'CANCELED', 'CANCELLED'].includes(intent.status); // a finished charge frees the subject even if its link was never marked used
+      const open = !finished && (l.paymentIntentId ? !!intent : l.expiresAt > now);
       if (!open) continue;
       if (intent?.sub && intent.sub !== i.payer?.sub) throw conflict('LINK_PAYER_CONFLICT', 'An open payment for this subject belongs to another payer');
       throw conflict('LINK_SUBJECT_BUSY', 'Another payment for this subject is still open');

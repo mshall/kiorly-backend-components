@@ -41,10 +41,10 @@ describe('the owner 4xx body crosses a port with its client-facing fields (launc
 
   it('AH-C1: an unreachable Pay owner (payOrder, payReads) is the typed PAY_OWNER_UNAVAILABLE 503, so a product retries the same key and never assumes success; other owners keep the generic code', () => {
     for (const port of ['payOrder', 'payReads']) {
-      const e = ownerPortHttpError(new PortUnavailableError('PORT_TIMEOUT'), port) as ApiError;
+      const e = ownerPortHttpError(new PortUnavailableError('PORT_TIMEOUT'), 'service-handle-provider', port) as ApiError; // a handle call: the port is the zone's handle port, the handle key says which owner
       expect([e instanceof ApiError, e.getStatus(), e.code]).toEqual([true, 503, 'PAY_OWNER_UNAVAILABLE']);
-      expect(e.getResponse()).toMatchObject({ port, reason: 'PORT_TIMEOUT' });
+      expect(e.getResponse()).toMatchObject({ port: 'service-handle-provider', reason: 'PORT_TIMEOUT' });
     }
-    expect((ownerPortHttpError(new PortUnavailableError('PORT_TIMEOUT'), 'booking') as ApiError).code).toBe('OWNER_PORT_UNAVAILABLE');
+    expect((ownerPortHttpError(new PortUnavailableError('PORT_TIMEOUT'), 'service-handle-provider', 'booking') as ApiError).code).toBe('OWNER_PORT_UNAVAILABLE');
   });
 });
