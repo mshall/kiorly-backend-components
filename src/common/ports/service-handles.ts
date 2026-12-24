@@ -60,6 +60,8 @@ export const SVC = {
   reviewGuard: Symbol('SVC_REVIEW_GUARD'),
   /** The marketplace owns the growth slugs and the versioned growth config: the provider widget module reads the public slug snapshot and the ACTIVE widget policy through this handle (contracts growth.slug-projection.v1, growth.widget-policy.v1), never the tables. */
   growthOwner: Symbol('SVC_GROWTH_OWNER'),
+  /** The marketplace owns the patient feedback (Review) rows: the provider reads the PUBLIC summary (per-provider rating counts and newest public comments) and one organisation's public feedback through this handle (contract reviews.public-summary.v1), never the table. */
+  reviewsPublic: Symbol('SVC_REVIEWS_PUBLIC'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
 
