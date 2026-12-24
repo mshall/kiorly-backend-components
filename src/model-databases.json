@@ -390,6 +390,7 @@
  "ProviderDomainBinding": "PROVIDER",
  "ProviderHealth": "PLATFORM",
  "ProviderIdempotency": "PLATFORM",
+ "ProviderIntakeNonce": "PROVIDER",
  "ProviderModeOverride": "PLATFORM",
  "ProviderOpsAgent": "PROVIDER",
  "ProviderOpsCase": "PROVIDER",
