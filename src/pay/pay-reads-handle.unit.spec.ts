@@ -37,9 +37,9 @@ function fakeDb(payments: P[], refunds: R[] = [], disputes: D[] = []) {
 const pay = (o: Partial<P> & { id: string }): P => ({ sub: 'u1', bookingId: null, clinicId: 'clinic_1', status: 'CAPTURED', purpose: 'DEPOSIT', currency: 'EGP', amountMinor: 1000, rewardMinor: 0, refundedMinor: 0, disputeState: null, createdAt: new Date('2026-12-01T10:00:00Z'), capturedAt: new Date('2026-12-01T10:01:00Z'), checkoutUrl: 'https://psp/secret', pspRef: 'psp_1', ...o });
 
 describe('SVC.payReads (AH-C1 P1)', () => {
-  it('is a provider-owned handle with three reads and one keyed command (strict, fail closed)', () => {
+  it('is a provider-owned handle with four reads and one keyed command (strict, fail closed)', () => {
     const ex = SERVICE_HANDLE_EXPOSURE.payReads;
-    expect(ex.zone).toBe('PROVIDER'); expect(ex.read).toEqual(['listBySubject', 'getByIds', 'countRefundedByBooking']); expect(ex.command).toEqual(['claimSub']); expect(ex.soft).toBeUndefined();
+    expect(ex.zone).toBe('PROVIDER'); expect(ex.read).toEqual(['listBySubject', 'getByIds', 'countRefundedByBooking', 'listBySubjectRef']); expect(ex.command).toEqual(['claimSub']); expect(ex.soft).toBeUndefined();
     expect(SVC.payReads).toBeDefined();
     // the key is subject + booking + payment: a retry replays, another payment or subject is another key
     expect(ex.wire!.claimSub([{ intentId: 'pay_1', sub: 'u1', bookingId: 'bk_1' }]).businessKey).toBe('pay-claim-sub:u1:bk_1:pay_1');

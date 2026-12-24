@@ -18,7 +18,7 @@ describe('SVC.payOrder / SVC.raFeeCapture', () => {
   };
 
   it('is exposed on the provider with keyed commands, strict and fail closed', () => {
-    const ex = SERVICE_HANDLE_EXPOSURE.payOrder; expect(ex.zone).toBe('PROVIDER'); expect(ex.read).toEqual(['getIntent']); expect(ex.command).toEqual(['createOrderIntent', 'postFeeReceived', 'reverseFeeLedger']); expect(ex.soft).toBeUndefined();
+    const ex = SERVICE_HANDLE_EXPOSURE.payOrder; expect(ex.zone).toBe('PROVIDER'); expect(ex.read).toEqual(['getIntent', 'getPaymentLink']); expect(ex.command).toEqual(['createOrderIntent', 'postFeeReceived', 'reverseFeeLedger', 'createPaymentLink', 'cancelPaymentLink']); expect(ex.soft).toBeUndefined();
     expect(ex.wire!.createOrderIntent([{ orderRef: 'fee_1', amountMinor: 3000, collectedMinor: 2000 }]).businessKey).toBe('ra-fee-checkout:fee_1:3000:2000');
     expect(ex.wire!.createOrderIntent([{ orderRef: 'fee_1', amountMinor: 3000 }]).businessKey).toBe('ra-fee-checkout:fee_1:3000:0');
     expect(ex.wire!.postFeeReceived([{ feeId: 'fee_1', paymentId: 'pay_1' }]).businessKey).toBe('ra-fee:fee_1:pay_1');

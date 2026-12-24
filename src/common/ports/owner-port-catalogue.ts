@@ -249,17 +249,20 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Only SURGICAL_FEE order intents can be opened here (the handle is not a general payment API). Keys come from the business object, so a retry from any process replays: checkout per (fee, amount, already collected),
   // ledger post per (fee, payment), reversal per original ledger key. getIntent is a db-free read. Strict, fail closed: an unreachable provider is a typed 503, no payment is created on the marketplace database.
   payOrder: {
-    zone: 'PROVIDER', read: ['getIntent'], command: ['createOrderIntent', 'postFeeReceived', 'reverseFeeLedger'],
+    zone: 'PROVIDER', read: ['getIntent', 'getPaymentLink'], command: ['createOrderIntent', 'postFeeReceived', 'reverseFeeLedger', 'createPaymentLink', 'cancelPaymentLink'],
     wire: {
       createOrderIntent: ([i]) => { const x = (i ?? {}) as { orderRef?: unknown; amountMinor?: unknown; collectedMinor?: unknown }; if (typeof x.orderRef !== 'string' || !x.orderRef || typeof x.amountMinor !== 'number') throw new Error('payOrder.createOrderIntent needs orderRef and amountMinor'); return { args: [i], businessKey: `ra-fee-checkout:${x.orderRef}:${x.amountMinor}:${typeof x.collectedMinor === 'number' ? x.collectedMinor : 0}` }; },
       postFeeReceived: ([i]) => { const x = (i ?? {}) as { feeId?: unknown; paymentId?: unknown }; if (typeof x.feeId !== 'string' || typeof x.paymentId !== 'string' || !x.feeId || !x.paymentId) throw new Error('payOrder.postFeeReceived needs feeId and paymentId'); return { args: [i], businessKey: `ra-fee:${x.feeId}:${x.paymentId}` }; },
+      // AH-C1 PR-3: a payment link of an instalment is created by the Pay owner. Business key = product, tenant and the caller's idempotency key (which carries a hash of the payer), so a retry from any process replays the first link.
+      createPaymentLink: ([i]) => { const x = (i ?? {}) as { product?: unknown; tenantRef?: unknown; idempotencyKey?: unknown }; if (typeof x.product !== 'string' || typeof x.tenantRef !== 'string' || typeof x.idempotencyKey !== 'string' || !x.product || !x.tenantRef || !x.idempotencyKey) throw new Error('payOrder.createPaymentLink needs product, tenantRef and idempotencyKey'); return { args: [i], businessKey: `pay-link:${x.product}:${x.tenantRef}:${x.idempotencyKey}` }; },
+      cancelPaymentLink: ([i]) => { const x = (i ?? {}) as { id?: unknown; product?: unknown; tenantRef?: unknown }; if (typeof x.id !== 'string' || typeof x.product !== 'string' || typeof x.tenantRef !== 'string' || !x.id) throw new Error('payOrder.cancelPaymentLink needs id, product and tenantRef'); return { args: [i], businessKey: `pay-link-cancel:${x.product}:${x.tenantRef}:${x.id}` }; },
       reverseFeeLedger: ([i]) => { const x = (i ?? {}) as { ledgerKey?: unknown }; if (typeof x.ledgerKey !== 'string' || !x.ledgerKey) throw new Error('payOrder.reverseFeeLedger needs ledgerKey'); return { args: [i], businessKey: `ra-fee-reverse:${x.ledgerKey}` }; },
     },
   },
   // AH-C1 P1: Pay is provider-owned, so the marketplace readers (care-hub expenses, continuity, referral qualification, payment-signals, passport-finance) read payment facts through this handle (bounded, subject-scoped,
   // ids/amounts/status only). claimSub is the only command: it attaches a subject to a payment that has none, keyed by subject, booking and payment, so a retry or a concurrent duplicate converges and never overwrites.
   payReads: {
-    zone: 'PROVIDER', read: ['listBySubject', 'getByIds', 'countRefundedByBooking'], command: ['claimSub'],
+    zone: 'PROVIDER', read: ['listBySubject', 'getByIds', 'countRefundedByBooking', 'listBySubjectRef'], command: ['claimSub'],
     wire: { claimSub: ([i]) => { const x = (i ?? {}) as { intentId?: unknown; sub?: unknown; bookingId?: unknown }; if (typeof x.intentId !== 'string' || !x.intentId || typeof x.sub !== 'string' || !x.sub) throw new Error('payReads.claimSub needs intentId and sub'); return { args: [i], businessKey: `pay-claim-sub:${x.sub}:${typeof x.bookingId === 'string' && x.bookingId ? x.bookingId : '-'}:${x.intentId}` }; } },
   },
   // DEFECT-24: the provider (Pay owner) tells the marketplace that a SURGICAL_FEE payment was captured. The marketplace applies it to the fee (idempotent per payment) and answers whether the money was applied;
