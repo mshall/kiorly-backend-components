@@ -83,5 +83,13 @@ Legend: Y = same rule; the other cells say what differs. **Shared** is what this
 | D-PSV-2 | provider-services | Error text `snapshot rollback rejected` | Shared message names the two versions (numbers only): cosmetic |
 | D-ALL-1 | all | Exact log wording of the RAD/DEN JSON logger and of Nest `Logger` | The `log` runtime port receives `(level, message)`; products format |
 
+## Slim pack (`@kiorly/flag-snapshot`, 0.3.0)
+For consumers that are not Nest services. `node tools/pack-slim.mjs [--contracts <built @kiorly/contracts dir>] [--out <dir>] [--no-smoke]` compiles `src/flag-snapshot/**` (byte for byte, spec excluded, the test kit included) with `tsc` alone and packs `kiorly-flag-snapshot-<version>.tgz` (about 33 kB). Same version number as `@kiorly/platform`; one source of truth, no second copy in a repository.
+- Tree: `node:*` plus the peer `@kiorly/contracts`. No `@nestjs/*`, `@prisma/*`, `class-validator`, `pg`, `jose`, no `@kiorly/platform`. The pack fails when a compiled file requires anything else (`slimProblems`, negative fixtures in `tools/pack-slim.test.mjs`).
+- Build needs only `typescript` and `@types/node` (resolved from the current directory, then this repository) and a built `@kiorly/contracts` (`--contracts`, or `vendor/kiorly-contracts`). No `tools/dev-setup.mjs`, no marketplace schema fetch, no Prisma client, no `nest build`.
+- Smoke (always unless `--no-smoke`): the tarball is inspected, installed with `npm install` into a scratch project with contracts as a directory link (offline, no registry), the install must not pull Nest or Prisma, then the entry and `@kiorly/flag-snapshot/testkit` are loaded and a signed round trip, a refused rollback and a refused unsigned snapshot are checked.
+- Import: `import { FlagSnapshotConsumer, flagSnapshotConfigFromEnv, FileFlagSnapshotStore } from '@kiorly/flag-snapshot'`; fixtures `from '@kiorly/flag-snapshot/testkit'`. Consumer wiring: add `"@kiorly/flag-snapshot": "file:vendor/kiorly-flag-snapshot"` (directory install like the other libraries) and a `vendor` step running the command above at the pinned commit.
+- Pin: the merged squash SHA of the slim-pack pull request or later (never `06ea519c`). A consumer already on the full platform (provider-services) keeps importing `@kiorly/platform/flag-snapshot`: same source, no second copy.
+
 ## Rollback
 Delete the `./flag-snapshot` export, `src/entry/flag-snapshot.ts`, the `flag-snapshot` group and `src/flag-snapshot/`. No consumer uses it yet.
