@@ -8,7 +8,10 @@ export { KiorlyHttpError, KiorlyTransientError };
 
 export interface VisitAddressPayload { district: string; line1?: string; building?: string; floor?: string; flat?: string; landmark?: string; lat?: number; lng?: number }
 
-interface Req { method: string; path: string; query?: Record<string, string | number | undefined>; body?: unknown; idempotencyKey?: string; clinicId?: string }
+interface Req { method: string; path: string; query?: Record<string, string | number | undefined>; body?: unknown; idempotencyKey?: string; clinicId?: string; /** W172: call the Clinic `/direct/v1` API with the provider's own DIRECT_SITE credential (own base URL, own circuit per clinic). */ direct?: boolean }
+
+/** 503 answers that mean "busy" or "paused on purpose", not "sick clinic": they are retryable but never count toward the circuit breaker (W8 promotion busy; W172 direct pause and busy). */
+const NOT_A_FAILURE_503 = new Set(['PROMOTION_RESERVE_BUSY', 'CLINIC_PAUSED', 'CLINIC_SYSTEM_BUSY']);
 
 const FAIL_THRESHOLD = 5;
 const OPEN_MS = 30_000;
@@ -42,13 +45,19 @@ export class KiorlyClient {
   }
 
   async request<T = any>(r: Req): Promise<{ status: number; data: T }> {
-    if (r.clinicId && this.isCircuitOpen(r.clinicId) && r.method !== 'GET') throw new KiorlyTransientError('circuit open', 'CIRCUIT_OPEN');
+    // W172: the direct channel keeps its own circuit per clinic, so a paused or failing direct site never opens the Marketplace circuit of the same clinic (and the reverse).
+    const bk = r.clinicId ? (r.direct ? `direct:${r.clinicId}` : r.clinicId) : undefined;
+    if (bk && this.isCircuitOpen(bk) && r.method !== 'GET') throw new KiorlyTransientError('circuit open', 'CIRCUIT_OPEN');
     const c = cfg();
-    const base = c.kiorlyBaseUrl.replace(/\/$/, '');
+    const baseUrl = r.direct ? c.kiorlyDirectBaseUrl : c.kiorlyBaseUrl;
+    const clientKey = r.direct ? c.kiorlyDirectClientKey : c.kiorlyClientKey;
+    const clientSecret = r.direct ? c.kiorlyDirectClientSecret : c.kiorlyClientSecret;
+    if (r.direct && (!baseUrl || !clientKey || !clientSecret)) throw new Error('Direct channel is not configured (KIORLY_DIRECT_BASE_URL, KIORLY_DIRECT_CLIENT_KEY, KIORLY_DIRECT_CLIENT_SECRET)'); // fail closed, never fall back to the Marketplace credential
+    const base = baseUrl.replace(/\/$/, '');
     const qs = r.query ? '?' + new URLSearchParams(Object.entries(r.query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString() : '';
     const url = `${base}${r.path}${qs}`;
     const body = r.body === undefined ? undefined : JSON.stringify(r.body);
-    const signed = signKiorlyRequest({ clientKey: c.kiorlyClientKey, clientSecret: c.kiorlyClientSecret, method: r.method, path: new URL(url).pathname, body });
+    const signed = signKiorlyRequest({ clientKey, clientSecret, method: r.method, path: new URL(url).pathname, body });
     const headers: Record<string, string> = { ...signed.headers, accept: 'application/json' };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (r.idempotencyKey) headers['idempotency-key'] = r.idempotencyKey;
@@ -56,7 +65,7 @@ export class KiorlyClient {
     try {
       res = await outboundFetch(url, { method: r.method, headers, body, signal: AbortSignal.timeout(c.kiorlyTimeoutMs) });
     } catch (e) {
-      this.record(r.clinicId, false);
+      this.record(bk, false);
       const timeout = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
       throw new KiorlyTransientError(timeout ? 'timeout' : `network: ${(e as Error).message}`, timeout ? 'TIMEOUT' : 'NETWORK');
     }
@@ -65,10 +74,11 @@ export class KiorlyClient {
     try { data = text ? JSON.parse(text) : undefined; } catch { data = { raw: text.slice(0, 200) }; }
     if (res.status >= 500 || res.status === 429) {
       // a promotion that is busy with a flood of reserves is not a sick clinic: it must not count toward the circuit breaker that guards bookings (W8 integration)
-      if (!(res.status === 503 && data?.code === 'PROMOTION_RESERVE_BUSY')) this.record(r.clinicId, false);
-      throw new KiorlyTransientError(`HTTP ${res.status}`, 'HTTP_5XX', res.status);
+      if (!(res.status === 503 && NOT_A_FAILURE_503.has(data?.code))) this.record(bk, false);
+      const ra = Number(res.headers.get('retry-after') ?? data?.retryAfterSeconds);
+      throw new KiorlyTransientError(`HTTP ${res.status}`, 'HTTP_5XX', res.status, typeof data?.code === 'string' ? data.code : undefined, Number.isFinite(ra) && ra > 0 ? ra : undefined);
     }
-    this.record(r.clinicId, true);
+    this.record(bk, true);
     if (res.status >= 400) throw new KiorlyHttpError(res.status, data?.code ?? data?.message?.code, data);
     return { status: res.status, data: data as T };
   }
@@ -172,5 +182,34 @@ export class KiorlyClient {
   }
   importRollback(batchId: string, body: { orgId: string }) {
     return this.request<{ removed: number }>({ method: 'POST', path: `/imports/${encodeURIComponent(batchId)}/rollback`, body });
+  }
+
+  // ── direct channel (W172, AH-C2.c): a provider's OWN site -> Clinic `/direct/v1`, signed with its own DIRECT_SITE credential, commission-free CLINIC_LINK source ──
+  // Every call below needs the organisation's `clinic.direct_site_api_v1` flag ON and the clinic on this client's allowlist (403 FEATURE_DISABLED / DIRECT_SITE_CLINIC_NOT_ALLOWED).
+  // Idempotency: holds and bookings take the caller's key; a retry after a timeout with the SAME key returns the committed result, the same key for another slot is 409 IDEMPOTENCY_KEY_REUSED.
+  // Error codes: see `Docs/KIORLY_CONNECTOR.md` (Direct channel) and `DIRECT_ERROR_CODES` / `directErrorKind`.
+  directSlots(clinicId: string, q: { clinicianId: string; typeId: string; from: string; to: string; serviceLocation?: string; district?: string; lat?: number; lng?: number }) {
+    return this.request<{ slots: { startsAt: string; endsAt: string; roomLabel?: string | null }[]; channel: 'DIRECT'; [k: string]: unknown }>({ method: 'GET', path: `/clinics/${encodeURIComponent(clinicId)}/slots`, query: q, clinicId, direct: true });
+  }
+  directCreateHold(idempotencyKey: string, body: { clinicId: string; clinicianId: string; typeId: string; startsAt: string; endsAt?: string; market?: string; visitAddress?: VisitAddressPayload }) {
+    return this.request<any>({ method: 'POST', path: '/holds', body, idempotencyKey, clinicId: body.clinicId, direct: true });
+  }
+  directReleaseHold(clinicId: string, holdId: string) {
+    return this.request<any>({ method: 'DELETE', path: `/holds/${encodeURIComponent(holdId)}`, clinicId, direct: true });
+  }
+  /** `holdExternalRef` is the Idempotency-Key the hold was created with (the Clinic namespaces it per client). The source is always CLINIC_LINK; a `channel` in the body is ignored. */
+  directConfirmBooking(idempotencyKey: string, body: Record<string, unknown> & { clinicId: string }) {
+    return this.request<any>({ method: 'POST', path: '/bookings', body, idempotencyKey, clinicId: body.clinicId, direct: true });
+  }
+  directGetBooking(externalRef: string, clinicId?: string) {
+    return this.request<any>({ method: 'GET', path: `/bookings/${encodeURIComponent(externalRef)}`, clinicId, direct: true });
+  }
+  /** Still open while the clinic is paused (a patient can always cancel); repeating it returns the same result. Clinic cancellation policy applies (422 CANCELLATION_WINDOW_CLOSED). */
+  directCancelBooking(externalRef: string, reason: string | undefined, clinicId?: string) {
+    return this.request<any>({ method: 'POST', path: `/bookings/${encodeURIComponent(externalRef)}/cancel`, body: { reason }, clinicId, direct: true });
+  }
+  /** 409 SLOT_TAKEN (with `alternatives`) when the target is not free; 503 CLINIC_PAUSED while paused; 422 RESCHEDULE_WINDOW_CLOSED / RESCHEDULE_LIMIT_REACHED by clinic policy. */
+  directRescheduleBooking(externalRef: string, body: { startsAt: string; endsAt?: string; holdId?: string }, clinicId?: string) {
+    return this.request<any>({ method: 'POST', path: `/bookings/${encodeURIComponent(externalRef)}/reschedule`, body, clinicId, direct: true });
   }
 }

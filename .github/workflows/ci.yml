@@ -66,7 +66,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16
+        image: postgres:19
         env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: postgres }
         ports: ["5432:5432"]
         options: >-
@@ -87,7 +87,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16
+        image: postgres:19
         env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: proof }
         ports: ["5432:5432"]
         options: >-
@@ -97,6 +97,7 @@ jobs:
       - uses: ./.github/actions/prepare
         with: { libs-key: "${{ hashFiles('libs.lock.json', 'moved.json') }}" }
       - run: node tools/pack-vendor.mjs
+      - run: node tools/pack-slim.mjs
       - run: node tools/boot-proof.mjs
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/proof
@@ -111,6 +112,7 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: "26" }
       - run: node tools/package-guards.mjs
+      - run: node --test tools/pack-slim.test.mjs
   consumer-guard:
     needs: changes
     if: needs.changes.outputs.code == 'true'

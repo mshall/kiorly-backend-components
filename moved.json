@@ -3,6 +3,10 @@
   "repo": "https://github.com/mshall/kiorly-marketplace.git",
   "sha": "f8d5368ec1f7d06d67dfcece0e411586ee26bda2"
  },
+ "schemaSource": {
+  "repo": "https://github.com/mshall/kiorly-marketplace.git",
+  "sha": "09132404e5494d8fcfae7cfcb00e54ca1a83d8b5"
+ },
  "dirs": [
   "address",
   "ai-gateway",

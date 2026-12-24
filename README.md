@@ -12,9 +12,17 @@ Anything needed in more than one place is written **once here** and consumed by 
 - **Public repository:** no secrets, no real data, no licensed third-party assets (licensed templates live in the private kiorly-premium-components repo), no private findings.
 
 ## Status
-`@kiorly/platform` 0.1.0 holds the SHARED zone of the Kiorly API (962 files moved from the marketplace at one pinned commit, see `moved.json`). Build and prove locally: `npm run setup`, `npm run typecheck`, `npm run test:unit`, `node tools/pack-vendor.mjs`, `DATABASE_URL=... node tools/boot-proof.mjs`. How to extend: `docs/EXTENDING.md`.
+`@kiorly/platform` 0.3.1 holds the SHARED zone of the Kiorly API (962 files moved from the marketplace at one pinned commit, see `moved.json`). Build and prove locally: `npm run setup`, `npm run typecheck`, `npm run test:unit`, `node tools/pack-vendor.mjs`, `DATABASE_URL=... node tools/boot-proof.mjs`. How to extend: `docs/EXTENDING.md`.
+
+Since 0.2.0: `@kiorly/platform/flag-snapshot`, the shared signed flag snapshot consumer (`docs/FLAG_SNAPSHOT_CONSUMER.md`). Since 0.3.0: its SLIM PACK `@kiorly/flag-snapshot` (`npm run pack:slim`): the same source compiled on its own, peer `@kiorly/contracts` only, no Nest or Prisma, so a consumer outside the Nest services does not build the whole platform.
 
 Scope: backend code needed by more than one service. Service-specific code stays in its own service repo. Contracts stay in kiorly-contracts.
+
+## Dependency notes (W201, 25 Dec 2026)
+- `npm audit` is clean (0 vulnerabilities). Four advisories (high) and the moderate ones came from exact pins inside dev tooling that has no fixed release yet; they are closed with `overrides` in `package.json` (`effect` under `prisma`, `mysql2` under `prisma`, `minimatch` and `glob` under `jest`/`ts-jest`/`babel-plugin-istanbul`). Dev tooling only: nothing is shipped in the package. Drop an override as soon as its parent releases a fixed pin.
+- Prisma stays on the 7 line (`prisma`, `@prisma/client`, `@prisma/adapter-pg` 7.10.1, the latest 7.x). `prisma@8.0.1` is a different ORM generation: it has no `prisma generate` and no stable `@prisma/client` 8 exists, so the per-service client (`tools/gen-prisma-client.mjs`) cannot be produced with it. Moving the fleet is a separate decision (tracked by the dependency lead).
+- TypeScript stays on 6.0.3 (latest 6.x). `typescript@7.1.2` is blocked by `@nestjs/cli` (`typescript ~6.0.2`) and `ts-jest` (`typescript <7`).
+- `fast-check` is on 5.x.
 
 ## Contributing
 See CONTRIBUTING.md.

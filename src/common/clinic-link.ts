@@ -10,7 +10,14 @@ export class KiorlyHttpError extends Error {
 }
 /** Network error, timeout, 5xx/429 or open circuit — outcome unknown or clinic system unavailable. */
 export class KiorlyTransientError extends Error {
-  constructor(message: string, public readonly kind: 'TIMEOUT' | 'NETWORK' | 'HTTP_5XX' | 'CIRCUIT_OPEN', public readonly status?: number) {
+  constructor(
+    message: string,
+    public readonly kind: 'TIMEOUT' | 'NETWORK' | 'HTTP_5XX' | 'CIRCUIT_OPEN',
+    public readonly status?: number,
+    /** Additive (W172): the Clinic's machine code on a 5xx body (for example CLINIC_PAUSED, CLINIC_SYSTEM_BUSY) and its Retry-After in seconds, when sent. */
+    public readonly code?: string,
+    public readonly retryAfterSeconds?: number,
+  ) {
     super(message);
   }
 }
