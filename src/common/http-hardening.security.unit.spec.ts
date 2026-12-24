@@ -1,4 +1,5 @@
-import { allowedCorsOrigins, assertProductionSecrets, corsOriginAllowed, insecureProductionSecrets, KIORLY_DEV_SECRET_DEFAULTS, securityHeaderMap, securityHeaders, PARTNER_SECRET_VARS, publishedPartnerSecrets, swaggerEnabled, trustedProxyHops } from './security';
+import { allowedCorsOrigins, assertProductionSecrets, corsOriginAllowed, insecureProductionSecrets, KIORLY_DEV_SECRET_DEFAULTS, securityHeaderMap, securityHeaders, PARTNER_SECRET_VARS, publishedPartnerSecrets, swaggerEnabled, trustedProxyHops, isBusinessOnlyProfile, requiredSecretDefaults, scopedSecretFallback } from './security';
+import { providerEnv } from './providers/env';
 import { PARTNER_DEV_DEFAULTS } from '@kiorly/contracts';
 
 /** Pentest 2026-11 regression tests: CORS allow-list, security headers, swagger gating, published-dev-secret refusal, trusted proxy hops. */
@@ -98,5 +99,68 @@ describe('sandbox payments gate (security)', () => {
     expect(cfg().sandboxPaymentsAllowed).toBe(true);
     process.env.NODE_ENV = 'development'; delete process.env.SANDBOX_PAYMENTS_ALLOWED;
     expect(cfg().sandboxPaymentsAllowed).toBe(true);
+  });
+});
+
+describe('V20.2 F-04 profile-scoped production secrets (W163)', () => {
+  const strongAll = Object.fromEntries(Object.keys(KIORLY_DEV_SECRET_DEFAULTS).map((k) => [k, `prod-${k}-${'x'.repeat(40)}`]));
+  const scoped = ['KIORLY_CLIENT_SECRET', 'KIORLY_WEBHOOK_SECRET', 'PSP_FAKE_WEBHOOK_SECRET', 'WHATSAPP_WEBHOOK_SECRET'];
+  const alwaysRequired = ['FIELD_ENCRYPTION_KEY', 'KIORLY_RECORD_SHARE_HMAC_SECRET', 'RX_VERIFY_HMAC_SECRET'];
+  const businessBase: Record<string, string> = { NODE_ENV: 'production', KIORLY_DEPLOYMENT_PROFILE: 'business-only', PAYMENT_MODE: 'real', ...Object.fromEntries(alwaysRequired.map((k) => [k, `prod-${k}-${'x'.repeat(40)}`])) };
+
+  it('NEGATIVE: the default profile still refuses to boot without every one of the four secrets', () => {
+    for (const name of scoped) {
+      const env = { NODE_ENV: 'production', ...strongAll }; delete (env as Record<string, string>)[name];
+      expect(() => assertProductionSecrets(env)).toThrow(name);
+    }
+    expect(() => assertProductionSecrets({ NODE_ENV: 'production', ...Object.fromEntries(alwaysRequired.map((k) => [k, 'x'.repeat(40)])) })).toThrow(/KIORLY_CLIENT_SECRET.*KIORLY_WEBHOOK_SECRET|PSP_FAKE_WEBHOOK_SECRET/);
+  });
+  it('NEGATIVE: anything but the exact profile value is the default profile (case, spacing, spelling, empty)', () => {
+    for (const v of ['', 'Business-Only', 'business_only', ' business-only', 'business-only ', 'business', 'default', 'true']) {
+      expect(isBusinessOnlyProfile({ KIORLY_DEPLOYMENT_PROFILE: v })).toBe(false);
+      expect(() => assertProductionSecrets({ ...businessBase, KIORLY_DEPLOYMENT_PROFILE: v })).toThrow(/KIORLY_CLIENT_SECRET/);
+    }
+  });
+  it('Business-only: unset secrets of capabilities that are not enabled no longer block the boot', () => {
+    expect(requiredSecretDefaults(businessBase)).toEqual(Object.fromEntries(Object.entries(KIORLY_DEV_SECRET_DEFAULTS).filter(([k]) => alwaysRequired.includes(k))));
+    expect(() => assertProductionSecrets(businessBase)).not.toThrow();
+  });
+  it('NEGATIVE: Business-only still refuses when an always-required secret is missing or published', () => {
+    for (const name of alwaysRequired) {
+      const missing = { ...businessBase }; delete missing[name];
+      expect(() => assertProductionSecrets(missing)).toThrow(name);
+      expect(() => assertProductionSecrets({ ...businessBase, [name]: KIORLY_DEV_SECRET_DEFAULTS[name] })).toThrow(name);
+    }
+  });
+  it('NEGATIVE: Business-only refuses a scoped secret that is SET to a published dev value (set means checked)', () => {
+    for (const name of scoped) expect(() => assertProductionSecrets({ ...businessBase, [name]: KIORLY_DEV_SECRET_DEFAULTS[name] })).toThrow(name);
+    for (const name of scoped) expect(() => assertProductionSecrets({ ...businessBase, [name]: 'strong-' + 'x'.repeat(40) })).not.toThrow();
+  });
+  it('NEGATIVE: Business-only requires the secret again as soon as its capability is enabled', () => {
+    expect(() => assertProductionSecrets({ ...businessBase, KIORLY_BASE_URL: 'https://link.example.test' })).toThrow(/KIORLY_CLIENT_SECRET.*KIORLY_WEBHOOK_SECRET/);
+    expect(() => assertProductionSecrets({ ...businessBase, WHATSAPP_MODE: 'real' })).toThrow(/WHATSAPP_WEBHOOK_SECRET/);
+    expect(() => assertProductionSecrets({ ...businessBase, PAYMENT_MODE: 'mock' })).toThrow(/PSP_FAKE_WEBHOOK_SECRET/);
+    expect(() => assertProductionSecrets({ ...businessBase, PAYMENT_MODE: '', PSP_MODE: 'sandbox-fake' })).toThrow(/PSP_FAKE_WEBHOOK_SECRET/);
+  });
+  it('fail closed: an unset scoped secret never falls back to the published value in production Business-only; default profile and development are unchanged', () => {
+    const save = { ...process.env };
+    try {
+      Object.assign(process.env, businessBase);
+      for (const k of scoped) delete process.env[k];
+      const c = cfg();
+      for (const [name, field] of [['KIORLY_CLIENT_SECRET', c.kiorlyClientSecret], ['KIORLY_WEBHOOK_SECRET', c.kiorlyWebhookSecret], ['PSP_FAKE_WEBHOOK_SECRET', c.pspFakeSecret], ['WHATSAPP_WEBHOOK_SECRET', c.whatsappWebhookSecret]] as const) {
+        expect(field).not.toBe(KIORLY_DEV_SECRET_DEFAULTS[name]);
+        expect(field).toMatch(/^[0-9a-f]{64}$/);
+        expect(field).toBe(scopedSecretFallback(name, 'x', process.env)); // stable within the process
+      }
+      expect(providerEnv('WHATSAPP').webhookSecret).not.toBe(KIORLY_DEV_SECRET_DEFAULTS.WHATSAPP_WEBHOOK_SECRET);
+      process.env.KIORLY_DEPLOYMENT_PROFILE = 'default'; // default profile: the old fallback is untouched (boot refuses before it could matter)
+      expect(cfg().kiorlyWebhookSecret).toBe(KIORLY_DEV_SECRET_DEFAULTS.KIORLY_WEBHOOK_SECRET);
+      process.env.NODE_ENV = 'development'; process.env.KIORLY_DEPLOYMENT_PROFILE = 'business-only';
+      expect(cfg().kiorlyWebhookSecret).toBe(KIORLY_DEV_SECRET_DEFAULTS.KIORLY_WEBHOOK_SECRET);
+    } finally {
+      for (const k of Object.keys(process.env)) if (!(k in save)) delete process.env[k];
+      Object.assign(process.env, save);
+    }
   });
 });
