@@ -3,7 +3,7 @@ import { ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } fr
 import { IsDateString, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, OpsOnly, StepUp, SuperAdminOnly } from '../common/auth';
-import { ownsFlagProduct } from '../auth/auth-public';
+import { ownsFlagProduct } from '../auth/flag-owner-public';
 import { forbidden } from '../common/errors';
 import { APPROVAL_JUSTIFICATIONS, APPROVAL_KINDS, APPROVAL_SCOPES } from './approval-gate';
 import { ActorDirectoryService } from './actor-directory.service';

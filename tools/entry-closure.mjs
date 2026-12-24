@@ -16,15 +16,15 @@ function resolveFile(from, spec) {
   return null;
 }
 
-/** Closure of `entry` (path relative to srcDir or absolute). Returns { modules: Map<module, fileCount>, edges: Map<'a>b', first 'file->file'> }. */
+/** Closure of `entry` (path relative to srcDir or absolute). Returns { modules: Map<module, fileCount>, files: Map<module, string[]>, edges: Map<'a>b', first 'file->file'> }. */
 export function entryClosure(entry, srcDir = DEFAULT_SRC) {
   const src = path.resolve(srcDir);
   const root = path.resolve(src, entry);
   const mod = (f) => { const r = path.relative(src, f).split(path.sep); return r.length > 1 ? r[0] : '.'; };
-  const seen = new Set([root]); const queue = [root]; const modules = new Map(); const edges = new Map();
+  const seen = new Set([root]); const queue = [root]; const modules = new Map(); const edges = new Map(); const files = new Map(); // files: module -> sorted relative paths (additive field)
   while (queue.length) {
     const f = queue.pop();
-    if (f !== root) modules.set(mod(f), (modules.get(mod(f)) ?? 0) + 1); // the entry file itself is the facade, not a loaded module
+    if (f !== root) { modules.set(mod(f), (modules.get(mod(f)) ?? 0) + 1); files.set(mod(f), [...(files.get(mod(f)) ?? []), path.relative(src, f).split(path.sep).join('/')].sort()); } // the entry file itself is the facade, not a loaded module
     for (const spec of runtimeSpecifiers(fs.readFileSync(f, 'utf8'))) {
       if (!spec.startsWith('.')) continue;
       const t = resolveFile(f, spec);
@@ -34,7 +34,7 @@ export function entryClosure(entry, srcDir = DEFAULT_SRC) {
       if (!seen.has(t)) { seen.add(t); queue.push(t); }
     }
   }
-  return { modules, edges };
+  return { modules, edges, files };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -23,6 +23,7 @@ const hostNm = path.join(ROOT, 'node_modules');
 let failures = 0; const check = (n, ok, d = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${n}${ok ? '' : ` ${d}`}`); if (!ok) failures += 1; };
 // AH-D1 slice 1: source-level acceptance (messaging-only closure + compatibility). Run here because this job is already required and the workflow file needs a token scope this change did not have; move to its own CI step later.
 try { execFileSync('node', ['--test', path.join(ROOT, 'tools/messaging-entry-closure.test.mjs')], { stdio: 'inherit' }); check('messaging-only entry closure acceptance test (tools/messaging-entry-closure.test.mjs)', true); } catch { check('messaging-only entry closure acceptance test (tools/messaging-entry-closure.test.mjs)', false, 'see output above'); }
+try { execFileSync('node', ['--test', path.join(ROOT, 'tools/comms-entry-closure.test.mjs')], { stdio: 'inherit' }); check('comms-core entry closure acceptance test (tools/comms-entry-closure.test.mjs)', true); } catch { check('comms-core entry closure acceptance test (tools/comms-entry-closure.test.mjs)', false, 'see output above'); }
 for (const [name, schemaText] of Object.entries(consumers)) {
   const dir = path.join(base, name);
   fs.mkdirSync(path.join(dir, 'vendor/kiorly-platform'), { recursive: true });
@@ -67,6 +68,17 @@ console.log(JSON.stringify({ hasHub: typeof m.messaging.MessagingHub === 'functi
   const mo = JSON.parse(execFileSync('node', ['messaging-only.cjs'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop());
   const heavy = ['pay', 'commissions', 'patient-pay', 'finance-documents', 'ops', 'auth', 'help', 'enterprise-ops'];
   check(`[${name}] messaging-only entry exports MessagingHub and loads no heavy module (loaded: ${mo.mods.join(', ')})`, mo.hasHub && !mo.mods.some((x) => heavy.includes(x)), JSON.stringify(mo));
+  // AH-D1 stage 1: comms-core (comms + messaging) must not load the Nest auth module (control-plane uses the pure flag-ownership facade) or any heavy module.
+  fs.writeFileSync(path.join(dir, 'comms-core-only.cjs'), `
+require('reflect-metadata');
+const m = require('@kiorly/platform/comms-core');
+const keys = Object.keys(require.cache).map((k) => k.replace(/\\\\/g, '/'));
+const mods = new Set(keys.map((k) => (k.match(/kiorly-platform\\/dist\\/([^/]+)\\//) || [])[1]).filter(Boolean));
+console.log(JSON.stringify({ ok: typeof m.messaging.MessagingHub === 'function' && !!m.comms, authModule: keys.some((k) => /kiorly-platform\\/dist\\/auth\\/(auth\\.module|jwt-auth\\.guard|auth-session\\.service)\\.js$/.test(k)), mods: [...mods].sort() }));
+`);
+  const cc = JSON.parse(execFileSync('node', ['comms-core-only.cjs'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop());
+  const heavyCore = ['pay', 'commissions', 'patient-pay', 'finance-documents', 'ops', 'help', 'enterprise-ops', 'patient', 'service-ports', 'engagement'];
+  check(`[${name}] comms-core entry loads without the auth module or any heavy module (loaded: ${cc.mods.join(', ')})`, cc.ok && !cc.authModule && !cc.mods.some((x) => heavyCore.includes(x)), JSON.stringify(cc));
   const r = JSON.parse(execFileSync('node', ['boot.cjs'], { cwd: dir, encoding: 'utf8', env: { ...process.env, DATABASE_URL: DB } }).trim().split('\n').pop());
   check(`[${name}] Nest context boots PrismaModule from the packed package and SELECT 1 answers`, r.select1 === 1);
   check(`[${name}] PrismaService is built on THIS consumer's generated client`, r.isConsumerClient && r.clientCopies === 1);
