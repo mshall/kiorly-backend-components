@@ -1,10 +1,12 @@
 import { appLinkBaseUrl, rxVerifyBaseUrl } from './hosts';
 import { PARTNER_DEV_DEFAULTS } from '@kiorly/contracts';
 import { providerEnv } from './providers/env';
-import { isLocalDevEnv } from './security';
+import { isLocalDevEnv, scopedSecretRandom } from './security';
 
 /** Lazy env config (read at call time so tests can override process.env). */
 const env = (k: string, d = ''): string => process.env[k] ?? d;
+/** Profile-scoped secret (V20.2 F-04): in production Business-only an unset OR blank value (compose `${VAR:-}` sets an empty string) resolves to the random per-process value, never to an empty HMAC key. Everywhere else it is `env(k, d)` unchanged. */
+const scopedEnv = (k: string, d: string): string => scopedSecretRandom(k) ?? env(k, d);
 const num = (k: string, d: number): number => {
   const v = Number(process.env[k]);
   return Number.isFinite(v) && process.env[k] !== undefined && process.env[k] !== '' ? v : d;
@@ -23,8 +25,8 @@ export const cfg = () => ({
   oidcPrivilegedIssuer: env('OIDC_PRIVILEGED_ISSUER', ''),
   kiorlyBaseUrl: env('KIORLY_BASE_URL', 'http://localhost:3010/marketplace/v1'),
   kiorlyClientKey: env('KIORLY_CLIENT_KEY', 'kx_dev_client'),
-  kiorlyClientSecret: env('KIORLY_CLIENT_SECRET', 'kx_dev_secret_change_me'),
-  kiorlyWebhookSecret: env('KIORLY_WEBHOOK_SECRET', 'kx_dev_webhook_secret'),
+  kiorlyClientSecret: scopedEnv('KIORLY_CLIENT_SECRET', 'kx_dev_secret_change_me'),
+  kiorlyWebhookSecret: scopedEnv('KIORLY_WEBHOOK_SECRET', 'kx_dev_webhook_secret'),
   kiorlyTimeoutMs: num('KIORLY_TIMEOUT_MS', 8000),
   /** W172: a provider's OWN site calling the Clinic `/direct/v1` API (not the Marketplace one): own base URL and its own DIRECT_SITE credential. Unset outside local development: the direct calls then fail closed. */
   kiorlyDirectBaseUrl: devOnly('KIORLY_DIRECT_BASE_URL', 'http://localhost:4000/direct/v1'),
@@ -33,7 +35,7 @@ export const cfg = () => ({
   fieldKey: env('FIELD_ENCRYPTION_KEY', 'a2lvcmx5LWRldi1vbmx5LWZpZWxkLWtleS0zMmJ5dGU='),
   /** PAYMENT_MODE=mock|real (legacy PSP_MODE=sandbox-fake|real still honoured). `sandbox-fake` == mock. */
   pspMode: (providerEnv('PAYMENT').mode === 'real' ? 'real' : 'sandbox-fake') as 'sandbox-fake' | 'real',
-  pspFakeSecret: env('PSP_FAKE_WEBHOOK_SECRET', 'psp_fake_secret_change_me'),
+  pspFakeSecret: scopedEnv('PSP_FAKE_WEBHOOK_SECRET', 'psp_fake_secret_change_me'),
   payLinkBase: env('KIORLY_PAY_LINK_BASE_URL', 'http://localhost:4000/api/v1/pay/links'),
   publicBaseUrl: env('PUBLIC_BASE_URL', 'http://localhost:4000'),
   /** Patient web origin: PSP return URLs (vendor payments). */
@@ -73,7 +75,7 @@ export const cfg = () => ({
   safetyOncallPhones: env('SAFETY_ONCALL_PHONES').split(',').map((x) => x.trim()).filter(Boolean),
   appLinkBase: appLinkBaseUrl(),
   /** Same variable as WHATSAPP_WEBHOOK_SECRET in the provider contract: signs the normalised inbound-booking webhook AND verifies delivery-status webhooks. */
-  whatsappWebhookSecret: env('WHATSAPP_WEBHOOK_SECRET', 'wa_dev_webhook_secret_change_me'),
+  whatsappWebhookSecret: scopedEnv('WHATSAPP_WEBHOOK_SECRET', 'wa_dev_webhook_secret_change_me'),
   /** Kiorly marketplace API only accepts channel MARKETPLACE|CLINIC_LINK today; flip when Kiorly adds KIORLY_WHATSAPP. */
   kiorlyAcceptsWhatsappChannel: bool('KIORLY_ACCEPTS_WHATSAPP_CHANNEL', false),
   /** Wave 9: mirror waitlist join and leave to the Clinic (`POST/DELETE /marketplace/v1/waitlist`, GC-2). Default false until the deploy order with the Clinic is agreed. */

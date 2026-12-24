@@ -1,4 +1,5 @@
 import { smtpProblems } from './vendors/smtp';
+import { scopedSecretRandom } from '../security';
 /**
  * Provider environment contract shared by the Kiorly platform and Passport (same names in every repo):
  *   <KIND>_MODE            mock | real            (default mock)
@@ -75,7 +76,7 @@ export function providerEnv(kind: ProviderKind, env: Env = process.env): Provide
     apiUrl: ((env[`${kind}_API_URL`] ?? '').trim() || native?.defaultUrl || '').replace(/\/+$/, ''),
     apiKey,
     senderId: env[`${kind}_SENDER_ID`] ?? '',
-    webhookSecret: env[`${kind}_WEBHOOK_SECRET`] || (mode === 'mock' ? mockWebhookSecret(kind) : native?.secretFromKey && apiKey.includes(':') ? native.secretFromKey(apiKey) : ''),
+    webhookSecret: (kind === 'WHATSAPP' ? scopedSecretRandom('WHATSAPP_WEBHOOK_SECRET', env) : undefined) ?? (env[`${kind}_WEBHOOK_SECRET`] || (mode === 'mock' ? mockWebhookSecret(kind) : native?.secretFromKey && apiKey.includes(':') ? native.secretFromKey(apiKey) : '')),
     timeoutMs: intOr(env[`${kind}_TIMEOUT_MS`], 8000, 1),
     maxRetries: intOr(env[`${kind}_MAX_RETRIES`], 2, 0),
   };

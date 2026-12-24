@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { PARTNER_DEV_DEFAULTS } from '@kiorly/contracts';
 
@@ -116,8 +117,56 @@ export function publishedPartnerSecrets(env: Env = process.env): string[] {
   return PARTNER_SECRET_VARS.filter((k) => { const v = env[k]?.trim(); return !!v && (PUBLISHED_PARTNER_VALUES.has(v) || /change_me|dev[-_]only|_dev_/i.test(v)); });
 }
 
+/**
+ * Deployment profile (V20.2 F-04). Exact match only: `KIORLY_DEPLOYMENT_PROFILE=business-only` selects the Business-only profile, every other value
+ * (unset, empty, other case, other spelling) is the DEFAULT profile, which keeps the fail-closed behaviour above unchanged.
+ */
+export const BUSINESS_ONLY_PROFILE = 'business-only';
+export function isBusinessOnlyProfile(env: Env = process.env): boolean {
+  return env.KIORLY_DEPLOYMENT_PROFILE === BUSINESS_ONLY_PROFILE;
+}
+/**
+ * Secrets whose capability a Business-only deployment does not enable. A secret is exempt from the "must be set" rule ONLY when the profile is
+ * Business-only AND the variable is unset AND its capability is not enabled. A value that IS set is always checked (a published dev value still refuses).
+ * Everything not listed here (FIELD_ENCRYPTION_KEY, KIORLY_RECORD_SHARE_HMAC_SECRET, RX_VERIFY_HMAC_SECRET, partner secrets) stays required in every profile.
+ */
+const kiorlyLinkEnabled = (env: Env): boolean => !!env.KIORLY_BASE_URL?.trim(); // the Marketplace link exists only when a base URL is configured
+const paymentIsReal = (env: Env): boolean => (env.PAYMENT_MODE ? env.PAYMENT_MODE === 'real' : !!env.PSP_MODE && env.PSP_MODE !== 'sandbox-fake'); // the fake-PSP secret signs sandbox-fake only
+const whatsappEnabled = (env: Env): boolean => env.WHATSAPP_MODE ? env.WHATSAPP_MODE === 'real' : env.MESSAGING_MODE === 'real';
+export const PROFILE_SCOPED_SECRETS: Readonly<Record<string, (env: Env) => boolean>> = {
+  KIORLY_CLIENT_SECRET: kiorlyLinkEnabled,
+  KIORLY_WEBHOOK_SECRET: kiorlyLinkEnabled,
+  PSP_FAKE_WEBHOOK_SECRET: (env) => !paymentIsReal(env),
+  WHATSAPP_WEBHOOK_SECRET: whatsappEnabled,
+};
+/** The dev-default map to enforce for this environment: the whole map in the default profile, minus the unset secrets of disabled capabilities in Business-only. */
+export function requiredSecretDefaults(env: Env = process.env, devDefaults: Record<string, string> = KIORLY_DEV_SECRET_DEFAULTS): Record<string, string> {
+  if (!isBusinessOnlyProfile(env)) return devDefaults;
+  return Object.fromEntries(Object.entries(devDefaults).filter(([k]) => {
+    const enabled = PROFILE_SCOPED_SECRETS[k];
+    return !(enabled && !env[k]?.trim() && !enabled(env));
+  }));
+}
+/**
+ * Value for a profile-scoped secret that the Business-only profile left unset in production: a random per-process value, NEVER the published development default,
+ * so the capability's verifier cannot be satisfied by anyone (fail closed) while the process still boots. Everything else keeps `fallback`.
+ */
+const scopedRandom = new Map<string, string>();
+/** The random value when `name` is a profile-scoped secret that production Business-only left unset OR blank (an empty string from `${VAR:-}` is "unset", never an HMAC key); `undefined` otherwise. */
+export function scopedSecretRandom(name: string, env: Env = process.env): string | undefined {
+  if (env.NODE_ENV === 'production' && isBusinessOnlyProfile(env) && PROFILE_SCOPED_SECRETS[name] && !env[name]?.trim() && !PROFILE_SCOPED_SECRETS[name](env)) {
+    let v = scopedRandom.get(name);
+    if (!v) { v = randomBytes(32).toString('hex'); scopedRandom.set(name, v); }
+    return v;
+  }
+  return undefined;
+}
+export function scopedSecretFallback(name: string, fallback: string, env: Env = process.env): string {
+  return scopedSecretRandom(name, env) ?? fallback;
+}
+
 export function assertProductionSecrets(env: Env = process.env): void {
-  const bad = [...insecureProductionSecrets(env, KIORLY_DEV_SECRET_DEFAULTS), ...publishedPartnerSecrets(env)];
+  const bad = [...insecureProductionSecrets(env, requiredSecretDefaults(env)), ...publishedPartnerSecrets(env)];
   if (bad.length) throw new Error(`Refusing to start in production with missing or published dev secrets: ${bad.join(', ')} (set real values from Secrets Manager; ALLOW_INSECURE_DEFAULT_SECRETS=true is for staging bring-up only)`);
 }
 
