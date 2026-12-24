@@ -62,6 +62,9 @@ Legend: Y = same rule; the other cells say what differs. **Shared** is what this
 | 21 | PHI-free meta/logs, static error strings | partly (error messages) | partly | partly | Y | Y (B40) |
 | 22 | State transitions logged once | Y | Y | Y (own enum) | Y | Y (B41) |
 | 23 | Signature scheme | local HMAC (`marketplace-hmac`) | `@kiorly/contracts` | `@kiorly/contracts` (Lab also carries an unused local `signControlRequest`, dead code to delete on migration) | `@kiorly/contracts` | `@kiorly/contracts`; byte parity with the Clinic scheme proven by golden vectors (B49) |
+| 24 | `blocks()` on an EXPIRED snapshot for a key the snapshot marks launch-locked but the consumer's own manifest does not | n/a (own evaluator) | manifest bit only: `blocks(key, { launchLocked })` followed the gate bit | n/a | n/a | closes: the snapshot's `launchLocked` is OR-ed with the caller's bit (B35b); **D-RAD-3** |
+| 25 | Operator switches | `KIORLY_FLAGS_LOCAL_OFF`, `KIORLY_FLAGS_HOLD_EXPIRED_OFF`, `KIORLY_FLAGS_GATE_SATISFIED_MAX_STALE_MS` | none of the three; fixed 8 s timeout | own names (D-PHA-3) | `KIORLY_FLAGS_TIMEOUT_MS` | all of them are read by `flagSnapshotConfigFromEnv`; a consumer that never had one pins it (see "What a migrating consumer sees") |
+| 26 | `meta()` shape | own | `state` plus its counters | `lkgState` vocabulary | own | the superset: every key of `SnapshotMeta` (see below); a product keeps its old key in glue |
 
 ### Behaviours NOT reproduced (deliberately; every one is listed here and handled in the product glue or a decision)
 
@@ -81,15 +84,39 @@ Legend: Y = same rule; the other cells say what differs. **Shared** is what this
 | D-RAD-2 | Radiology, Dental | Process-wide singleton `installFlagCache` / `flagBlockedByControlPlane` | Product glue (one line over `blocks()`) |
 | D-PSV-1 | provider-services | A persisted snapshot expires by age even with no control plane configured | Shared treats "nothing is expected to refresh it" as FRESH (Clinic / Pharmacy rule); a provider with a static snapshot would otherwise close forever after 24 h |
 | D-PSV-2 | provider-services | Error text `snapshot rollback rejected` | Shared message names the two versions (numbers only): cosmetic |
+| D-RAD-3 | Radiology, Dental | `blocks(key, { launchLocked })` followed only the product manifest's launch-locked bit | Shared `blocks()` ORs in the `launchLocked` bit carried by the snapshot, so after a control-plane outage longer than the staleness bound (default 24 h, snapshot EXPIRED) a key the snapshot locks but the consumer's manifest does not mark CLOSES instead of following its gate bit. Stricter, fails closed, COLD unchanged, never opens anything. Covered by the module contract test **B35b** here and by a test in each of Dental and Radiology |
 | D-ALL-1 | all | Exact log wording of the RAD/DEN JSON logger and of Nest `Logger` | The `log` runtime port receives `(level, message)`; products format |
 
-## Slim pack (`@kiorly/flag-snapshot`, 0.3.0)
-For consumers that are not Nest services. `node tools/pack-slim.mjs [--contracts <built @kiorly/contracts dir>] [--out <dir>] [--no-smoke]` compiles `src/flag-snapshot/**` (byte for byte, spec excluded, the test kit included) with `tsc` alone and packs `kiorly-flag-snapshot-<version>.tgz` (about 33 kB). Same version number as `@kiorly/platform`; one source of truth, no second copy in a repository.
+## Slim pack (`@kiorly/flag-snapshot`, 0.3.0; tool fixes in 0.3.1)
+For consumers that are not Nest services. `node tools/pack-slim.mjs [--contracts <installed node_modules/@kiorly/contracts>] [--out <dir>] [--clean] [--no-smoke]` compiles `src/flag-snapshot/**` (byte for byte, spec excluded, the test kit included) with `tsc` alone and packs `kiorly-flag-snapshot-<version>.tgz` (about 33 kB). Same version number as `@kiorly/platform`; one source of truth, no second copy in a repository.
 - Tree: `node:*` plus the peer `@kiorly/contracts`. No `@nestjs/*`, `@prisma/*`, `class-validator`, `pg`, `jose`, no `@kiorly/platform`. The pack fails when a compiled file requires anything else (`slimProblems`, negative fixtures in `tools/pack-slim.test.mjs`).
 - Build needs only `typescript` and `@types/node` (resolved from the current directory, then this repository) and a built `@kiorly/contracts` (`--contracts`, or `vendor/kiorly-contracts`). No `tools/dev-setup.mjs`, no marketplace schema fetch, no Prisma client, no `nest build`.
 - Smoke (always unless `--no-smoke`): the tarball is inspected, installed with `npm install` into a scratch project with contracts as a directory link (offline, no registry), the install must not pull Nest or Prisma, then the entry and `@kiorly/flag-snapshot/testkit` are loaded and a signed round trip, a refused rollback and a refused unsigned snapshot are checked.
-- Import: `import { FlagSnapshotConsumer, flagSnapshotConfigFromEnv, FileFlagSnapshotStore } from '@kiorly/flag-snapshot'`; fixtures `from '@kiorly/flag-snapshot/testkit'`. Consumer wiring: add `"@kiorly/flag-snapshot": "file:vendor/kiorly-flag-snapshot"` (directory install like the other libraries) and a `vendor` step running the command above at the pinned commit.
-- Pin: the merged squash SHA of the slim-pack pull request or later (never `06ea519c`). A consumer already on the full platform (provider-services) keeps importing `@kiorly/platform/flag-snapshot`: same source, no second copy.
+- Import: `import { FlagSnapshotConsumer, flagSnapshotConfigFromEnv, FileFlagSnapshotStore } from '@kiorly/flag-snapshot'`; fixtures `from '@kiorly/flag-snapshot/testkit'`. Consumer wiring: see "Recommended consumption route" (committed tarball under `vendor/`, `file:` reference, lockfile integrity).
+- Pin: the merged squash SHA of the slim-pack pull request or later (never `06ea519c`; `a2ea0d20` or later). A consumer already on the full platform (provider-services) keeps importing `@kiorly/platform/flag-snapshot`: same source, no second copy.
+
+## What a migrating consumer sees (found by the first two adopters, Radiology and Dental, 26 Dec 2026)
+- **Two switches the old copies did not have**, both read by `flagSnapshotConfigFromEnv`:
+  - `KIORLY_FLAGS_LOCAL_OFF` (break-glass, comma-separated key names): can only CLOSE flags (`blocks()` true, `evaluate()` OFF, reason `local_off`), with or without a snapshot; it never opens or widens anything; malformed tokens are dropped.
+  - `KIORLY_FLAGS_TIMEOUT_MS`: the request timeout (default 8000).
+  A consumer that wants the old fixed behaviour overrides the parsed config (`localOff: new Set()`, `timeoutMs: 8000`) after `flagSnapshotConfigFromEnv`, exactly as Radiology and Dental pin `expiredOffHold: 'always'` and `gateSatisfiedMaxStaleMs: null` against `KIORLY_FLAGS_HOLD_EXPIRED_OFF` and `KIORLY_FLAGS_GATE_SATISFIED_MAX_STALE_MS`.
+- **`meta()` is a superset.** Keys: `managed, product, version, generatedAt, fetchedAt, ageSeconds, stale, cacheState, launchLockedHeldOff, launchLockedHeldOffReads, maxStaleSeconds, gateSatisfiedMaxStaleSeconds, staleAfterSeconds, pollSeconds, breakerThreshold, breakerProbeSeconds, breakerOpen, refreshOk, refreshNotModified, refreshFailed, consecutiveFailures, servedStaleReads, lastError, rejectedSignature, rejectedRollback, restored, restoreRejected, persistFailed, coldDefaultReads, expiredHeldReads`. A product that exposed a key of its own (Radiology and Dental: `state`) keeps it in its glue; a test asserting an exact key set must be updated to this list.
+- **D-RAD-3** (above): after an outage longer than the staleness bound, `blocks()` also closes a key the SNAPSHOT marks launch-locked even when the consumer's manifest does not.
+- Smaller: `load()` is async, the `If-None-Match` header is sent with that exact casing, shared log wording, `acceptVersionReset` is `false` rather than absent, and a failed poll rewrites the cache file with the same bytes when the store has no `touch` (atomic, harmless).
+
+## Recommended consumption route (committed tarball, as Dental and Radiology did)
+Consumers that already vendor checked-in tarballs (`vendor/*.tgz`, `file:` dependencies, `npm ci`, lockfile integrity, no sibling repository fetched in CI) take the slim pack the same way:
+1. In a checkout of this repository at the pin, build the tarball into a **new or empty** folder (never into the consumer's `vendor/`): `node tools/pack-slim.mjs --contracts <consumer>/node_modules/@kiorly/contracts --out <scratch dir>`.
+2. Copy `kiorly-flag-snapshot-<version>.tgz` into the consumer's `vendor/`, add `"@kiorly/flag-snapshot": "file:../../vendor/kiorly-flag-snapshot-<version>.tgz"` (path relative to the package that depends on it) and run `npm install` once so the lockfile records the integrity hash. Nothing is published and CI needs no build step.
+3. Keep the tarball, the lockfile entry and the pin note in one pull request. To upgrade, repeat with the new pin; old tarballs stay valid (the output is deterministic, see below).
+A consumer that vendors the full platform (provider-services) imports `@kiorly/platform/flag-snapshot` instead and does not need the slim pack.
+
+**Pin trap:** the pin is `a2ea0d20` or later (the slim pack merged as `2e19bcb3`, and `0.3.1` is the first with the tool fixes below); never `06ea519c`.
+
+## Slim pack tool: behaviour and guarantees (0.3.1)
+- **`--out` never deletes.** A missing or empty `--out` is used as is. A non-empty `--out` is refused with a clear message unless `--clean` is given; with `--clean` the tool still removes nothing: it copies exactly one file, `kiorly-flag-snapshot-<version>.tgz`, into the folder and only overwrites a file of that same name. (0.3.0 deleted everything in `--out`; a consumer lost five tarballs that way. Use `git checkout -- vendor` to recover.) Without `--out` the tool's own folder `dist-pack-slim/` is used.
+- **`--contracts` must be an installed copy** (`<project>/node_modules/@kiorly/contracts`, whose runtime dependencies such as `ajv` resolve beside it). An unpacked tarball or a bare directory is refused before anything is compiled, with a message naming the missing dependencies.
+- **TypeScript 5.9, 6 and 7 all work.** The compiler is found through `typescript/package.json` (exported by every version, including TypeScript 7 whose `exports` map hides `bin/tsc`) and its `bin`. The repository's own toolchain is unchanged (`typescript ~6.0.3`). The tarball is byte-identical under TypeScript 6.0.3 and 7.1.2 (MEASURED, same sha1, `diff -r` of the unpacked trees empty), so the compiler used by the consumer does not matter.
 
 ## Rollback
 Delete the `./flag-snapshot` export, `src/entry/flag-snapshot.ts`, the `flag-snapshot` group and `src/flag-snapshot/`. No consumer uses it yet.
