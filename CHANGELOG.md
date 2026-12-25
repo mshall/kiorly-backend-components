@@ -2,6 +2,14 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.33.0 (minor, CONTRACT step of the vertical booking move: the MARKETPLACE lists drop `verticalBooking`, P5 of D09 wave 6, W566)
+
+- BREAKING for a consumer that still binds the table through the MARKETPLACE tokens: `verticalBooking` is removed from `MARKETPLACE_OWNED_DELEGATES` and from `MARKETPLACE_OWNED_ACCESS_OPS` (`src/common/ports/owner-reads.port.ts`). The PROVIDER entry in `PROVIDER_OWNED_DELEGATES` and `ZONE_READ_OWNER.VerticalBooking = 'PROVIDER'` stay. `PROVIDER_OWNED_ACCESS_OPS` is NOT extended (no new remote write surface).
+- Migration note: release order is provider first (its OFF path and mirror removed), then THIS release, then the Marketplace pin with the model, registers, seeds and the reviewed rename migration (P5a); the permanent drop (P5b) follows the intensive validation gate. A Marketplace on an older pin keeps serving the table until it moves: expand was 0.27.0, so the lists were the only thing keeping the Marketplace a second owner.
+- Why it is safe to read the lists as late-bound (CODE-READ): `readViews` and `buildAccess` resolve the delegate at CALL time (`readOnlyView`), so a list entry for a delegate a client no longer has does not fail at boot; it fails only when an operation is called. Removing the entry first is still the right order.
+- Needs a hand release on the 0.17 line for a Marketplace that stays on it (W526/W528 method); this entry is mainline only.
+- Test: `src/common/ports/vertical-booking-owner.unit.spec.ts` (the transition assertion became the contract assertion). Draft until the P5 intensive validation gate passes; never merged by the author.
+
 ## 0.32.1 (patch; the `pay-owner` port handlers are registered on the owner's PortRegistry, W552)
 
 - Fix (also made unconditionally by PR 175, merged first without a test or version; this release keeps the import conditional on the serve flag): `PayOwnerPortModule` did not import `ServicePortsModule`, so `PayOwnerPortHandlers` (its `PortRegistry` is `@Optional()`) got no registry, registered nothing, and every `pay-owner` operation answered 501 `PORT_OP_NOT_WIRED` on a serving service (measured on TEST by W550). The LOCAL branch of `PayOwnerPortModule.register` now imports `ServicePortsModule` when `SEPARATION_PORT_PAY_OWNER_SERVE=true` (one shared instance per application); a service that does not serve the port is unchanged (no port server, no new routes). The REMOTE branch, the LOCAL default and every rule of `PAY_OWNER_PORT_REMOTE` are unchanged.
