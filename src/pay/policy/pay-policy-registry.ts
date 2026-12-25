@@ -3,7 +3,7 @@
  * `@kiorly/pay-contract` (the single source); this file only assigns each key to a store domain and a parameter kind. No legal, accounting or commercial value is supplied anywhere.
  */
 import { OPERATION_PARAMETERS, PAY_OPERATIONS, PAY_PARAMETER_KEYS, POLICY_COUNTRIES, validateParameterValue, type PayOperation, type PayParameterKey } from '@kiorly/pay-contract/recovery';
-import type { OperationDef, ParameterDef, Registry } from '../../country-policy/country-policy-core.port';
+import type { OperationDef, ParameterDef, Registry } from '../../country-policy/country-policy-public';
 
 export const PAY_DOMAINS = ['PAY_RECOVERY', 'PAY_HOLDS'] as const;
 export type PayDomain = (typeof PAY_DOMAINS)[number];

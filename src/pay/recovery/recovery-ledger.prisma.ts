@@ -4,7 +4,7 @@
  * The lock is a transaction-scoped advisory lock keyed by provider and currency: payout claims and hold placement take the same one (A-9) and it is released at commit or rollback.
  */
 import type { Tx } from '../../prisma/prisma.service';
-import type { EnqueueInput } from '../../outbox/outbox.service';
+import type { EnqueueInput } from '../../outbox/outbox-public';
 import { isDebitNormal, assertSafeRef, assertCurrency } from './recovery-accounts';
 import type { NewLedgerTx, RecoveryEvent, RecoveryLedgerTx, StoredLedgerTx } from './recovery-ledger.port';
 

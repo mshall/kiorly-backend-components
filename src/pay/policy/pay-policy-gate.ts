@@ -1,5 +1,5 @@
-import type { PolicyEvaluation } from '../../country-policy/country-policy-core.port';
-import type { CountryPolicyService } from '../../country-policy/country-policy.service';
+import type { PolicyEvaluation } from '../../country-policy/country-policy-public';
+import type { CountryPolicyService } from '../../country-policy/country-policy-public';
 import { payOperationDomain } from './pay-policy-registry';
 
 export interface PayGateContext { now?: string; legalEntityId?: string; productCode?: string }
