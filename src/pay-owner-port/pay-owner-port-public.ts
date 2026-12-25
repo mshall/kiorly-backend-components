@@ -7,6 +7,6 @@ export { LocalPayOwnerPort, type PayOwnerPayService } from './local-pay-owner-po
 export { RemotePayOwnerPort, payOwnerHttpError } from './remote-pay-owner-port';
 export { PayOwnerPortHandlers } from './pay-owner-port-handlers';
 export { installPayOwnerRoute, ROUTED_METHODS, DENIED_METHODS, type PayOwnerRouteOptions } from './pay-owner-route';
-export { PayOwnerPortModule, PayOwnerRouteInstaller, assertPayOwnerPortConfig, PAY_OWNER_ROUTE_OPTIONS } from './pay-owner-port.module';
+export { PayOwnerPortModule, PayOwnerRouteInstaller, assertPayOwnerPortConfig, PAY_OWNER_ROUTE_OPTIONS, type PayOwnerRouteFactory } from './pay-owner-port.module';
 /** MOCK owner for tests and TEST only: in-memory double-entry ledger and a signed HTTP shell. Never a deployment owner. */
 export { FixturePayOwner, startFixturePayOwnerServer, type FixtureOwnerServer } from './fixture-pay-owner';
