@@ -2,6 +2,15 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.15.2 (patch; backport of 0.17.1 onto 0.15.1, cut by W433: outbox relay claims only the types it can handle, W478)
+
+- Defect (measured on TEST by W467): two services on ONE database (marketplace and provider on the shared `platform` database before the AH-C2 split) each ran a relay that polled EVERY `PENDING`/`FAILED` `OutboxEvent` row. A relay with no handler for a row's type threw `no handler registered`, incremented `attempts` and backed the row off; after 8 attempts (about 4 minutes) the row was `DEAD` before its owner's relay won a claim. All three fresh `analytics.event.recorded.v1` rows ended DEAD that way.
+- Fix: `OutboxService` now claims only rows whose `type` has a handler registered in ITS process (`OUTBOX_CLAIM_SCOPE=handled`, the new default), in the legacy `OUTBOX_CLAIM_MODE=off` path and in the lease path (`claimBatch` and `expireExhaustedOutboxLeases` take an optional `types` list). A row of another service's type stays `PENDING`, `attempts` 0, untouched, for its owner. Ordering (`aggregateId`, `createdAt`), backoff, DEAD at `OUTBOX_MAX_ATTEMPTS` and idempotency for handled types are unchanged. Works on one shared database and on split databases (a split relay simply sees no foreign rows).
+- Visibility: at most every `OUTBOX_FOREIGN_CHECK_MS` (default 60 s) the relay counts due foreign rows by type and logs one `outbox skipped foreign type <type>: <n> due row(s)` warning when the count changes (type names and counts only, never a payload or an id); `stats().relay` gains `scope` and `foreignSkipped`. A foreign type nobody handles now shows as growing lag (`lagAlert`) instead of silently burning attempts to DEAD.
+- Kill switch: `OUTBOX_CLAIM_SCOPE=all` restores the pre-0.17.1 behaviour exactly. An unknown value is a boot error.
+- Behaviour note: a row whose type NO service handles used to go DEAD with `no handler registered` after 8 attempts; it now stays PENDING and is reported by the foreign-type census and the lag alert. `replay(id)` of such a row still fails as before (explicit ops action).
+- Compatibility: no schema, route or flag change. Tests: `src/outbox/outbox-claim-scope.outbox-db.spec.ts` (real Postgres, both claim modes, two relays with disjoint handler sets, poison rows, ordering, three concurrent relays, census and log hygiene, kill switch, config).
+
 ## 0.15.1 (patch; backport of 0.16.1 onto 0.15.0: three Pay defects found by the G01 S14 scenario replay, W439; cut by W433 so the marketplace takes the Growth move without the 0.16 address port)
 
 Same changes as 0.16.1 on main (see its entry there), cut from 0.15.0 so a consumer pinned there takes the fixes without 0.16 and 0.17: outbox `enqueue` with a dedupeKey is ON CONFLICT DO NOTHING; a capture event for an UNKNOWN payment is booked; card secrets are scrubbed before a PSP event is stored (`pay/card-secret-scrub`).
