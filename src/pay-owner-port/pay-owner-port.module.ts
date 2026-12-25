@@ -1,8 +1,9 @@
 import { DynamicModule, Global, Inject, Injectable, Module, OnApplicationBootstrap } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { PayService } from '../pay/pay-public';
-import { HttpPortTransport, peerUrl, portSecrets, ServicePortsModule, type Env } from '../service-ports/service-ports-public';
-import { PAY_OWNER_PORT, payOwnerPortMode, type PayOwnerPort } from '../common/ports/pay-owner-port';
+import { HttpPortTransport, ServicePortsModule, peerUrl, portSecrets, type Env } from '../service-ports/service-ports-public';
+import { isPortServed } from '../common/ports/port-config';
+import { PAY_OWNER_PORT, PAY_OWNER_PORT_NAME, payOwnerPortMode, type PayOwnerPort } from '../common/ports/pay-owner-port';
 import { LocalPayOwnerPort } from './local-pay-owner-port';
 import { PayOwnerPortHandlers } from './pay-owner-port-handlers';
 import { RemotePayOwnerPort } from './remote-pay-owner-port';
@@ -51,6 +52,9 @@ export class PayOwnerPortModule {
         exports: [PAY_OWNER_PORT],
       };
     }
-    return { module: PayOwnerPortModule, imports: [ServicePortsModule], providers: [{ provide: PAY_OWNER_PORT, useClass: LocalPayOwnerPort }, PayOwnerPortHandlers], exports: [PAY_OWNER_PORT] };
+    // W552: the handlers register on the PortRegistry that ServicePortsModule provides. Without this import the registry was not visible here (`@Optional()` hid it) and every operation answered 501 PORT_OP_NOT_WIRED.
+    // Imported only where the port is served, so a service that does not serve it (the monolith, a LOCAL caller) gets no port server and no new routes. Nest shares one ServicePortsModule instance per application.
+    const serves = isPortServed(PAY_OWNER_PORT_NAME, env);
+    return { module: PayOwnerPortModule, imports: serves ? [ServicePortsModule] : [], providers: [{ provide: PAY_OWNER_PORT, useClass: LocalPayOwnerPort }, PayOwnerPortHandlers], exports: [PAY_OWNER_PORT] };
   }
 }

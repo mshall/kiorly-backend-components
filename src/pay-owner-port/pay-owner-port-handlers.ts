@@ -1,4 +1,5 @@
 import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
+import { isPortServed } from '../common/ports/port-config';
 import { PortError, PortRegistry, type PortCallContext, type PortHandler } from '../service-ports/service-ports-public';
 import { PAY_OWNER_OPS, PAY_OWNER_PORT, PAY_OWNER_PORT_NAME, PayOwnerPortError, assertPayOwnerCommand, type PayOwnerOp, type PayOwnerPort } from '../common/ports/pay-owner-port';
 
@@ -24,7 +25,11 @@ export class PayOwnerPortHandlers implements OnModuleInit {
     };
   }
   onModuleInit() {
-    if (!this.registry) return;
+    if (!this.registry) {
+      // Loud, not silent: a service that serves the port (SEPARATION_PORT_PAY_OWNER_SERVE=true) without a PortRegistry would answer 501 PORT_OP_NOT_WIRED for every operation (W550 on TEST). Refuse to start.
+      if (isPortServed(PAY_OWNER_PORT_NAME)) throw new Error('SEPARATION_PORT_PAY_OWNER_SERVE=true but no PortRegistry is available to PayOwnerPortHandlers: import ServicePortsModule next to PayOwnerPortModule');
+      return;
+    }
     for (const op of Object.keys(PAY_OWNER_OPS) as PayOwnerOp[]) this.registry.register(PAY_OWNER_PORT_NAME, op, this.handler(op));
   }
 }

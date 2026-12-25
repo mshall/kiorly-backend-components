@@ -2,6 +2,13 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.32.1 (patch; the `pay-owner` port handlers are registered on the owner's PortRegistry, W552)
+
+- Fix (also made unconditionally by PR 175, merged first without a test or version; this release keeps the import conditional on the serve flag): `PayOwnerPortModule` did not import `ServicePortsModule`, so `PayOwnerPortHandlers` (its `PortRegistry` is `@Optional()`) got no registry, registered nothing, and every `pay-owner` operation answered 501 `PORT_OP_NOT_WIRED` on a serving service (measured on TEST by W550). The LOCAL branch of `PayOwnerPortModule.register` now imports `ServicePortsModule` when `SEPARATION_PORT_PAY_OWNER_SERVE=true` (one shared instance per application); a service that does not serve the port is unchanged (no port server, no new routes). The REMOTE branch, the LOCAL default and every rule of `PAY_OWNER_PORT_REMOTE` are unchanged.
+- Loud failure: `PayOwnerPortHandlers.onModuleInit` throws when the serve flag is on and no `PortRegistry` was injected, instead of staying silent.
+- Includes the tenant-scoped `PayService.runPayouts({ clinicId })` of PR 174, which was merged without a version bump.
+- Test: `src/pay-owner-port/pay-owner-port.module-graph.unit.spec.ts` boots the real `ServicePortsModule` + `PayOwnerPortModule.register({})` (no hand-built registry; only database-backed neighbours are stubs) and asserts all 8 operations are registered and a signed call to each is handled. It failed on 0.32.0 (`pay-owner.createIntent has a contract but no handler is wired yet`). FIXTURE_TESTED; not deployed by this release.
+
 ## 0.32.0 (minor, additive; PayOwnerPort, the Pay owner port for a service whose database does not own the ledger, AH-C2 F1 lift, W544)
 
 - New `@kiorly/platform/pay-owner-port` (`src/pay-owner-port/**`, types and rules in `src/common/ports/pay-owner-port.ts`): `PayOwnerPort` with `createIntent` (deposit and order), `refund`, `release`, `capture`, `hold`, `requestPayout`, `createPayLink` and `getIntent`. Every command is tenant scoped (`product`, `tenantRef`), idempotent (`idempotencyKey` required, one key is one money effect, same key and another body is 409) and never carries card data (card field names and Luhn-valid digit strings are refused on both sides of the wire).
