@@ -49,14 +49,8 @@ import { ControlCenterBusinessCalendarController } from './control-center-busine
 import { ControlCenterBusinessCalendarService } from './control-center-business-calendar.service';
 import { ControlCenterReportingJob } from './control-center-reporting.job';
 import { ControlCenterCmsPublishJob } from './control-center-cms-publish.job';
-import { ControlCenterProviderFollowupJob } from './control-center-provider-followup.job';
-import { ProviderFollowupSchedulerService } from './provider-followup-scheduler.service';
 import { ControlCenterCommercialManagementController } from './control-center-commercial-management.controller';
 import { ControlCenterCommercialManagementService } from './control-center-commercial-management.service';
-import { ActivityPolicyController } from './activity-policy.controller';
-import { ActivityPolicyService } from './activity-policy.service';
-import { ProviderFollowupController } from './provider-followup.controller';
-import { ProviderFollowupService } from './provider-followup.service';
 import { ControlCenterExceptionFeedController } from './control-center-exception-feed.controller';
 import { ControlCenterExceptionFeedService } from './control-center-exception-feed.service';
 import { ControlCenterExceptionLifecycleController } from './control-center-exception-lifecycle.controller';
@@ -86,8 +80,6 @@ import { ControlCenterRevenueFeedService } from './control-center-revenue-feed.s
     ControlCenterReportingController,
     ControlCenterBusinessCalendarController,
     ControlCenterCommercialManagementController,
-    ActivityPolicyController,
-    ProviderFollowupController,
     ControlCenterExceptionFeedController,
     ControlCenterExceptionLifecycleController,
     ControlCenterUnitEconomicsController,
@@ -136,14 +128,13 @@ import { ControlCenterRevenueFeedService } from './control-center-revenue-feed.s
     ControlCenterBusinessCalendarService,
     ControlCenterReportingJob,
     ControlCenterCmsPublishJob,
-    ControlCenterProviderFollowupJob,
     ControlCenterCommercialManagementService,
-    ActivityPolicyService,
-    ProviderFollowupService,
-    ProviderFollowupSchedulerService,
     { provide: APP_GUARD, useClass: ControlCenterEmergencyGuard },
   ],
   exports: [
+    // W433: the marketplace-owned growth module (provider follow-up, activity policy) builds on these two providers.
+    ControlCenterCustomerSuccessService,
+    ACTIVITY_SIGNAL_PORT,
     AuditIntegrityService,
     ControlCenterP12Service,
     ControlCenterPatientAdminService,

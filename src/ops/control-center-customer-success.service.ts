@@ -1022,7 +1022,7 @@ export class ControlCenterCustomerSuccessService {
   async localClassificationFingerprint(): Promise<string> {
     const source = await this.providerRegistrySourceFingerprint();
     const [policy, signal, signalResolved, ticket, task, booking, vertical, inbound, safetyCase, incident, policyCount, signalCount, ticketCount, taskCount, safetyCaseCount, incidentCount] = await Promise.all([
-      this.prisma.growthActivityPolicyVersion.findFirst({ where: { status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
+      this.zoneReads.of('GrowthActivityPolicyVersion').findFirst({ where: { status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
       this.zoneReads.of('ProviderSuccessSignal').findFirst({ orderBy: { lastSeenAt: 'desc' }, select: { lastSeenAt: true } }),
       this.zoneReads.of('ProviderSuccessSignal').findFirst({ where: { resolvedAt: { not: null } }, orderBy: { resolvedAt: 'desc' }, select: { resolvedAt: true } }),
       this.prisma.controlCenterSupportTicket.findFirst({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
@@ -1032,7 +1032,7 @@ export class ControlCenterCustomerSuccessService {
       this.prisma.inboundEventInbox.findFirst({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
       this.prisma.controlCenterTrustSafetyCase.findFirst({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
       this.prisma.controlCenterIncident.findFirst({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
-      this.prisma.growthActivityPolicyVersion.count({ where: { status: 'ACTIVE' } }),
+      this.zoneReads.of('GrowthActivityPolicyVersion').count({ where: { status: 'ACTIVE' } }),
       this.zoneReads.of('ProviderSuccessSignal').count(),
       this.prisma.controlCenterSupportTicket.count(),
       this.prisma.customerSuccessTask.count(),
