@@ -2,6 +2,10 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.13.1 (patch, additive; booking status event receipts keep the contract keys only, W416)
+- `redactWebhookEnvelope` (receipt store of the signed-webhook receiver) now keeps exactly the contract keys for the eight booking status events (`APPOINTMENT_CONFIRMED`, `APPOINTMENT_RESCHEDULED`, `CANCELLED_BY_CLINIC`, `CANCELLED_BY_PATIENT`, `CHECKED_IN`, `CHECK_IN_REVERTED`, `COMPLETED`, `NO_SHOW`): a key a sender adds beyond the contract no longer reaches the receipt. Exports `BOOKING_STATUS_EVENT_TYPES` and `BOOKING_STATUS_EVENT_KEYS`.
+- Compatibility: receipts only (handlers still get the full envelope; no handler reads a booking receipt); no schema change. Fixture tested only (`webhook-redaction.unit.spec.ts`, 8 of 11 tests red before the change); no deployment.
+
 ## 0.13.0 (minor, additive; kuxf kill switches in the public effective-flags answer, W404)
 - `GET /flags/effective` (control plane, public) now also serves the KUXF kill switches (`kuxf.*`: product `all`, class Module, default ON, no launch lock, no gate; contracts 2.6.0 onwards). Before, the Kiorly-own filter dropped them (they are not product `kiorly`), so the apps' switches (`kuxf.deep_links`, `kuxf.barcode`, `kuxf.offline` read by the staff and patient apps) could not be operated from the Control Center. New export `KUXF_KILL_SWITCH_FLAGS` (derived from the catalogue; a launch-locked or gated key is never included). `KIORLY_OWN_FLAGS` is unchanged, so the flag-OFF contract tests and every existing answer key keep their values.
 - The dev pin of `@kiorly/contracts` in `libs.lock.json` moves 2.0.0 to 2.15.0 (CHANGELOG range 2.1.0 to 2.15.0 is additive: read contracts and new flag keys; the whole unit suite is unchanged). A consumer's catalogue still comes from the contracts version it installs: it must install 2.6.0 or later to serve the keys.
