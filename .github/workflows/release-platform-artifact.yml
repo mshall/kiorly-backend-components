@@ -1,6 +1,6 @@
 # Build @kiorly/platform ONCE and attach it as an immutable GitHub Release asset (AH-D3 / ADR-214 P3, gate G02: a consumer pins the tarball by SHA-256 in the
 # `artifacts` section of its libs.lock.json and no longer builds the package, which fetches another product repository's schema). Free-only: public repository,
-# standard runner, no secrets, no registry. See docs/PLATFORM_ARTIFACT.md.
+# standard runner, no registry; the only secret is KIORLY_IP_DENYLIST (IP exposure gate, required). See docs/PLATFORM_ARTIFACT.md.
 #   workflow_dispatch (run from main): source_ref = a commit on main whose `ci-required` check is green (blank = the dispatched commit), mode = build-only | release
 #   push of a tag platform-v<version>: builds the tagged commit (it must be on main, green, and match package.json) and attaches the assets to the release of that tag
 # An existing release is never changed or deleted: the publish job stops when the tag already has a release.
@@ -93,6 +93,16 @@ jobs:
           node tooling/tools/platform-artifact.mjs provenance --tgz "assets/$TGZ" --source "$SOURCE" --src-dir src --out assets --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           (cd assets && sha256sum -c "$TGZ.sha256")
           { echo "### platform artifact"; echo '```'; cat "assets/$TGZ.sha256"; echo '```'; echo "files: $(wc -l < "assets/${TGZ%.tgz}.files.txt")"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Copy the tarball for the IP exposure gate
+        run: cp "assets/${{ steps.pack.outputs.tgz }}" ipgate-pack.tgz
+      - name: IP exposure gate on the tarball (required, fail closed)
+        uses: mshall/kiorly-ui-components/.github/actions/ip-exposure-gate@788dc639986447d50edff6e965cb3c0c8b459038
+        with:
+          denylist: ${{ secrets.KIORLY_IP_DENYLIST }}
+          require: 'true'
+          tracked: 'false'
+          tarballs: ipgate-pack.tgz
+          baseline: tooling/.github/ip-exposure-baseline-release.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { name: platform-artifact, path: assets/, if-no-files-found: error, retention-days: 30 }
   publish:
