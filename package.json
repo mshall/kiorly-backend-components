@@ -1,6 +1,6 @@
 {
   "name": "@kiorly/platform",
-  "version": "0.18.0",
+  "version": "0.22.0",
   "description": "Kiorly shared platform layer for the Nest services (marketplace, provider, platform): common kernel, Prisma service, auth, control plane, outbox, markets, service ports, Pay, commissions, messaging, identity. Built and consumed by pinned commit; one copy per service.",
   "license": "UNLICENSED",
   "private": true,
@@ -69,6 +69,10 @@
     "./test-kit/surgical-registry-fixture": {
       "types": "./dist/test-kit/surgical-registry-fixture.d.ts",
       "default": "./dist/test-kit/surgical-registry-fixture.js"
+    },
+    "./provider-availability/provider-availability-public": {
+      "types": "./dist/entry/provider-availability-public.d.ts",
+      "default": "./dist/entry/provider-availability-public.js"
     }
   },
   "files": [

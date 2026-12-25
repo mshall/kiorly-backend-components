@@ -15,6 +15,7 @@ import {
   claimBatch,
   completeClaimFailed,
   completeClaimSent,
+  countForeignOutboxTypes,
   expireExhaustedOutboxLeases,
   extendOutboxLease,
   isSplitDataMode,
@@ -53,6 +54,10 @@ export interface OutboxRelayStats {
   deduped: number;
   ready: boolean;
   degraded: boolean;
+  /** Claim scope of this relay (`handled`: only types with a local handler; `all`: legacy). */
+  scope: 'handled' | 'all';
+  /** Due rows of types this process has no handler for, by type, as of the last census (left PENDING for their owner; empty in `all` scope). */
+  foreignSkipped: Record<string, number>;
 }
 
 /**
@@ -97,6 +102,8 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
   private lastClaimAt: number | null = null;
   private leaseLost = 0;
   private deduped = 0;
+  private foreignSkipped: Record<string, number> = {};
+  private lastForeignCheckAt = 0;
 
   constructor(private readonly prisma: PrismaService) {
     this.relayCfg = outboxRelayConfig();
@@ -196,15 +203,40 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     return false;
   }
 
+  /** Types this process can deliver (every registered handler, including the record-only ones). Evaluated per pass: modules register at boot. */
+  private handledTypes(): string[] { return [...this.handlers.keys()]; }
+  private scopeTypes(): string[] | undefined { return this.relayCfg.scope === 'all' ? undefined : this.handledTypes(); }
+
+  /**
+   * W478: rows this relay does not handle are NOT claimed and NOT attempted (they stay PENDING for the owning service). Count them at most every
+   * OUTBOX_FOREIGN_CHECK_MS and log one line per type: a foreign type nobody handles shows up here and in the lag alert instead of silently burning attempts.
+   */
+  private async noteForeignTypes(): Promise<void> {
+    if (this.relayCfg.scope === 'all') return;
+    const now = Date.now();
+    if (this.lastForeignCheckAt && now - this.lastForeignCheckAt < this.relayCfg.foreignCheckMs) return;
+    this.lastForeignCheckAt = now;
+    try {
+      const counts = await countForeignOutboxTypes(this.claimClient, this.handledTypes());
+      for (const [type, n] of Object.entries(counts)) {
+        if (!(type in this.foreignSkipped) || this.foreignSkipped[type] !== n) this.log.warn(`outbox skipped foreign type ${type}: ${n} due row(s) left for the service that owns the handler (owner ${this.ownerId})`);
+      }
+      this.foreignSkipped = counts;
+    } catch (e) { this.log.warn(`outbox foreign-type census failed: ${String((e as Error)?.message ?? e)}`); }
+  }
+
   async processBatch(limit?: number): Promise<{ processed: number; sent: number; failed: number; dead: number }> {
     const lease = await this.resolveLease();
-    return lease ? this.processBatchLease(limit ?? this.relayCfg.batchSize) : this.processBatchOff(limit ?? 50);
+    const result = lease ? await this.processBatchLease(limit ?? this.relayCfg.batchSize) : await this.processBatchOff(limit ?? 50);
+    await this.noteForeignTypes();
+    return result;
   }
 
   /** OUTBOX_CLAIM_MODE=off: the original path, unchanged. */
   private async processBatchOff(limit: number): Promise<{ processed: number; sent: number; failed: number; dead: number }> {
+    const types = this.scopeTypes();
     const rows = await this.prisma.outboxEvent.findMany({
-      where: { status: { in: ['PENDING', 'FAILED'] }, nextAttemptAt: { lte: new Date(Date.now() + 50) } },
+      where: { status: { in: ['PENDING', 'FAILED'] }, nextAttemptAt: { lte: new Date(Date.now() + 50) }, ...(types ? { type: { in: types } } : {}) },
       orderBy: [{ aggregateId: 'asc' }, { createdAt: 'asc' }],
       take: limit,
     });
@@ -225,9 +257,10 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     const target = this.targetFilter();
     let dead = 0;
     // Rows already at the attempt cap whose lease is gone are DEAD: a poison row that kills the process on every claim still terminates.
-    const exhausted = await expireExhaustedOutboxLeases(this.claimClient, c.maxAttempts, target);
+    const types = this.scopeTypes();
+    const exhausted = await expireExhaustedOutboxLeases(this.claimClient, c.maxAttempts, target, types);
     for (const r of exhausted) { dead++; this.log.error(`outbox ${r.id} ${r.type} DEAD after ${r.attempts} attempts (lease expired at the attempt cap)`); }
-    const rows = await claimBatch(this.claimClient, { limit, leaseMs: c.leaseMs, owner: this.ownerId, token, maxAttempts: c.maxAttempts, target, fair: true });
+    const rows = await claimBatch(this.claimClient, { limit, leaseMs: c.leaseMs, owner: this.ownerId, token, maxAttempts: c.maxAttempts, target, fair: true, ...(types ? { types } : {}) });
     if (rows.length) this.lastClaimAt = Date.now();
     if (!rows.length) return { processed: 0, sent: 0, failed: 0, dead };
     let hb: NodeJS.Timeout | undefined;
@@ -375,6 +408,8 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
       deduped: this.deduped,
       ready: this.relayReady,
       degraded: !this.relayEnabled && (lagAlert || !this.relayReady),
+      scope: this.relayCfg.scope,
+      foreignSkipped: { ...this.foreignSkipped },
     };
     return { pending, failed, dead, lagMs, lagAlert, relay };
   }

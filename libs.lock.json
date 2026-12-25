@@ -1,9 +1,75 @@
 {
   "_doc": "Shared @kiorly/* libraries are NOT committed to this repository (their licences do not allow redistribution, and a tarball would carry their changelogs). scripts/libs.mjs builds each one from the pinned commit of its own public repository into the gitignored vendor/ folder; apps/api/package.json depends on those files. To move to a new version: change ref and version here, run `node scripts/libs.mjs`, then `npm install` and commit the lockfile.",
   "libs": {
-    "contracts": { "repo": "https://github.com/mshall/kiorly-contracts.git", "ref": "b00d5a98f69907b9480440a7e647fbf3a61f9638", "version": "2.15.0", "dir": ".", "install": ["npm", "ci"], "build": ["npm", "run", "build"] },
-    "pay-contract": { "repo": "https://github.com/mshall/kiorly-pay-contract.git", "ref": "d1537faa9ccb9b8a841b25d25b40bd3651b3c1cc", "version": "2.3.0", "dir": ".", "install": ["npm", "install", "--no-package-lock"], "build": ["npm", "run", "build"] },
-    "patient-identity": { "repo": "https://github.com/mshall/kiorly-patient-identity.git", "ref": "58615f27cb0063fdc23881af5f07ee8c5efa8c45", "version": "0.5.0", "dir": ".", "install": ["npm", "install", "--no-package-lock"], "build": ["npm", "run", "build"] },
-    "engines": { "repo": "https://github.com/mshall/kiorly-workspace.git", "ref": "f6afd865f24811beb7a2e41fc107cf5bcb0e7a40", "version": "1.0.0", "dir": "@engines", "paths": ["platform/engines", "platform/testkit"], "install": ["npm", "install", "--no-package-lock", "--prefix", "..", "@types/node@22"], "build": ["npm", "run", "build"] }
+    "contracts": {
+      "repo": "https://github.com/mshall/kiorly-contracts.git",
+      "ref": "81deb4642a2c14950520c751dd6f2412f2d16173",
+      "version": "2.25.0",
+      "dir": ".",
+      "install": [
+        "npm",
+        "ci"
+      ],
+      "build": [
+        "npm",
+        "run",
+        "build"
+      ]
+    },
+    "pay-contract": {
+      "repo": "https://github.com/mshall/kiorly-pay-contract.git",
+      "ref": "d1537faa9ccb9b8a841b25d25b40bd3651b3c1cc",
+      "version": "2.3.0",
+      "dir": ".",
+      "install": [
+        "npm",
+        "install",
+        "--no-package-lock"
+      ],
+      "build": [
+        "npm",
+        "run",
+        "build"
+      ]
+    },
+    "patient-identity": {
+      "repo": "https://github.com/mshall/kiorly-patient-identity.git",
+      "ref": "58615f27cb0063fdc23881af5f07ee8c5efa8c45",
+      "version": "0.5.0",
+      "dir": ".",
+      "install": [
+        "npm",
+        "install",
+        "--no-package-lock"
+      ],
+      "build": [
+        "npm",
+        "run",
+        "build"
+      ]
+    },
+    "engines": {
+      "repo": "https://github.com/mshall/kiorly-workspace.git",
+      "ref": "f6afd865f24811beb7a2e41fc107cf5bcb0e7a40",
+      "version": "1.0.0",
+      "dir": "@engines",
+      "paths": [
+        "platform/engines",
+        "platform/testkit"
+      ],
+      "install": [
+        "npm",
+        "install",
+        "--no-package-lock",
+        "--prefix",
+        "..",
+        "@types/node@22"
+      ],
+      "build": [
+        "npm",
+        "run",
+        "build"
+      ]
+    }
   }
 }
