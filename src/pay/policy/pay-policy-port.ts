@@ -3,9 +3,9 @@
  * Every answer comes from the shared core (`evaluate`, engines 1.2.0), so the Pay SDK preview gate and the runtime cannot drift apart silently (the conformance test compares them).
  */
 import type { ApprovalTier, PayParameterKey, PayPolicyPort, PolicyLookup, PolicyLookupOptions, PolicyLookupReason } from '@kiorly/pay-contract/recovery';
-import type { PolicyCore, PolicySet, Registry } from '../../country-policy/country-policy-core.port';
-import type { SqlDb } from '../../country-policy/country-policy-db';
-import { loadSets } from '../../country-policy/country-policy-store';
+import type { PolicyCore, PolicySet, Registry } from '../../country-policy/country-policy-public';
+import type { SqlDb } from '../../country-policy/country-policy-public';
+import { loadSets } from '../../country-policy/country-policy-public';
 import { PAY_DOMAINS, PAY_REGISTRIES, payDomainOfKey, type PayDomain } from './pay-policy-registry';
 
 const ms = (s: string): number => Date.parse(s);

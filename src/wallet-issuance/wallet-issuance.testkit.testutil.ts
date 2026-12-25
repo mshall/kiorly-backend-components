@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createMemoryRateLimiter } from '../share-token/rate-limiter';
+import { createMemoryRateLimiter } from '../share-token/share-token-public';
 import { createFakeIssuerAdapter, type FakeAdapterOptions, type FakeIssuerAdapter } from './fake-adapter';
 import { createMemoryWalletStore } from './memory-store';
 import { createWalletIssuanceService, type WalletIssuanceConfig } from './service';
