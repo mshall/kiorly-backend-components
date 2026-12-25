@@ -8,6 +8,13 @@ Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the 
 - Compatibility: no consumer changes behaviour until it installs `@prisma/prisma7`. Order rule: pin a consumer to this version (or later) BEFORE its PR renames its CLI to `prisma7`; the rename without this pin generates the client with the Prisma 8 bin and fails. No runtime (`src/**`) change, no schema, route or flag change.
 - Tests: `tools/prisma-cli.test.mjs` (both CLI-name cases, nested start directory, malformed package, config text, end to end `--print-cli`). A real `prisma7 generate` run was not made in this package (no install in this lane): UNVERIFIED until the first consumer builds with it.
 
+## 0.19.0 (minor, additive; D-AR Provider Market Availability evaluator, AH-C3 slice 2 U2)
+
+- `src/provider-availability/**`: pure deterministic evaluator `evaluateProviderAvailability(snapshot, context, facts)` (restrictive dimensions win at every level; enablement most-specific-wins, a less-specific DENY holds except in RESTRICTED_PILOT/INTERNAL_TESTING; REQUIRE facts for compliance/licence/capability/supply/commercial; Marketplace modes answer only `ELIGIBLE_PENDING_MARKETPLACE_AUTHORIZATION`; unknown snapshot => UNKNOWN_FAIL_CLOSED) and signed projection helpers (anti-rollback setVersion, FRESH/STALE/EXPIRED/COLD state, emergency epoch).
+- New public entry `@kiorly/platform/provider-availability/provider-availability-public` (src/entry/provider-availability-public.ts).
+- Pin: contracts 2.25.0 (81deb464); tests: 11 new unit cases; full unit suite 258 suites / 2602 tests.
+- No Marketplace import, no I/O on the decision path.
+
 ## 0.17.1 (patch; outbox relay claims only the types it can handle, W478)
 
 - Defect (measured on TEST by W467): two services on ONE database (marketplace and provider on the shared `platform` database before the AH-C2 split) each ran a relay that polled EVERY `PENDING`/`FAILED` `OutboxEvent` row. A relay with no handler for a row's type threw `no handler registered`, incremented `attempts` and backed the row off; after 8 attempts (about 4 minutes) the row was `DEAD` before its owner's relay won a claim. All three fresh `analytics.event.recorded.v1` rows ended DEAD that way.

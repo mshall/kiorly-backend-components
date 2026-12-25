@@ -69,6 +69,10 @@
     "./test-kit/surgical-registry-fixture": {
       "types": "./dist/test-kit/surgical-registry-fixture.d.ts",
       "default": "./dist/test-kit/surgical-registry-fixture.js"
+    },
+    "./provider-availability/provider-availability-public": {
+      "types": "./dist/entry/provider-availability-public.d.ts",
+      "default": "./dist/entry/provider-availability-public.js"
     }
   },
   "files": [
