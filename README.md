@@ -32,3 +32,5 @@ Since 0.11.0: `@kiorly/platform/share-token`, the secure-sharing token capabilit
 Since 0.12.0: `@kiorly/platform/sync-contract`, the server half of the offline sync contract (`docs/SYNC_CONTRACT.md`).
 
 Since 0.22.0: `@kiorly/platform/pay/recovery/recovery-public`, the Kiorly Pay recovery and holds posting layer (`docs/PAY_RECOVERY_LEDGER.md`).
+
+Since 0.24.0: the generic country policy store and its Pay registry adapter on policy-governance core 1.2.0 (`src/country-policy`, `src/pay/policy`).
