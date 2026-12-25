@@ -2,6 +2,10 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.14.0 (minor, additive; analytics event recorder, write half of analytics.event.v1, W418)
+- New marketplace-served keyed command handle `analyticsRecorder` (`SVC.analyticsRecorder`, `SERVICE_HANDLE_EXPOSURE.analyticsRecorder`, type `AnalyticsRecorderPort` in `common/ports/analytics-recorder.port`): `record` stores one analytics event idempotently by `eventKey` and answers `RECORDED`, `DUPLICATE` or `DISABLED`. The provider outbox relay is the only caller. Strict (no soft default): an unreachable marketplace is a typed 503 and the provider outbox retries.
+- Compatibility: nothing existing changes; a peer on an older pin simply does not serve `analyticsRecorder` (the provider keeps the row in its outbox until both pins are adopted).
+
 ## 0.13.0 (minor, additive; kuxf kill switches in the public effective-flags answer, W404)
 - `GET /flags/effective` (control plane, public) now also serves the KUXF kill switches (`kuxf.*`: product `all`, class Module, default ON, no launch lock, no gate; contracts 2.6.0 onwards). Before, the Kiorly-own filter dropped them (they are not product `kiorly`), so the apps' switches (`kuxf.deep_links`, `kuxf.barcode`, `kuxf.offline` read by the staff and patient apps) could not be operated from the Control Center. New export `KUXF_KILL_SWITCH_FLAGS` (derived from the catalogue; a launch-locked or gated key is never included). `KIORLY_OWN_FLAGS` is unchanged, so the flag-OFF contract tests and every existing answer key keep their values.
 - The dev pin of `@kiorly/contracts` in `libs.lock.json` moves 2.0.0 to 2.15.0 (CHANGELOG range 2.1.0 to 2.15.0 is additive: read contracts and new flag keys; the whole unit suite is unchanged). A consumer's catalogue still comes from the contracts version it installs: it must install 2.6.0 or later to serve the keys.
