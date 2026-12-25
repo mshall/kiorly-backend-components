@@ -17,14 +17,25 @@ CREATE TABLE "CountryPolicyVersion" (
   "contentHash" TEXT NOT NULL, "makerId" TEXT NOT NULL, "idempotencyKey" TEXT, "createdAt" TIMESTAMPTZ NOT NULL,
   -- CACHE of the last logged state, written in the same transaction as the event; the append-only event log is the truth.
   "currentState" TEXT NOT NULL DEFAULT 'DRAFT',
+  -- CACHE of the earliest CLOSE_WINDOW `closesAt` in the event log (W518, policy-governance core 1.2.0). Version content is immutable, so an early end lives in the log; this column is written ONLY by the
+  -- CountryPolicyEvent trigger below, can only move earlier, and feeds the no-overlap exclusion constraint. The window end that counts is LEAST("effectiveTo", "closesAt").
+  "closesAt" TIMESTAMPTZ,
   CONSTRAINT "CountryPolicyVersion_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "CountryPolicyVersion_set_fkey" FOREIGN KEY ("setId") REFERENCES "CountryPolicySet" ("id"),
   CONSTRAINT "CountryPolicyVersion_supersedes_fkey" FOREIGN KEY ("supersedesId") REFERENCES "CountryPolicyVersion" ("id"),
   CONSTRAINT "CountryPolicyVersion_window_chk" CHECK ("effectiveTo" IS NULL OR "effectiveTo" > "effectiveFrom"),
+  CONSTRAINT "CountryPolicyVersion_closes_chk" CHECK ("closesAt" IS NULL OR "closesAt" >= "effectiveFrom"),
   CONSTRAINT "CountryPolicyVersion_state_chk" CHECK ("currentState" IN ('DRAFT','PENDING_VALIDATION','VALIDATED','APPROVED','SCHEDULED','ACTIVE','SUSPENDED','EXPIRED','SUPERSEDED'))
 );
 CREATE UNIQUE INDEX "CountryPolicyVersion_set_no_key" ON "CountryPolicyVersion" ("setId", "versionNo");
 CREATE UNIQUE INDEX "CountryPolicyVersion_idem_key" ON "CountryPolicyVersion" ("idempotencyKey") WHERE "idempotencyKey" IS NOT NULL;
+
+-- PROPOSAL (W518): two operational versions of one set can never overlap, using the SHORTENED end. Needs the `btree_gist` extension (trusted since PostgreSQL 13: a database owner may create it); the schema
+-- owner decides whether to apply it with this migration. The service already refuses an overlapping schedule; this is the database-level second line.
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+ALTER TABLE "CountryPolicyVersion" ADD CONSTRAINT "CountryPolicyVersion_no_overlap" EXCLUDE USING gist (
+  "setId" WITH =, tstzrange("effectiveFrom", COALESCE(LEAST("effectiveTo", "closesAt"), 'infinity'::timestamptz), '[)') WITH &&
+) WHERE ("currentState" IN ('SCHEDULED', 'ACTIVE', 'SUSPENDED'));
 
 CREATE TABLE "CountryPolicyParameter" (
   "versionId" TEXT NOT NULL, "key" TEXT NOT NULL, "kind" TEXT NOT NULL, "valueJson" JSONB,
@@ -58,7 +69,10 @@ CREATE TABLE "CountryPolicyApproval" (
 CREATE TABLE "CountryPolicyEvent" (
   "versionId" TEXT NOT NULL, "seq" INTEGER NOT NULL, "event" TEXT NOT NULL, "fromState" TEXT NOT NULL, "toState" TEXT NOT NULL, "at" TIMESTAMPTZ NOT NULL,
   "actorId" TEXT NOT NULL, "role" TEXT NOT NULL, "reasonCode" TEXT, "parameterKey" TEXT, "prevHash" TEXT NOT NULL, "hash" TEXT NOT NULL,
+  -- CLOSE_WINDOW only (core 1.2.0): the instant the version's window ends early. No state change.
+  "closesAt" TIMESTAMPTZ,
   CONSTRAINT "CountryPolicyEvent_pkey" PRIMARY KEY ("versionId", "seq"),
+  CONSTRAINT "CountryPolicyEvent_closes_chk" CHECK (("event" = 'CLOSE_WINDOW') = ("closesAt" IS NOT NULL)),
   CONSTRAINT "CountryPolicyEvent_version_fkey" FOREIGN KEY ("versionId") REFERENCES "CountryPolicyVersion" ("id")
 );
 
@@ -119,6 +133,9 @@ BEGIN
   IF NEW."setId" <> OLD."setId" OR NEW."versionNo" <> OLD."versionNo" OR NEW."makerId" <> OLD."makerId" OR NEW."createdAt" <> OLD."createdAt" OR NEW."supersedesId" IS DISTINCT FROM OLD."supersedesId" THEN
     RAISE EXCEPTION 'policy version identity is immutable' USING ERRCODE = '23000';
   END IF;
+  IF NEW."closesAt" IS DISTINCT FROM OLD."closesAt" AND (NEW."closesAt" IS NULL OR (OLD."closesAt" IS NOT NULL AND NEW."closesAt" >= OLD."closesAt") OR NEW."closesAt" >= COALESCE(NEW."effectiveTo", 'infinity'::timestamptz)) THEN
+    RAISE EXCEPTION 'a policy window end can only move earlier' USING ERRCODE = '23000';
+  END IF;
   IF OLD."currentState" <> 'DRAFT' AND (NEW."effectiveFrom" <> OLD."effectiveFrom" OR NEW."effectiveTo" IS DISTINCT FROM OLD."effectiveTo" OR NEW."reviewDueAt" <> OLD."reviewDueAt" OR NEW."contentHash" <> OLD."contentHash") THEN
     RAISE EXCEPTION 'policy version content is immutable after DRAFT' USING ERRCODE = '23000';
   END IF;
@@ -166,3 +183,18 @@ BEGIN
 END;
 $$;
 CREATE TRIGGER "CountryPolicyActivation_close_only" BEFORE UPDATE ON "CountryPolicyActivation" FOR EACH ROW EXECUTE FUNCTION country_policy_activation_close_only();
+
+-- CLOSE_WINDOW: the event may only END the window earlier (strictly before the current end) and never before the event's own instant; the version's `closesAt` cache follows the log in the same statement.
+CREATE FUNCTION country_policy_event_close_window() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE cur TIMESTAMPTZ;
+BEGIN
+  IF NEW."closesAt" IS NULL THEN RETURN NEW; END IF; -- the CHECK constraint refuses it
+  SELECT LEAST("effectiveTo", "closesAt") INTO cur FROM "CountryPolicyVersion" WHERE "id" = NEW."versionId" FOR UPDATE;
+  IF NEW."closesAt" < NEW."at" OR (cur IS NOT NULL AND NEW."closesAt" >= cur) THEN
+    RAISE EXCEPTION 'a policy window can only be closed earlier than its current end, and not before the event itself' USING ERRCODE = '23000';
+  END IF;
+  UPDATE "CountryPolicyVersion" SET "closesAt" = NEW."closesAt" WHERE "id" = NEW."versionId";
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER "CountryPolicyEvent_close_window" BEFORE INSERT ON "CountryPolicyEvent" FOR EACH ROW WHEN (NEW."event" = 'CLOSE_WINDOW') EXECUTE FUNCTION country_policy_event_close_window();

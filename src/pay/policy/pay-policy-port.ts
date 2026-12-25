@@ -1,11 +1,10 @@
 /**
  * The thin `PayPolicyPort` adapter over the generic country policy store. A port is BOUND to one instant: build it with the instant you decide at and pass the same `now` to the evaluators.
- * Every answer comes from the shared core (`evaluate`), so the Pay SDK preview gate and the runtime cannot drift apart silently (the conformance test compares them).
+ * Every answer comes from the shared core (`evaluate`, engines 1.2.0), so the Pay SDK preview gate and the runtime cannot drift apart silently (the conformance test compares them).
  */
 import type { ApprovalTier, PayParameterKey, PayPolicyPort, PolicyLookup, PolicyLookupOptions, PolicyLookupReason } from '@kiorly/pay-contract/recovery';
 import type { PolicyCore, PolicySet, Registry } from '../../country-policy/country-policy-core.port';
 import type { SqlDb } from '../../country-policy/country-policy-db';
-import { evaluateGuarded } from '../../country-policy/country-policy-evaluate';
 import { loadSets } from '../../country-policy/country-policy-store';
 import { PAY_DOMAINS, PAY_REGISTRIES, payDomainOfKey, type PayDomain } from './pay-policy-registry';
 
@@ -37,7 +36,7 @@ export function payPortFromSets(core: PolicyCore, setsByDomain: Readonly<Record<
       if (o.now !== undefined && ms(o.now) !== ms(asOf)) return { ok: false, reason: 'NO_CLOCK', versionIds: [] };
       const domain = payDomainOfKey(key);
       let reg = regs.get(key); if (!reg) { reg = singleKeyRegistry(PAY_REGISTRIES[domain], key); regs.set(key, reg); }
-      const ev = evaluateGuarded(core, reg, setsByDomain[domain], [], { operation: `KEY:${key}`, country, ...(scope.legalEntityId ? { legalEntityId: scope.legalEntityId } : {}), ...(scope.productCode ? { productCode: scope.productCode } : {}), asOf });
+      const ev = core.evaluate(reg, setsByDomain[domain], [], { operation: `KEY:${key}`, country, ...(scope.legalEntityId ? { legalEntityId: scope.legalEntityId } : {}), ...(scope.productCode ? { productCode: scope.productCode } : {}), asOf });
       const ids = ev.policyVersions.map((p) => p.versionId);
       const v = ev.values[key];
       if (ev.decision === 'ALLOWED' && v) return { ok: true, value: v.value as never, versionId: v.versionId };

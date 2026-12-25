@@ -116,4 +116,15 @@ describe('PayPolicyGate', () => {
     expect(DOWN_SQL).toMatch(/DROP TABLE IF EXISTS/);
   });
   void actor; void versionPolicyPort; void ({} as PayPolicyPort);
+  it('window close and rollback through the port: after the close the lookup says EXPIRED, then the successor value serves, and the old instant still answers with the old value', async () => {
+    const f = await payFlow({ values: { 'recovery.pspFeeBearer': 'PLATFORM' } }); const X = h.clock.now.getTime() + 2 * HOUR;
+    await h.svc.closeWindow(A.approver, f.id, { closesAt: iso(X), ticketNo: 'TICKET-CLOSE-P1', reasonCode: 'ROLLBACK' });
+    const before = iso(X - 1000); const at = iso(X);
+    expect((await store.portAt(before, { legalEntityId: f.le })).lookup('EG', 'recovery.pspFeeBearer', { now: before })).toMatchObject({ ok: true, value: 'PLATFORM', versionId: f.id });
+    expect((await store.portAt(at, { legalEntityId: f.le })).lookup('EG', 'recovery.pspFeeBearer', { now: at })).toMatchObject({ ok: false, reason: 'EXPIRED' });
+    const v2 = await payFlow({ le: f.le, through: 'validated', from: X, values: { 'recovery.pspFeeBearer': 'PROVIDER' } });
+    h.clock.set(at); await h.svc.sweep(A.sys, { domain: 'PAY_RECOVERY' });
+    expect((await store.portAt(at, { legalEntityId: f.le })).lookup('EG', 'recovery.pspFeeBearer', { now: at })).toMatchObject({ ok: true, value: 'PROVIDER', versionId: v2.id });
+    expect((await store.portForDecision(before, { legalEntityId: f.le })).lookup('EG', 'recovery.pspFeeBearer', { now: before })).toMatchObject({ ok: true, value: 'PLATFORM', versionId: f.id });
+  });
 });

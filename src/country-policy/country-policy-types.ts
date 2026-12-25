@@ -17,7 +17,7 @@ export interface PolicyActor {
 }
 
 export const POLICY_ACTIONS = [
-  'policy.read', 'policy.propose', 'policy.approve', 'policy.schedule', 'policy.suspend', 'policy.resume', 'policy.withdraw', 'policy.rollback',
+  'policy.read', 'policy.propose', 'policy.approve', 'policy.schedule', 'policy.suspend', 'policy.resume', 'policy.withdraw', 'policy.rollback', 'policy.close',
   'parameter.validate', 'parameter.suspend', 'parameter.resume', 'operation.activate', 'operation.suspend', 'operation.resume', 'policy.sweep',
 ] as const;
 export type PolicyAction = (typeof POLICY_ACTIONS)[number];

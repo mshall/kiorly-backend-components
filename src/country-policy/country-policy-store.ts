@@ -11,13 +11,13 @@ interface SetDb { id: string; domain: string; countryCode: string; legalEntityId
 interface VerDb { id: string; setId: string; versionNo: number; supersedesId: string | null; effectiveFrom: string; effectiveTo: string | null; reviewDueAt: string; contentHash: string; makerId: string; createdAt: string; currentState: PolicyState }
 interface ParDb { versionId: string; key: string; kind: ParameterKind; valueJson: unknown | null }
 interface ValDb { id: string; versionId: string; keys: unknown; validatorKind: ValidationRecord['validatorKind']; validatorRef: string; country: string; outcome: ValidationRecord['outcome']; validFrom: string; validUntil: string | null; documentRefs: unknown; recordedBy: string; recordedAt: string; revokedBy: string | null; revokedAt: string | null }
-interface EvDb { versionId: string; seq: number; event: PolicyEvent['event']; fromState: PolicyState; toState: PolicyState; at: string; actorId: string; role: PolicyEvent['role']; reasonCode: string | null; parameterKey: string | null; prevHash: string; hash: string }
+interface EvDb { versionId: string; seq: number; event: PolicyEvent['event']; fromState: PolicyState; toState: PolicyState; at: string; actorId: string; role: PolicyEvent['role']; reasonCode: string | null; parameterKey: string | null; closesAt: string | null; prevHash: string; hash: string }
 interface ApDb { versionId: string; approverId: string; mfaFresh: boolean; ticketNo: string; at: string }
 
 export const SET_SQL = `SELECT "id","domain","countryCode","legalEntityId","productCode","providerClass" FROM "CountryPolicySet"`;
 const VER_SQL = `SELECT "id","setId","versionNo","supersedesId",${TS('"effectiveFrom"')} AS "effectiveFrom",${TS('"effectiveTo"')} AS "effectiveTo",${TS('"reviewDueAt"')} AS "reviewDueAt","contentHash","makerId",${TS('"createdAt"')} AS "createdAt","currentState" FROM "CountryPolicyVersion"`;
 const VAL_SQL = `SELECT "id","versionId","keys","validatorKind","validatorRef","country","outcome",${TS('"validFrom"')} AS "validFrom",${TS('"validUntil"')} AS "validUntil","documentRefs","recordedBy",${TS('"recordedAt"')} AS "recordedAt","revokedBy",${TS('"revokedAt"')} AS "revokedAt" FROM "CountryPolicyValidation"`;
-const EV_SQL = `SELECT "versionId","seq","event","fromState","toState",${TS('"at"')} AS "at","actorId","role","reasonCode","parameterKey","prevHash","hash" FROM "CountryPolicyEvent"`;
+const EV_SQL = `SELECT "versionId","seq","event","fromState","toState",${TS('"at"')} AS "at","actorId","role","reasonCode","parameterKey",${TS('"closesAt"')} AS "closesAt","prevHash","hash" FROM "CountryPolicyEvent"`;
 const AP_SQL = `SELECT "versionId","approverId","mfaFresh","ticketNo",${TS('"at"')} AS "at" FROM "CountryPolicyApproval"`;
 
 export interface LoadQuery { domain?: string; country?: string; setIds?: readonly string[]; /** Only data recorded at or before this instant (history). */ upTo?: string }
@@ -54,7 +54,7 @@ function bundle(s: SetDb, v: VerDb, pars: ParDb[], vals: ValDb[], evs: EvDb[], a
     ...(r.revokedAt && (upTo === null || Date.parse(r.revokedAt) <= Date.parse(upTo)) ? { revokedAt: r.revokedAt, ...(r.revokedBy ? { revokedBy: r.revokedBy } : {}) } : {}),
   }));
   const events: PolicyEvent[] = evs.filter((e) => e.versionId === v.id).map((e) => ({
-    seq: e.seq, event: e.event, from: e.fromState, to: e.toState, at: e.at, actorId: e.actorId, role: e.role, ...(nz(e.reasonCode) ? { reasonCode: e.reasonCode! } : {}), ...(nz(e.parameterKey) ? { parameterKey: e.parameterKey! } : {}), prevHash: e.prevHash, hash: e.hash,
+    seq: e.seq, event: e.event, from: e.fromState, to: e.toState, at: e.at, actorId: e.actorId, role: e.role, ...(nz(e.reasonCode) ? { reasonCode: e.reasonCode! } : {}), ...(nz(e.parameterKey) ? { parameterKey: e.parameterKey! } : {}), ...(nz(e.closesAt) ? { closesAt: e.closesAt! } : {}), prevHash: e.prevHash, hash: e.hash,
   }));
   const approvals: Approval[] = aps.filter((a) => a.versionId === v.id).map((a) => ({ versionId: a.versionId, approverId: a.approverId, mfaFresh: a.mfaFresh, ticketNo: a.ticketNo, at: a.at }));
   return { version, events, records, approvals };
@@ -94,8 +94,8 @@ export async function lastAuditAt(tx: SqlTx, chainKey: string): Promise<string |
 export async function insertEvents(tx: SqlTx, versionId: string, events: readonly PolicyEvent[]): Promise<void> {
   for (const e of events) {
     await tx.query(
-      `INSERT INTO "CountryPolicyEvent" ("versionId","seq","event","fromState","toState","at","actorId","role","reasonCode","parameterKey","prevHash","hash") VALUES ($1,$2,$3,$4,$5,$6::timestamptz,$7,$8,$9,$10,$11,$12)`,
-      [versionId, e.seq, e.event, e.from, e.to, e.at, e.actorId, e.role, e.reasonCode ?? null, e.parameterKey ?? null, e.prevHash, e.hash]);
+      `INSERT INTO "CountryPolicyEvent" ("versionId","seq","event","fromState","toState","at","actorId","role","reasonCode","parameterKey","closesAt","prevHash","hash") VALUES ($1,$2,$3,$4,$5,$6::timestamptz,$7,$8,$9,$10,$11::timestamptz,$12,$13)`,
+      [versionId, e.seq, e.event, e.from, e.to, e.at, e.actorId, e.role, e.reasonCode ?? null, e.parameterKey ?? null, e.closesAt ?? null, e.prevHash, e.hash]);
   }
   const last = events[events.length - 1];
   if (last) await tx.query(`UPDATE "CountryPolicyVersion" SET "currentState" = $2 WHERE "id" = $1`, [versionId, last.to]);

@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { canonicalJson, isOpaqueRef, verifyAuditChain } from './country-policy-audit';
-import type { ActivationWindow, EventName, ParamEventName, PolicyCore, PolicyEvaluation, PolicySet, PolicyState, Registry, Role, TransitionRequest, ValidatorKind, VersionBundle } from './country-policy-core.port';
+import type { ActivationWindow, EventName, ParamEventName, WindowEventName, PolicyCore, PolicyEvaluation, PolicySet, PolicyState, Registry, Role, TransitionRequest, ValidatorKind, VersionBundle } from './country-policy-core.port';
 import type { SqlDb, SqlTx } from './country-policy-db';
-import { evaluateGuarded } from './country-policy-evaluate';
 import { appendAudit, insertEvents, lastAuditAt, loadActivations, loadSets, lockKey, readAudit, TS } from './country-policy-store';
 import { CountryPolicyError, denyAllAuthorizer, type PolicyAction, type PolicyActionContext, type PolicyActor, type PolicyAuthorizer } from './country-policy-types';
 
@@ -19,10 +18,11 @@ export interface CountryPolicyServiceOptions {
 }
 
 export interface CreateDraftInput { domain: string; country: string; legalEntityId?: string; productCode?: string; providerClass?: string; effectiveFrom: string; effectiveTo?: string; reviewDueAt: string; values?: Readonly<Record<string, unknown>>; supersedesId?: string; idempotencyKey?: string }
+export interface CloseWindowInput { /** ISO-8601 UTC. Not before now and strictly earlier than the version's current end. Stored normalised to milliseconds. */ closesAt: string; ticketNo: string; reasonCode: string; reasonText?: string }
 export interface RecordValidationInput { keys: readonly string[]; validatorKind: ValidatorKind; validatorRef: string; validFrom: string; validUntil?: string; documentRefs: readonly string[]; outcome?: 'VALIDATED' | 'REJECTED' }
 export interface VersionView {
   id: string; setId: string; domain: string; country: string; legalEntityId?: string; productCode?: string; providerClass?: string; versionNo: number; supersedesId?: string;
-  state: PolicyState; loggedState: PolicyState; effectiveFrom: string; effectiveTo?: string; reviewDueAt: string; makerId: string; asOf: string;
+  state: PolicyState; loggedState: PolicyState; effectiveFrom: string; effectiveTo?: string; /** The end that counts: `effectiveTo` shortened by any CLOSE_WINDOW (core `windowEnd`). */ windowEnd?: string; reviewDueAt: string; makerId: string; asOf: string;
   parameters: { key: string; kind: string; value: unknown | null; suspended: boolean; validated: boolean }[];
   records: { id: string; keys: readonly string[]; validatorKind: ValidatorKind; outcome: string; valid: boolean; revoked: boolean }[];
 }
@@ -78,7 +78,7 @@ export class CountryPolicyService {
   }
 
   /** One core transition: authorise, ask the core, persist the events, audit. Everything in the caller's transaction. */
-  private async run(tx: SqlTx, loaded: { set: PolicySet; b: VersionBundle; reg: Registry; others: VersionBundle[] }, actor: PolicyActor, event: EventName | ParamEventName, role: Role, action: PolicyAction | null,
+  private async run(tx: SqlTx, loaded: { set: PolicySet; b: VersionBundle; reg: Registry; others: VersionBundle[] }, actor: PolicyActor, event: EventName | ParamEventName | WindowEventName, role: Role, action: PolicyAction | null,
     x: Partial<TransitionRequest> & { auditDetail?: unknown; reasonText?: string } = {}): Promise<VersionBundle> {
     const { set, b, reg } = loaded;
     if (action) await this.authorize(actor, action, this.ctxOf(set, b.version.id), role);
@@ -229,9 +229,8 @@ export class CountryPolicyService {
   async schedule(actor: PolicyActor, versionId: string): Promise<VersionView> {
     await this.db.transaction(async (tx) => {
       const l = await this.lockLoad(tx, versionId);
-      const v = l.b.version; const now = this.at(l.b); const end = (o: { effectiveTo?: string }) => (o.effectiveTo === undefined ? Number.POSITIVE_INFINITY : ms(o.effectiveTo));
-      const clash = l.others.some((o) => ['ACTIVE', 'SCHEDULED', 'SUSPENDED'].includes(this.core.effectiveStateAt(l.reg, o, now))
-        && ms(o.version.effectiveFrom) < end(v) && ms(v.effectiveFrom) < end(o.version) && o.version.effectiveTo !== v.effectiveFrom && v.effectiveTo !== o.version.effectiveFrom);
+      const v = l.b.version; const now = this.at(l.b); const end = (o: VersionBundle) => { const e = this.core.windowEnd(o); return e === undefined ? Number.POSITIVE_INFINITY : ms(e); };
+      const clash = l.others.some((o) => ['ACTIVE', 'SCHEDULED', 'SUSPENDED'].includes(this.core.effectiveStateAt(l.reg, o, now)) && ms(o.version.effectiveFrom) < end(l.b) && ms(v.effectiveFrom) < end(o));
       if (clash) this.fail('VERSION_CONFLICT');
       await this.run(tx, l, actor, 'SCHEDULE', 'APPROVER', 'policy.schedule');
     });
@@ -240,6 +239,20 @@ export class CountryPolicyService {
   async withdraw(actor: PolicyActor, versionId: string, reasonCode: string): Promise<VersionView> { await this.simple(versionId, actor, 'WITHDRAW', 'APPROVER', 'policy.withdraw', { reasonCode }); return this.view(versionId); }
   async suspend(actor: PolicyActor, versionId: string, reasonCode: string, reasonText?: string): Promise<VersionView> {
     await this.simple(versionId, actor, 'SUSPEND', actor.kind === 'SYSTEM' ? 'SYSTEM' : 'SUSPENDER', actor.kind === 'SYSTEM' ? null : 'policy.suspend', { reasonCode, ...(reasonText ? { reasonText } : {}) }); return this.view(versionId);
+  }
+  /**
+   * End the window of an ACTIVE or SUSPENDED version early (core event CLOSE_WINDOW, no state change). Version content is immutable, so the early end is an event in the append-only log.
+   * One approver (human, `policy.close`) with a fresh step-up, a ticket and a reason; `closesAt` is not before now and strictly earlier than the current end. This is the first step of a
+   * rollback or successor handover: close the old version at the successor's `effectiveFrom`, schedule the successor, activate it (the old one is then superseded).
+   */
+  async closeWindow(actor: PolicyActor, versionId: string, i: CloseWindowInput): Promise<VersionView> {
+    if (!isIso(i?.closesAt)) throw new CountryPolicyError('VALUE_INVALID', 'closesAt must be ISO-8601 UTC');
+    const closesAt = new Date(i.closesAt).toISOString(); // the hash-chained value is the millisecond form the database reads back
+    await this.db.transaction(async (tx) => {
+      const l = await this.lockLoad(tx, versionId);
+      await this.run(tx, l, actor, 'CLOSE_WINDOW', 'APPROVER', 'policy.close', { closesAt, ticketNo: i.ticketNo, reasonCode: i.reasonCode, ...(i.reasonText ? { reasonText: i.reasonText } : {}), auditDetail: { closesAt, ticketNo: i.ticketNo } });
+    });
+    return this.view(versionId);
   }
   /** An approver activates a SCHEDULED version whose time has come (the clock does the same through `sweep`). */
   async activate(actor: PolicyActor, versionId: string): Promise<VersionView> {
@@ -251,7 +264,7 @@ export class CountryPolicyService {
   }
   private async activateIn(tx: SqlTx, l: { set: PolicySet; b: VersionBundle; reg: Registry; others: VersionBundle[] }, actor: PolicyActor, role: Role, action: PolicyAction | null): Promise<VersionBundle> {
     const nb = await this.run(tx, l, actor, 'ACTIVATE', role, action);
-    const prev = l.others.find((o) => o.version.effectiveTo !== undefined && o.version.effectiveTo === l.b.version.effectiveFrom);
+    const prev = l.others.find((o) => this.core.windowEnd(o) === l.b.version.effectiveFrom);
     if (prev) {
       const st = this.core.stateAt(prev.events, nb.events[nb.events.length - 1]!.at);
       if (st === 'ACTIVE' || st === 'SUSPENDED') {
@@ -343,9 +356,9 @@ export class CountryPolicyService {
   async suspendActivation(actor: PolicyActor, i: { domain: string; operation: string; country: string; legalEntityId?: string; productCode?: string }, reasonCode: string): Promise<void> {
     await this.authorize(actor, 'operation.suspend', { domain: i.domain, country: i.country, legalEntityId: i.legalEntityId ?? null, productCode: i.productCode ?? null, operation: i.operation }, actor.kind === 'SYSTEM' ? 'SYSTEM' : 'SUSPENDER');
     if (!reasonCode) throw new CountryPolicyError('GUARD_FAILED', 'reason required', 'REASON_REQUIRED');
-    await this.db.transaction(async (tx) => { await lockKey(tx, `ACT:${i.country}`); await this.closeWindow(tx, actor, i, reasonCode); });
+    await this.db.transaction(async (tx) => { await lockKey(tx, `ACT:${i.country}`); await this.closeActivationWindow(tx, actor, i, reasonCode); });
   }
-  private async closeWindow(tx: SqlTx, actor: PolicyActor, i: { domain: string; operation: string; country: string; legalEntityId?: string; productCode?: string }, reasonCode: string): Promise<boolean> {
+  private async closeActivationWindow(tx: SqlTx, actor: PolicyActor, i: { domain: string; operation: string; country: string; legalEntityId?: string; productCode?: string }, reasonCode: string): Promise<boolean> {
     const now = this.nowIso();
     const r = await tx.query<{ id: string }>(`UPDATE "CountryPolicyActivation" SET "effectiveTo" = GREATEST($6::timestamptz, "effectiveFrom"), "endedBy" = $7, "endedReason" = $8 WHERE "domain"=$1 AND "operation"=$2 AND "country"=$3 AND COALESCE("legalEntityId",'')=$4 AND COALESCE("productCode",'')=$5 AND "effectiveTo" IS NULL RETURNING "id"`,
       [i.domain, i.operation, i.country, i.legalEntityId ?? '', i.productCode ?? '', now, actor.id, reasonCode]);
@@ -403,13 +416,13 @@ export class CountryPolicyService {
         await lockKey(tx, `ACT:${w.country}`);
         const reg = this.reg(w.domain);
         const ev = await this.evaluateIn(tx, w.domain, { ...reg, operations: { ...reg.operations, [w.operation]: { ...reg.operations[w.operation]!, requiresActivation: false } } }, { operation: w.operation, country: w.country, ...(w.legalEntityId ? { legalEntityId: w.legalEntityId } : {}), ...(w.productCode ? { productCode: w.productCode } : {}), asOf: this.nowIso() });
-        if (ev.decision !== 'ALLOWED' && (await this.closeWindow(tx, actor, { domain: w.domain, operation: w.operation, country: w.country, ...(w.legalEntityId ? { legalEntityId: w.legalEntityId } : {}), ...(w.productCode ? { productCode: w.productCode } : {}) }, 'PARAMETERS_INACTIVE'))) out.activationsClosed.push(`${w.operation}|${w.country}`);
+        if (ev.decision !== 'ALLOWED' && (await this.closeActivationWindow(tx, actor, { domain: w.domain, operation: w.operation, country: w.country, ...(w.legalEntityId ? { legalEntityId: w.legalEntityId } : {}), ...(w.productCode ? { productCode: w.productCode } : {}) }, 'PARAMETERS_INACTIVE'))) out.activationsClosed.push(`${w.operation}|${w.country}`);
       });
     }
     return out;
   }
   private async supersedePredecessor(tx: SqlTx, set: PolicySet, reg: Registry, succ: VersionBundle, actor: PolicyActor, out: SweepResult): Promise<void> {
-    const prev = set.versions.find((o) => o.version.id !== succ.version.id && o.version.effectiveTo !== undefined && o.version.effectiveTo === succ.version.effectiveFrom);
+    const prev = set.versions.find((o) => o.version.id !== succ.version.id && this.core.windowEnd(o) === succ.version.effectiveFrom);
     if (!prev) return;
     const r = this.core.transition(reg, prev, { event: 'SUPERSEDE', actorId: actor.id, role: 'SYSTEM', now: this.at(prev), successor: succ });
     if (!r.ok) return;
@@ -431,7 +444,7 @@ export class CountryPolicyService {
   private async evaluateIn(tx: SqlTx, domain: string, reg: Registry, c: Parameters<PolicyCore['evaluate']>[3]): Promise<PolicyEvaluation> {
     const sets = await loadSets(tx, { domain, country: c.country });
     const acts: ActivationWindow[] = await loadActivations(tx, { domain, country: c.country });
-    return evaluateGuarded(this.core, reg, sets, acts, c);
+    return this.core.evaluate(reg, sets, acts, c);
   }
 
   async view(versionId: string, asOf?: string): Promise<VersionView> {
@@ -443,6 +456,7 @@ export class CountryPolicyService {
       return {
         id: versionId, setId, domain: set.domain, country: set.country, ...(set.legalEntityId ? { legalEntityId: set.legalEntityId } : {}), ...(set.productCode ? { productCode: set.productCode } : {}), ...(set.providerClass ? { providerClass: set.providerClass } : {}),
         versionNo: b.version.versionNo, state: this.core.effectiveStateAt(reg, b, t), loggedState: this.core.stateAt(b.events, t), effectiveFrom: b.version.effectiveFrom, ...(b.version.effectiveTo ? { effectiveTo: b.version.effectiveTo } : {}),
+        ...(this.core.windowEnd(b) ? { windowEnd: this.core.windowEnd(b)! } : {}),
         reviewDueAt: b.version.reviewDueAt ?? '', makerId: b.version.makerId, asOf: t,
         parameters: b.version.params.map((p) => ({ key: p.key, kind: kinds[p.key] ?? 'UNKNOWN', value: p.value, suspended: susp.has(p.key), validated: p.value !== null && this.isBacked(reg, b, p.key, t) })),
         records: b.records.map((r) => ({ id: r.id, keys: r.keys, validatorKind: r.validatorKind, outcome: r.outcome, valid: this.core.recordValidAt(r, t), revoked: r.revokedAt !== undefined && ms(r.revokedAt) <= ms(t) })),
@@ -472,10 +486,12 @@ export class CountryPolicyService {
       if (!set) return { ok: false, problems: ['SET_NOT_FOUND'] };
       for (const b of set.versions) {
         const bad = this.core.verifyEventChain(b.events); if (bad !== null) problems.push(`EVENT_CHAIN:${b.version.id}:${bad}`);
-        const stored = (await tx.query<{ contentHash: string; currentState: string }>(`SELECT "contentHash","currentState" FROM "CountryPolicyVersion" WHERE "id" = $1`, [b.version.id]))[0]!;
+        const stored = (await tx.query<{ contentHash: string; currentState: string; closesAt: string | null }>(`SELECT "contentHash","currentState",${TS('"closesAt"')} AS "closesAt" FROM "CountryPolicyVersion" WHERE "id" = $1`, [b.version.id]))[0]!;
         if (stored.contentHash !== this.core.contentHash(b.version)) problems.push(`CONTENT_HASH:${b.version.id}`);
         const logged = b.events.length ? b.events[b.events.length - 1]!.to : 'DRAFT';
         if (stored.currentState !== logged) problems.push(`STATE_CACHE:${b.version.id}`);
+        const closes = b.events.filter((e) => e.event === 'CLOSE_WINDOW' && e.closesAt !== undefined).map((e) => ms(e.closesAt!)); const wantClose = closes.length ? new Date(Math.min(...closes)).toISOString() : null;
+        if ((stored.closesAt ?? null) !== wantClose) problems.push(`WINDOW_END_CACHE:${b.version.id}`);
       }
       const a = verifyAuditChain(await readAudit(tx, `SET:${setId}`)); if (a) problems.push(`AUDIT_CHAIN:${a.seq}:${a.reason}`);
       return { ok: problems.length === 0, problems };

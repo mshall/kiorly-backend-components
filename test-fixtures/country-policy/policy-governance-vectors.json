@@ -1,0 +1,3824 @@
+{
+  "schema": "kiorly.policy-governance.conformance/1",
+  "note": "Synthetic vectors, no legal or country values. Replay `scenarios` through an evaluator and compare decision, activation, failClosedReason, missing and values; compare `lifecycle` against the machine.",
+  "registry": {
+    "countries": [
+      "ZZ",
+      "YY"
+    ],
+    "parameters": {
+      "k.legal": {
+        "kind": "LEGAL"
+      },
+      "k.acct": {
+        "kind": "ACCOUNTING"
+      },
+      "k.comm": {
+        "kind": "COMMERCIAL"
+      }
+    },
+    "operations": {
+      "GATED_LEGAL": {
+        "class": "GATED",
+        "keys": [
+          "k.legal"
+        ]
+      },
+      "GATED_PAIR": {
+        "class": "GATED",
+        "keys": [
+          "k.legal",
+          "k.acct"
+        ]
+      },
+      "GATED_ACT": {
+        "class": "GATED",
+        "keys": [
+          "k.legal"
+        ],
+        "requiresActivation": true
+      },
+      "FREE": {
+        "class": "ALWAYS_AVAILABLE",
+        "keys": [
+          "k.legal"
+        ]
+      },
+      "OFF": {
+        "class": "NOT_OFFERED",
+        "keys": []
+      }
+    }
+  },
+  "scenarios": [
+    {
+      "id": "V01",
+      "title": "country-wide validated active value is allowed",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "ALLOWED",
+        "activation": "ACTIVE",
+        "missing": [],
+        "values": {
+          "k.legal": 1
+        }
+      }
+    },
+    {
+      "id": "V02",
+      "title": "an empty parameter blocks the operation that lists it (a value the operation does not list changes nothing)",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "s",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "e",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": null
+                  },
+                  {
+                    "key": "k.comm",
+                    "value": 5
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-e",
+                  "versionId": "e",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_UNVALIDATED",
+        "failClosedReason": "PARAMETER_EMPTY",
+        "missing": [
+          "k.legal"
+        ],
+        "values": {}
+      }
+    },
+    {
+      "id": "V03",
+      "title": "a typed value with no validation record is not operational",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "s",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "u",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 7
+                  }
+                ]
+              },
+              "records": [],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_UNVALIDATED",
+        "failClosedReason": "VALIDATION_RECORD_MISSING",
+        "missing": [],
+        "values": {}
+      }
+    },
+    {
+      "id": "V04",
+      "title": "an active entity value wins over the country-wide value for that entity only",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z",
+        "legalEntityId": "A"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "setId": "ent-A",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "ea",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 2
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-ea",
+                  "versionId": "ea",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ],
+          "legalEntityId": "A"
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "ALLOWED",
+        "activation": "ACTIVE",
+        "missing": [],
+        "values": {
+          "k.legal": 2
+        }
+      }
+    },
+    {
+      "id": "V05",
+      "title": "another entity gets the country-wide value",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z",
+        "legalEntityId": "B"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "setId": "ent-A",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "ea",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 2
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-ea",
+                  "versionId": "ea",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ],
+          "legalEntityId": "A"
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "ALLOWED",
+        "activation": "ACTIVE",
+        "missing": [],
+        "values": {
+          "k.legal": 1
+        }
+      }
+    },
+    {
+      "id": "V06",
+      "title": "SUSPENDED entity value shadows the country-wide value: BLOCKED for that entity, never a fallback",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z",
+        "legalEntityId": "A"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "setId": "ent-A",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "ea",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 2
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-ea",
+                  "versionId": "ea",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                },
+                {
+                  "seq": 6,
+                  "event": "SUSPEND",
+                  "from": "ACTIVE",
+                  "to": "SUSPENDED",
+                  "at": "2027-06-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d",
+                  "hash": "b5bad955368b9fddd36de01351340db6f770a7077a118a992a4f3c09a3e00ebe"
+                }
+              ]
+            }
+          ],
+          "legalEntityId": "A"
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_SUSPENDED",
+        "failClosedReason": "VERSION_SUSPENDED",
+        "missing": [
+          "k.legal"
+        ],
+        "values": {}
+      }
+    },
+    {
+      "id": "V07",
+      "title": "the suspended entity override does not affect another entity",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z",
+        "legalEntityId": "B"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "setId": "ent-A",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "ea",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 2
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-ea",
+                  "versionId": "ea",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                },
+                {
+                  "seq": 6,
+                  "event": "SUSPEND",
+                  "from": "ACTIVE",
+                  "to": "SUSPENDED",
+                  "at": "2027-06-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d",
+                  "hash": "b5bad955368b9fddd36de01351340db6f770a7077a118a992a4f3c09a3e00ebe"
+                }
+              ]
+            }
+          ],
+          "legalEntityId": "A"
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "ALLOWED",
+        "activation": "ACTIVE",
+        "missing": [],
+        "values": {
+          "k.legal": 1
+        }
+      }
+    },
+    {
+      "id": "V08",
+      "title": "an entity value whose validation lapsed (logged ACTIVE) shadows too and reads as unvalidated",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z",
+        "legalEntityId": "A"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "setId": "ent-A",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "ea",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 2
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-ea",
+                  "versionId": "ea",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z",
+                  "revokedAt": "2027-06-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ],
+          "legalEntityId": "A"
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_UNVALIDATED",
+        "failClosedReason": "VALIDATION_RECORD_MISSING",
+        "missing": [
+          "k.legal"
+        ],
+        "values": {}
+      }
+    },
+    {
+      "id": "V09",
+      "title": "a suspended parameter of the entity override never falls back",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z",
+        "legalEntityId": "A"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "setId": "ent-A",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "ea",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 2
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-ea",
+                  "versionId": "ea",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                },
+                {
+                  "seq": 6,
+                  "event": "SUSPEND_PARAMETER",
+                  "from": "ACTIVE",
+                  "to": "ACTIVE",
+                  "at": "2027-06-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d",
+                  "parameterKey": "k.legal",
+                  "reasonCode": "P",
+                  "hash": "8e04695582501e594ba3c360b76346a24182cd2e96890465d05fffd189e54562"
+                }
+              ]
+            }
+          ],
+          "legalEntityId": "A"
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_PARAMETER_SUSPENDED",
+        "failClosedReason": "PARAMETER_SUSPENDED",
+        "missing": [
+          "k.legal"
+        ],
+        "values": {}
+      }
+    },
+    {
+      "id": "V10",
+      "title": "history: before the suspension the entity value counted",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-01-10T00:00:00.000Z",
+        "legalEntityId": "A"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "setId": "ent-A",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "ea",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 2
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-ea",
+                  "versionId": "ea",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                },
+                {
+                  "seq": 6,
+                  "event": "SUSPEND",
+                  "from": "ACTIVE",
+                  "to": "SUSPENDED",
+                  "at": "2027-06-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d",
+                  "hash": "b5bad955368b9fddd36de01351340db6f770a7077a118a992a4f3c09a3e00ebe"
+                }
+              ]
+            }
+          ],
+          "legalEntityId": "A"
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "ALLOWED",
+        "activation": "ACTIVE",
+        "missing": [],
+        "values": {
+          "k.legal": 2
+        }
+      }
+    },
+    {
+      "id": "V11",
+      "title": "lazy expiry: after effectiveTo the version is expired with no scheduler event",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2028-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "s",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "x",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 7
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-x",
+                  "versionId": "x",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_EXPIRED",
+        "failClosedReason": "VERSION_EXPIRED",
+        "missing": [],
+        "values": {}
+      }
+    },
+    {
+      "id": "V12",
+      "title": "CLOSE_WINDOW ends an open-ended version: allowed before closesAt",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "s",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "o",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 7
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-o",
+                  "versionId": "o",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                },
+                {
+                  "seq": 6,
+                  "event": "CLOSE_WINDOW",
+                  "from": "ACTIVE",
+                  "to": "ACTIVE",
+                  "at": "2027-06-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d",
+                  "closesAt": "2027-12-01T00:00:00.000Z",
+                  "reasonCode": "R",
+                  "hash": "d2c3d87970f77184e270692af27d4500ce5fd3943e7049c3940b1041aba7f0e9"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "ALLOWED",
+        "activation": "ACTIVE",
+        "missing": [],
+        "values": {
+          "k.legal": 7
+        }
+      }
+    },
+    {
+      "id": "V13",
+      "title": "CLOSE_WINDOW ends an open-ended version: blocked at closesAt (half-open)",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-12-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "s",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "o",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 7
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-o",
+                  "versionId": "o",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                },
+                {
+                  "seq": 6,
+                  "event": "CLOSE_WINDOW",
+                  "from": "ACTIVE",
+                  "to": "ACTIVE",
+                  "at": "2027-06-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d",
+                  "closesAt": "2027-12-01T00:00:00.000Z",
+                  "reasonCode": "R",
+                  "hash": "d2c3d87970f77184e270692af27d4500ce5fd3943e7049c3940b1041aba7f0e9"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_EXPIRED",
+        "failClosedReason": "VERSION_EXPIRED",
+        "missing": [],
+        "values": {}
+      }
+    },
+    {
+      "id": "V14",
+      "title": "rollback handover: closed predecessor then successor active, exactly one value at the boundary",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-12-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "s",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "o",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 7
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-o",
+                  "versionId": "o",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                },
+                {
+                  "seq": 6,
+                  "event": "CLOSE_WINDOW",
+                  "from": "ACTIVE",
+                  "to": "ACTIVE",
+                  "at": "2027-06-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d",
+                  "closesAt": "2027-12-01T00:00:00.000Z",
+                  "reasonCode": "R",
+                  "hash": "d2c3d87970f77184e270692af27d4500ce5fd3943e7049c3940b1041aba7f0e9"
+                }
+              ]
+            },
+            {
+              "version": {
+                "id": "n",
+                "setId": "s",
+                "versionNo": 2,
+                "country": "ZZ",
+                "effectiveFrom": "2027-12-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 9
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-n",
+                  "versionId": "n",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-12-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "66f17e18017d06fb5ee8ae08df9ccf4aeaacd072b71569d282af1b0513cbd7ba"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "ALLOWED",
+        "activation": "ACTIVE",
+        "missing": [],
+        "values": {
+          "k.legal": 9
+        }
+      }
+    },
+    {
+      "id": "V15",
+      "title": "two operational versions of one set overlap: conflict, fail closed",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "s",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "o1",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 7
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-o1",
+                  "versionId": "o1",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            },
+            {
+              "version": {
+                "id": "o2",
+                "setId": "s",
+                "versionNo": 2,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 7
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-o2",
+                  "versionId": "o2",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_CONFLICT",
+        "failClosedReason": "VERSION_CONFLICT",
+        "missing": [],
+        "values": {}
+      }
+    },
+    {
+      "id": "V16",
+      "title": "scheduled before its window: not yet effective",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-01-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "s",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "s1",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 7
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-s1",
+                  "versionId": "s1",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_NOT_YET_EFFECTIVE",
+        "failClosedReason": "VERSION_NOT_YET_EFFECTIVE",
+        "missing": [],
+        "values": {}
+      }
+    },
+    {
+      "id": "V17",
+      "title": "scheduled whose validation lapsed after its window opened goes back to pending validation: BLOCKED unvalidated",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "s",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "s2",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 7
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-s2",
+                  "versionId": "s2",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z",
+                  "revokedAt": "2027-01-10T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_UNVALIDATED",
+        "failClosedReason": "PARAMETER_UNVALIDATED",
+        "missing": [],
+        "values": {}
+      }
+    },
+    {
+      "id": "V18",
+      "title": "unknown or empty country is refused, no default country",
+      "context": {
+        "operation": "GATED_LEGAL",
+        "country": "QQ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_COUNTRY_UNKNOWN",
+        "failClosedReason": "COUNTRY_UNKNOWN",
+        "missing": [],
+        "values": {}
+      }
+    },
+    {
+      "id": "V19",
+      "title": "ALWAYS_AVAILABLE is never blocked by policy state",
+      "context": {
+        "operation": "FREE",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "s",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": []
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "ALWAYS_AVAILABLE",
+        "activation": "INACTIVE_NO_POLICY",
+        "missing": [],
+        "values": {}
+      }
+    },
+    {
+      "id": "V20",
+      "title": "NOT_OFFERED has no allowed path",
+      "context": {
+        "operation": "OFF",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "NOT_OFFERED",
+        "activation": "NOT_OFFERED",
+        "failClosedReason": "NOT_OFFERED",
+        "missing": [],
+        "values": {}
+      }
+    },
+    {
+      "id": "V21",
+      "title": "commercial activation is separate: validated values without an activation window are blocked",
+      "context": {
+        "operation": "GATED_ACT",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [],
+      "expect": {
+        "decision": "BLOCKED",
+        "activation": "INACTIVE_NOT_ACTIVATED",
+        "failClosedReason": "OPERATION_NOT_ACTIVATED",
+        "missing": [],
+        "values": {
+          "k.legal": 1
+        }
+      }
+    },
+    {
+      "id": "V22",
+      "title": "commercial activation window covering asOf allows",
+      "context": {
+        "operation": "GATED_ACT",
+        "country": "ZZ",
+        "asOf": "2027-06-01T00:00:00.000Z"
+      },
+      "sets": [
+        {
+          "setId": "country",
+          "domain": "TEST",
+          "country": "ZZ",
+          "versions": [
+            {
+              "version": {
+                "id": "c",
+                "setId": "s",
+                "versionNo": 1,
+                "country": "ZZ",
+                "effectiveFrom": "2027-01-10T00:00:00.000Z",
+                "effectiveTo": "2028-06-01T00:00:00.000Z",
+                "reviewDueAt": "2027-12-01T00:00:00.000Z",
+                "makerId": "maker",
+                "params": [
+                  {
+                    "key": "k.legal",
+                    "value": 1
+                  }
+                ]
+              },
+              "records": [
+                {
+                  "id": "r-c",
+                  "versionId": "c",
+                  "validatorKind": "COUNSEL",
+                  "validatorRef": "ref",
+                  "country": "ZZ",
+                  "keys": [
+                    "k.legal",
+                    "k.acct"
+                  ],
+                  "outcome": "VALIDATED",
+                  "validFrom": "2027-01-01T00:00:00.000Z",
+                  "documentRefs": [
+                    "doc"
+                  ],
+                  "recordedBy": "recorder",
+                  "recordedAt": "2027-01-01T00:00:00.000Z"
+                }
+              ],
+              "events": [
+                {
+                  "seq": 1,
+                  "event": "SUBMIT",
+                  "from": "DRAFT",
+                  "to": "PENDING_VALIDATION",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "hash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a"
+                },
+                {
+                  "seq": 2,
+                  "event": "RECORD_VALIDATED",
+                  "from": "PENDING_VALIDATION",
+                  "to": "VALIDATED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "eb3dd14d3d1e7fc92f6bcb9e91b089585906b0e5d62728b7c4a3f638facdf93a",
+                  "hash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50"
+                },
+                {
+                  "seq": 3,
+                  "event": "APPROVE",
+                  "from": "VALIDATED",
+                  "to": "APPROVED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "406568a180b8eaf98becb6d9cc6e87ac037ed44f2e4a1ae3af328b2d72c8cd50",
+                  "hash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f"
+                },
+                {
+                  "seq": 4,
+                  "event": "SCHEDULE",
+                  "from": "APPROVED",
+                  "to": "SCHEDULED",
+                  "at": "2027-01-01T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "9c803aede13bd5b5c35de4c4b2baa472730b7ddc229fd93ea85729aad102e70f",
+                  "hash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f"
+                },
+                {
+                  "seq": 5,
+                  "event": "ACTIVATE",
+                  "from": "SCHEDULED",
+                  "to": "ACTIVE",
+                  "at": "2027-01-10T00:00:00.000Z",
+                  "actorId": "x",
+                  "role": "SYSTEM",
+                  "prevHash": "d126904d1a1f55488a3a649b26aafb043de2455a6338e42a29476fa07ad0826f",
+                  "hash": "eb064cd44b4de3eee16041bdd1e467107a25df87339d026a2fc1142b4c4cd68d"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "activations": [
+        {
+          "operation": "GATED_ACT",
+          "country": "ZZ",
+          "from": "2027-01-01T00:00:00.000Z"
+        }
+      ],
+      "expect": {
+        "decision": "ALLOWED",
+        "activation": "ACTIVE",
+        "missing": [],
+        "values": {
+          "k.legal": 1
+        }
+      }
+    }
+  ],
+  "lifecycle": {
+    "table": {
+      "states": [
+        "DRAFT",
+        "PENDING_VALIDATION",
+        "VALIDATED",
+        "APPROVED",
+        "SCHEDULED",
+        "ACTIVE",
+        "SUSPENDED",
+        "EXPIRED",
+        "SUPERSEDED"
+      ],
+      "transitions": [
+        {
+          "id": "T1",
+          "from": [
+            "DRAFT"
+          ],
+          "event": "SUBMIT",
+          "to": "PENDING_VALIDATION",
+          "roles": [
+            "AUTHOR"
+          ]
+        },
+        {
+          "id": "T2",
+          "from": [
+            "PENDING_VALIDATION"
+          ],
+          "event": "RECORD_VALIDATED",
+          "to": "VALIDATED",
+          "roles": [
+            "RECORDER"
+          ]
+        },
+        {
+          "id": "T3",
+          "from": [
+            "PENDING_VALIDATION"
+          ],
+          "event": "RETURN",
+          "to": "DRAFT",
+          "roles": [
+            "RECORDER",
+            "AUTHOR"
+          ]
+        },
+        {
+          "id": "T4",
+          "from": [
+            "VALIDATED"
+          ],
+          "event": "APPROVE",
+          "to": "APPROVED",
+          "roles": [
+            "APPROVER"
+          ]
+        },
+        {
+          "id": "T5",
+          "from": [
+            "APPROVED"
+          ],
+          "event": "SCHEDULE",
+          "to": "SCHEDULED",
+          "roles": [
+            "APPROVER"
+          ]
+        },
+        {
+          "id": "T6",
+          "from": [
+            "SCHEDULED"
+          ],
+          "event": "ACTIVATE",
+          "to": "ACTIVE",
+          "roles": [
+            "SYSTEM",
+            "APPROVER"
+          ]
+        },
+        {
+          "id": "T7",
+          "from": [
+            "SCHEDULED"
+          ],
+          "event": "VALIDATION_LAPSED",
+          "to": "PENDING_VALIDATION",
+          "roles": [
+            "SYSTEM"
+          ]
+        },
+        {
+          "id": "T8",
+          "from": [
+            "ACTIVE"
+          ],
+          "event": "SUSPEND",
+          "to": "SUSPENDED",
+          "roles": [
+            "SUSPENDER",
+            "APPROVER",
+            "SYSTEM"
+          ]
+        },
+        {
+          "id": "T9",
+          "from": [
+            "SUSPENDED"
+          ],
+          "event": "RESUME",
+          "to": "ACTIVE",
+          "roles": [
+            "APPROVER"
+          ]
+        },
+        {
+          "id": "T10",
+          "from": [
+            "ACTIVE",
+            "SUSPENDED"
+          ],
+          "event": "SUPERSEDE",
+          "to": "SUPERSEDED",
+          "roles": [
+            "SYSTEM"
+          ]
+        },
+        {
+          "id": "T11",
+          "from": [
+            "ACTIVE",
+            "SUSPENDED"
+          ],
+          "event": "EXPIRE",
+          "to": "EXPIRED",
+          "roles": [
+            "SYSTEM"
+          ]
+        },
+        {
+          "id": "T14",
+          "from": [
+            "VALIDATED",
+            "APPROVED",
+            "SCHEDULED"
+          ],
+          "event": "WITHDRAW",
+          "to": "DRAFT",
+          "roles": [
+            "APPROVER"
+          ]
+        }
+      ]
+    },
+    "differences": [
+      {
+        "id": "L1",
+        "title": "VALIDATION_LAPSED on a SCHEDULED version goes back to PENDING_VALIDATION (system role, only when a validation really lapsed)",
+        "from": "SCHEDULED",
+        "event": "VALIDATION_LAPSED",
+        "role": "SYSTEM",
+        "expect": {
+          "ok": true,
+          "to": "PENDING_VALIDATION"
+        }
+      },
+      {
+        "id": "L2",
+        "title": "there is no direct APPROVED to ACTIVE edge: an approved version must be SCHEDULED first",
+        "from": "APPROVED",
+        "event": "ACTIVATE",
+        "role": "SYSTEM",
+        "expect": {
+          "ok": false,
+          "code": "TRANSITION_NOT_ALLOWED"
+        }
+      },
+      {
+        "id": "L3",
+        "title": "a SCHEDULED version cannot be suspended (withdraw it instead, or suspend a parameter)",
+        "from": "SCHEDULED",
+        "event": "SUSPEND",
+        "role": "SUSPENDER",
+        "expect": {
+          "ok": false,
+          "code": "TRANSITION_NOT_ALLOWED"
+        }
+      },
+      {
+        "id": "L4",
+        "title": "SUPERSEDE needs predecessor window end (its effectiveTo or a CLOSE_WINDOW) equal to the successor start and an ACTIVE successor",
+        "from": "ACTIVE",
+        "event": "SUPERSEDE",
+        "role": "SYSTEM",
+        "expect": {
+          "ok": false,
+          "code": "SUCCESSOR_REQUIRED"
+        },
+        "note": "no successor given"
+      },
+      {
+        "id": "L5",
+        "title": "CLOSE_WINDOW is not a state change: one approver with fresh MFA, a ticket and a reason; ACTIVE or SUSPENDED only; the end may only move earlier and never into the past",
+        "from": "ACTIVE",
+        "event": "CLOSE_WINDOW",
+        "role": "APPROVER",
+        "expect": {
+          "ok": true,
+          "to": "ACTIVE"
+        },
+        "note": "with MFA, ticket, reason and a closesAt after now and before the current end"
+      }
+    ]
+  }
+}

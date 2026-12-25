@@ -16,7 +16,7 @@ export interface Harness { db: SqlDb; pool: Pool; svc: CountryPolicyService; clo
 export const ROLE_TABLE = {
   'policy.read': ['reader', 'author', 'recorder', 'approver', 'approver2', 'suspender', 'sys'],
   'policy.propose': ['author', 'author2'], 'parameter.validate': ['recorder', 'recorder2'], 'policy.approve': ['approver', 'approver2'], 'policy.schedule': ['approver', 'approver2'],
-  'policy.withdraw': ['approver', 'approver2'], 'policy.resume': ['approver', 'approver2'], 'policy.suspend': ['suspender', 'approver'], 'policy.rollback': ['author'],
+  'policy.withdraw': ['approver', 'approver2'], 'policy.resume': ['approver', 'approver2'], 'policy.suspend': ['suspender', 'approver'], 'policy.rollback': ['author'], 'policy.close': ['approver', 'approver2'],
   'parameter.suspend': ['suspender'], 'parameter.resume': ['approver', 'approver2'], 'operation.activate': ['approver', 'approver2'], 'operation.suspend': ['suspender'], 'operation.resume': ['approver', 'approver2'], 'policy.sweep': ['sys'],
 } as const;
 
@@ -60,3 +60,25 @@ export async function startHarness(opts: { registries?: Record<string, Registry>
 
 export const DAY = 86_400_000;
 export const iso = (t: number): string => new Date(t).toISOString();
+
+export interface RunFlowOpts { le?: string; country?: string; from?: number; to?: number; values?: Record<string, unknown>; through?: 'draft' | 'approved' | 'scheduled' | 'active'; supersedesId?: string; domain?: string }
+const HOUR_MS = 3_600_000;
+let flowSeq = 0;
+/** A synthetic version driven through the real service up to `through` (default ACTIVE at its start instant; the clock is moved to that instant). Validation covers the LEGAL/ACCOUNTING keys of GENERIC_REGISTRY. */
+export async function runFlow(h: Harness, o: RunFlowOpts = {}): Promise<{ id: string; le: string; from: number }> {
+  const t0 = h.clock.now.getTime(); const le = o.le ?? `LE-F${++flowSeq}-${Math.random().toString(36).slice(2, 6)}`; const from = o.from ?? t0 + HOUR_MS;
+  const values = o.values ?? { 'x.legal': { days: 30 } }; const through = o.through ?? 'active';
+  const v = await h.svc.createDraft(A.author, { domain: o.domain ?? 'GEN', country: o.country ?? 'EG', legalEntityId: le, effectiveFrom: iso(from), ...(o.to ? { effectiveTo: iso(o.to) } : {}), reviewDueAt: iso(t0 + 90 * DAY), values, ...(o.supersedesId ? { supersedesId: o.supersedesId } : {}) });
+  if (through === 'draft') return { id: v.id, le, from };
+  await h.svc.submit(A.author, v.id);
+  for (const kind of ['COUNSEL', 'ACCOUNTANT'] as const) {
+    const ks = Object.keys(values).filter((k) => GENERIC_REGISTRY.parameters[k]!.kind !== 'STRUCTURAL' && (k === 'x.acct' ? 'ACCOUNTANT' : 'COUNSEL') === kind);
+    if (ks.length) await h.svc.recordValidation(A.recorder, v.id, { keys: ks, validatorKind: kind, validatorRef: 'VALIDATOR-0001', validFrom: iso(t0 - DAY), validUntil: iso(from + 365 * DAY), documentRefs: ['DOC-REF-0001'] });
+  }
+  await h.svc.markValidated(A.recorder, v.id); await h.svc.approve(A.approver, v.id, 'TICKET-0001');
+  if (through === 'approved') return { id: v.id, le, from };
+  await h.svc.schedule(A.approver, v.id);
+  if (through === 'scheduled') return { id: v.id, le, from };
+  h.clock.set(iso(from)); await h.svc.sweep(A.sys, { domain: o.domain ?? 'GEN' });
+  return { id: v.id, le, from };
+}
