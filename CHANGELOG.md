@@ -4,7 +4,7 @@ Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the 
 
 ## 0.27.0 (minor, additive; D09 wave 6 P2, vertical booking ownership declaration, W528)
 - `verticalBooking` is added to `PROVIDER_OWNED_DELEGATES` and `model-databases.json` says `VerticalBooking: PROVIDER` (`ZONE_READ_OWNER.VerticalBooking` already said PROVIDER). Expand step: `verticalBooking` stays in `MARKETPLACE_OWNED_DELEGATES` and in the MARKETPLACE access ops for ONE release so a peer on an older pin keeps answering; the contract release removes them after both services adopt this version and the data move (P3 backfill, P4 provider switch) is proven.
-- The kill switch `kiorly.care_hub_vertical_read_owner` is NOT repeated here: it landed in the 0.21.0 placeholder entry (W517).
+- The care-hub kill switch `kiorly.care_hub_vertical_read_owner` is NOT repeated here: it landed in the 0.21.0 placeholder entry (W517). New catalogue flag `kiorly.vertical_booking_owned_store` (Module, scopes global and market, default ON, no launch lock, no gate): the provider's P4 switch from the Marketplace-owned access to its own vertical booking table; OFF restores the previous access path.
 - Compatibility: no schema, route or flag change; no consumer changes behaviour until it reads the provider delegate list or the model database map. Test: `src/common/ports/vertical-booking-owner.unit.spec.ts`.
 
 ## 0.26.0 (minor, additive; client generator learns the `prisma7` CLI, W503 R1 of the Prisma 8 rollout)
