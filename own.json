@@ -67,7 +67,8 @@
   "kiorly-link/kiorly-busy.unit.spec.ts",
   "observability/correlation.ts",
   "observability/correlation.unit.spec.ts",
-  "ops/activity-policy.port.ts"
+  "ops/activity-policy.port.ts",
+  "ops/ops-growth-public.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
