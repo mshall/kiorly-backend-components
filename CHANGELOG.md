@@ -2,6 +2,11 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.17.0 (minor, additive; provider handle-reads wave 5, W469)
+- New marketplace-served read handle `consentScope` (`SVC.consentScope`, `SERVICE_HANDLE_EXPOSURE.consentScope`, type `ConsentScopePort` in `common/ports/consent-scope.port`): `isRevoked` answers ONE boolean plus `asOf` (has any of 1 to 10 linked accounts explicitly withdrawn this sharing scope). Contract `consent.revoked-scope.v1` (`@kiorly/contracts` 2.20.0; the consumer helper `readConsentRevokedFailClosed` lives there). Read only, strict and fail closed (typed 503, never `soft`): the caller treats any failure as revoked and blocks the sharing.
+- New marketplace-served read handle `recordsMetadata` (`SVC.recordsMetadata`, `SERVICE_HANDLE_EXPOSURE.recordsMetadata`, type `RecordsMetadataPort` in `common/ports/records-metadata.port`): `describe`, `labReports`, `releasedDocuments`, `resolveLabResult`. Contract `records.metadata.v1` (`@kiorly/contracts` 2.20.0). Vault metadata only (no payload, no storage key, no patient or clinic reference); every read is scoped by the account in the input and another account's record answers the same 404 as a missing one. Reads only, strict and fail closed (typed 503, no `soft`).
+- Compatibility: nothing existing changes; a peer on an older pin simply does not serve the two handles (the provider keeps its current reads until it adopts both pins).
+
 ## 0.16.1 (patch; three Pay defects found by the G01 S14 scenario replay, W439)
 
 - Outbox: `OutboxService.enqueue` with a `dedupeKey` is now `INSERT ... ON CONFLICT DO NOTHING` (createMany with skipDuplicates) and answers `null` for an already-enqueued key. Before, the unique violation was caught in JavaScript but had already aborted the caller's Postgres transaction, so every later statement in it failed: a second partial refund settling with the same refunded total as the first rolled its whole settle back after the PSP had refunded (the refund then retried until dead). Callers ignore the return value; no signature change.

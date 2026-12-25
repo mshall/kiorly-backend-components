@@ -251,6 +251,12 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // eventKey itself, so a retry from any process replays the stored answer. Strict, fail closed: an unreachable marketplace is a typed 503 and the provider outbox retries with backoff (dead after 8 attempts, replayable). Callers allow-list: provider.
   analyticsRecorder: { zone: 'MARKETPLACE', read: [], command: ['record'],
     wire: { record: ([ev]) => { const k = (ev as { eventKey?: unknown } | null | undefined)?.eventKey; if (typeof k !== 'string' || !k) throw new Error('analyticsRecorder.record needs an eventKey'); return { args: [ev], businessKey: `analytics-record:${k}` }; } } },
+  // Provider handle-reads wave 5 (contract consent.revoked-scope.v1, @kiorly/contracts 2.20.0): the marketplace owns the record-sharing consent; the provider asks ONE boolean (has any of these linked accounts withdrawn this sharing scope) before it relays a lab result. One read, no
+  // commands. Strict, no `soft`: an unreachable marketplace is a typed 503 and the caller BLOCKS the sharing (the consumer helper `readConsentRevokedFailClosed` in @kiorly/contracts does that step). Callers allow-list: provider.
+  consentScope: { zone: 'MARKETPLACE', read: ['isRevoked'], command: [] },
+  // Provider handle-reads wave 5 (contract records.metadata.v1, @kiorly/contracts 2.20.0): the marketplace owns the patient vault; four reads of VAULT METADATA only (no payload, no storage key, no patient or clinic reference), every read scoped by the account in the input, another
+  // account's record answers the same 404 as a missing one. No commands. Strict, no `soft`: an unreachable marketplace is a typed 503 and the caller degrades or denies. Callers allow-list: provider.
+  recordsMetadata: { zone: 'MARKETPLACE', read: ['describe', 'labReports', 'releasedDocuments', 'resolveLabResult'], command: [] },
   // Pay money command: the unspent rest of an expired REFUND_CREDIT lot goes back to the ORIGINAL payment method exactly once. Business key = lot + source refund + amount (a replay returns the first
   // answer; the owner method is itself idempotent per lot and amount). Strict, fail closed: an unreachable provider is a typed 503 and the marketplace outbox retries with backoff, never dropping the row.
   // The marketplace keeps the durable outbox row; its handler is a thin caller of this command and runs no Pay logic. Callers allow-list: marketplace.
