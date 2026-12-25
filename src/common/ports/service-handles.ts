@@ -66,6 +66,10 @@ export const SVC = {
   analyticsAggregate: Symbol('SVC_ANALYTICS_AGGREGATE'),
   /** The marketplace owns the analytics event rows: the provider outbox relay delivers each `analytics.event.recorded.v1` row to this keyed command (contract analytics.event.v1, write half, W418). Idempotent by `eventKey`. */
   analyticsRecorder: Symbol('SVC_ANALYTICS_RECORDER'),
+  /** The marketplace owns the record-sharing consent: the provider asks ONE boolean (has any linked account withdrawn this sharing scope) before it relays a lab result, through this handle (contract consent.revoked-scope.v1, @kiorly/contracts 2.20.0), never the table. Fail closed: no answer means blocked. */
+  consentScope: Symbol('SVC_CONSENT_SCOPE'),
+  /** The marketplace owns the patient vault (SharedRecord): the provider reads vault METADATA (file description, lab reports matched to orders, released documents, the record id of a lab report) through this handle (contract records.metadata.v1, @kiorly/contracts 2.20.0), never the table and never the payload. */
+  recordsMetadata: Symbol('SVC_RECORDS_METADATA'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
 
