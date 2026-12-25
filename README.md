@@ -24,6 +24,8 @@ Scope: backend code needed by more than one service. Service-specific code stays
 - TypeScript stays on 6.0.3 (latest 6.x). `typescript@7.1.2` is blocked by `@nestjs/cli` (`typescript ~6.0.2`) and `ts-jest` (`typescript <7`).
 - `fast-check` is on 5.x.
 
+Since the wallet issuance minor: `@kiorly/platform/wallet-issuance`, the wallet pass issuance core with a fake adapter only (`docs/WALLET_ISSUANCE.md`).
+
 ## Contributing
 See CONTRIBUTING.md.
 

@@ -43,6 +43,10 @@
       "types": "./dist/entry/share-token.d.ts",
       "default": "./dist/entry/share-token.js"
     },
+    "./wallet-issuance": {
+      "types": "./dist/entry/wallet-issuance.d.ts",
+      "default": "./dist/entry/wallet-issuance.js"
+    },
     "./sync-contract": {
       "types": "./dist/entry/sync-contract.d.ts",
       "default": "./dist/entry/sync-contract.js"
