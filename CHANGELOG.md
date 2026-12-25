@@ -1,12 +1,13 @@
+# Changelog
+
+Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
+
 ## 0.16.0 (minor, additive; provider access port for BookingVisitAddress — R4 fix, DeepSeek)
 
 - `PROVIDER_OWNED_ACCESS_OPS.bookingVisitAddress` adds `['findUnique', 'updateMany', 'upsert']` (owner PROVIDER, same `PROVIDER_OWNED_ACCESS` token `patientAddress` already uses). The access catalogue (`ACCESS_OPS`) and the owner-side access handler are generic, so they pick the new table up with no code change.
 - `address/address.service.ts` now reads/writes `BookingVisitAddress` only through `providerAccess.bookingVisitAddress()` (the five direct `this.prisma.bookingVisitAddress` calls: the anonymizer wipe, `snapshot` upsert, `scheduleMask` and `maskExpired` updateMany, `forBooking` findUnique). R4: a SHARED package module no longer touches a PROVIDER-owned table directly.
-- maskExpired decision: the periodic sweep stays enabled in the shared service for every deployment that runs it; its updateMany is filtered (`maskAfter <= now AND maskedAt IS NULL`) and idempotent, so a second deployment's sweep is a harmless no-op. No provider-only gate added.
+- maskExpired decision: the periodic sweep runs only in the provider role (KIORLY_SERVICE_ROLE provider or all/monolith) via `addressMaskSweepEnabled()`; a separated marketplace deployment starts no sweep, so no per-sweep signed-HTTP bulk write. The updateMany is filtered (maskAfter <= now AND maskedAt IS NULL) and idempotent.
 - Compatibility: additive operations only; nothing existing changes. Unit: owner-access-r4 spec extended (257 suites / 2592 tests pass).
-# Changelog
-
-Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
 ## 0.15.0 (minor; the marketplace-owned Growth families leave the shared `ops` module, W433)
 - REMOVED from `src/ops` (deep paths only, none was exported through `ops-public` or a group barrel): the provider follow-up family (`provider-followup.ts`, `.service`, `.controller`, `provider-followup-facts(.loader)`, `provider-followup-scheduler(.service)`, `control-center-provider-followup.job`, `control-center-provider-followup-scope`, tables GrowthProviderFollowUpRule, GrowthProviderFollowUpRun, GrowthProviderFollowUpSchedulerLease) and the activity-policy workflow (`activity-policy.service`, `activity-policy.controller`, `control-center-activity-policy-scope`, table GrowthActivityPolicyVersion), with their unit specs. They are MARKETPLACE features (the provider service never mounts `OpsModule`) and moved unchanged to the marketplace repository (`apps/api/src/growth-ops`), same routes, same class and DI names. `activity-policy.ts` (pure thresholds and classifier) stays.

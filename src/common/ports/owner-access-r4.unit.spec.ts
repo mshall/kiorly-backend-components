@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import { MARKETPLACE_OWNED_ACCESS_OPS, PROVIDER_OWNED_ACCESS_OPS, buildAccess } from './owner-reads.port';
 import { SVC } from './service-handles';
+import { addressMaskSweepEnabled } from '../../address/address.service';
 
 /** R4: SHARED code changes zone-owned rows only through the typed per-table access ports. FIXTURE_TESTED (no database). */
 const fakeDb = (names: string[], calls: unknown[][]) => Object.fromEntries(names.map((n) => [n, new Proxy({}, { get: (_t, op) => (...a: unknown[]) => { calls.push([n, String(op), ...a]); return Promise.resolve(null); } })]));
@@ -36,6 +37,13 @@ describe('owner access ports (R4 tables)', () => {
     expect(access.growthJobRun!().delete).toBeUndefined();
     expect(access.workflowOpsTask!().findMany).toBeUndefined();
     expect(access.partnerRegistration!().delete).toBeUndefined();
+  });
+
+  it('address mask sweep runs only in the provider role or the monolith', () => {
+    expect(addressMaskSweepEnabled('provider')).toBe(true);
+    expect(addressMaskSweepEnabled('all')).toBe(true);
+    expect(addressMaskSweepEnabled(undefined)).toBe(true);
+    expect(addressMaskSweepEnabled('marketplace')).toBe(false);
   });
 
   it('site-plans handles used by the Control Center commercial service are distinct tokens', () => {

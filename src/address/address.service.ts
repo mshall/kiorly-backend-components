@@ -13,6 +13,13 @@ import { ProvidersService } from '../providers/providers-public';
 import { PROVIDER_OWNED_ACCESS, type ProviderOwnedAccess } from '../common/ports/owner-reads.port';
 import { OWNER_ACCESS_FLOW, runOwnerAccessTx, type OwnerAccessFlow } from '../service-ports/service-ports-public';
 
+/** R4 (DeepSeek): the maskExpired sweep writes the PROVIDER-owned BookingVisitAddress; it runs only in the provider role (or the monolith 'all'), not in a separated marketplace deployment. */
+export const addressMaskSweepEnabled = (role: string | undefined = process.env.KIORLY_SERVICE_ROLE): boolean => {
+  const r = (role ?? 'all').trim().toLowerCase();
+  return r === 'provider' || r === 'all' || r === '';
+};
+
+
 /** The part of the provider-adapter maps port this module uses (structural; the adapter layer owns the real type). */
 interface GeocodePort { geocode(i: { governorate: string; district: string; street?: string }): Promise<{ value: { found: boolean; lat?: number; lng?: number } }> }
 /** Wiring flag, default OFF: KX_WIRE_MAPS=true sends geocoding through the provider-adapter layer (and its own PROVIDERS_MAPS_ENABLED flag). */
@@ -61,7 +68,7 @@ export class AddressService implements OnModuleInit, OnModuleDestroy {
       await this.providerAccess.patientAddress().updateMany({ where: { sub }, data: { addressEnc: wiped, deletedAt: new Date(), label: 'deleted' } });
       await this.providerAccess.bookingVisitAddress().updateMany({ where: { sub }, data: { addressEnc: null, maskedAt: new Date() } });
     });
-    if (cfg().jobsEnabled) {
+    if (cfg().jobsEnabled && addressMaskSweepEnabled()) {
       this.timer = setInterval(() => void this.maskExpired().catch((e) => this.log.warn(`address mask sweep failed: ${e.message}`)), 15 * 60_000);
       this.timer.unref();
     }
