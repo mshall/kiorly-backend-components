@@ -24,6 +24,8 @@ Scope: backend code needed by more than one service. Service-specific code stays
 - TypeScript stays on 6.0.3 (latest 6.x). `typescript@7.1.2` is blocked by `@nestjs/cli` (`typescript ~6.0.2`) and `ts-jest` (`typescript <7`).
 - `fast-check` is on 5.x.
 
+Since the wallet issuance minor: `@kiorly/platform/wallet-issuance`, the wallet pass issuance core with a fake adapter only (`docs/WALLET_ISSUANCE.md`).
+
 ## Contributing
 See CONTRIBUTING.md.
 
@@ -36,4 +38,3 @@ Since 0.12.0: `@kiorly/platform/sync-contract`, the server half of the offline s
 Since 0.22.0: `@kiorly/platform/pay/recovery/recovery-public`, the Kiorly Pay recovery and holds posting layer (`docs/PAY_RECOVERY_LEDGER.md`).
 
 Since 0.24.0: the generic country policy store and its Pay registry adapter on policy-governance core 1.2.0 (`src/country-policy`, `src/pay/policy`).
-Since 0.27.0: `@kiorly/platform/wallet-issuance`, the wallet pass issuance core with a fake adapter only (`docs/WALLET_ISSUANCE.md`).
