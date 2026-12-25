@@ -96,7 +96,10 @@
   "accounting-period/pg-store.ts",
   "accounting-period/roles.ts",
   "accounting-period/service.ts",
-  "accounting-period/types.ts"
+  "accounting-period/types.ts",
+  "wallet-issuance/adapter-messages.ts",
+  "wallet-issuance/issuer-adapters.ts",
+  "wallet-issuance/wallet-adapters.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
