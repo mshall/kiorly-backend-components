@@ -23,9 +23,9 @@ export interface RecordsReleasedDocumentsAnswer { items: RecordsReleasedDocument
 export interface RecordsResolveLabResultInput { sub: string; reportId: string }
 export interface RecordsLabResultRef { recordId: string | null; asOf: string }
 
-/** Four reads, no command. `describe` answers 404 RECORD_NOT_FOUND for a missing, other-account, revoked or other-kind record (the same answer for all four cases). */
+/** Four reads, no command. `describe` answers exactly the closed `RecordDescription` (the contract schema has no `asOf` there) or 404 RECORD_NOT_FOUND for a missing, other-account, revoked or other-kind record (the same answer for all four cases). */
 export interface RecordsMetadataPort {
-  describe(input: RecordsDescribeInput): Promise<RecordDescription & { asOf: string }>;
+  describe(input: RecordsDescribeInput): Promise<RecordDescription>;
   labReports(input: RecordsLabReportsInput): Promise<RecordsLabReportsAnswer>;
   releasedDocuments(input: RecordsReleasedDocumentsInput): Promise<RecordsReleasedDocumentsAnswer>;
   resolveLabResult(input: RecordsResolveLabResultInput): Promise<RecordsLabResultRef>;
