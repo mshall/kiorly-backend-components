@@ -2,6 +2,13 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.24.0 (minor, additive; generic country policy store and Pay registry adapter on policy-governance core 1.2.0, CP-U3, W501 and W518)
+- New `src/country-policy/**`: a generic, versioned country policy store (service, port, PostgreSQL store, testkit) over the `@kiorly/engines` policy-governance core 1.2.0, plus the Pay registry adapter `src/pay/policy/pay-policy-port.ts`. Evaluation uses `core.evaluate` (per-key shadowing, equally specific suspended sets block, `VERSION_SUSPENDED`, `VALIDATION_RECORD_MISSING`); the earlier local `evaluateGuarded` is removed.
+- New store action `closeWindow` (approver, fresh MFA, ticket, reason; RBAC action `policy.close`, hosts must map it): ends a version's window earlier; rollback hands over through the core `windowEnd`.
+- Proposed SQL (not applied; schema owner decides, needs the trusted `btree_gist` extension): `closesAt` on events and versions, earlier-only trigger, no-overlap exclusion constraint.
+- `libs.lock.json`: `@kiorly/engines` 1.2.0 (`f7266dcc`); `kiorly-pay-contract` 2.3.0 unchanged. New script `npm run test:country-policy-db` (real PostgreSQL, `country-policy-db` jest project).
+- Compatibility: nothing existing changes; no legal value is shipped, nothing is wired into a runtime or deployed.
+
 ## 0.22.0 (minor, additive; Kiorly Pay U2 recovery and holds posting layer, W500)
 - New `pay/recovery/*` (deep import `@kiorly/platform/pay/recovery/recovery-public`): `RecoveryLedgerService` posts refund-after-payout funding, recovery from the payable balance and from a payout offset, reserve funding/release/application, bank-receipt collection, write-off, hold placement and release/convert/legal-disposition, payout submit/return and compensating reversal, all as ONE balanced `LedgerTx` per step under a unique key from `@kiorly/pay-contract` 2.3.0 (`./recovery`, `./holds`). `PROVIDER_RECEIVABLE:<provider>` is a debit-normal account; PAYABLE, reserve, hold, in-transit and legal-disposition accounts can never go negative. Hold effects reach only PAYABLE, PROVIDER_RECEIVABLE or LEGAL_DISPOSITION (a flow allowlist).
 - Money-moving operations read every legal parameter through `PayPolicyPort` and stay INACTIVE (nothing posted, one `pay.gate.inactive_blocked` event) while a required parameter is missing or unvalidated; nothing is invented. No automatic bank debit path exists.
