@@ -112,6 +112,8 @@ describe('mode and configuration (default OFF-safe)', () => {
     const env = { PAY_OWNER_PORT_REMOTE: 'true', SEPARATION_PEER_SHARED_URL: 'http://owner', SEPARATION_PORT_SECRET: SECRET };
     expect(() => PayOwnerPortModule.register({ env })).toThrow(/route options/);
     const remote = PayOwnerPortModule.register({ env, route: { product: 'provider', tenantOfBooking: async () => null, tenantOfPayment: async () => null } });
+    const viaFactory = PayOwnerPortModule.register({ env, route: { inject: ['X'], useFactory: () => ({ product: 'provider', tenantOfBooking: async () => null, tenantOfPayment: async () => null }) } });
+    expect(JSON.stringify(viaFactory.providers?.map((x) => Object.keys(x as object)))).toContain('useFactory');
     expect(remote.providers?.map((x) => (typeof x === 'function' ? x.name : ''))).toContain('PayOwnerRouteInstaller');
   });
   it('safeKey keeps a free-text key part safe and unique', () => {
