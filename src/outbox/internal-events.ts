@@ -24,7 +24,10 @@ export const RECORD_ONLY_EVENTS = ['EmpiMergeApplied', 'EmpiMergeUndone', 'EmpiR
   // Control Center JIT PAM (R-09): expiry / T-15m warning — mock notify path (outbox only, no live WhatsApp/email)
   'ControlCenterJitExpired', 'ControlCenterJitExpiringSoon',
   // SEC-05 privileged MFA / Break Glass: usage + post-use review — record-only (no live WhatsApp/email)
-  'ControlCenterBreakGlassUsed', 'ControlCenterBreakGlassPostUseReview', 'ControlCenterJitElevationUsed'] as const;
+  'ControlCenterBreakGlassUsed', 'ControlCenterBreakGlassPostUseReview', 'ControlCenterJitElevationUsed',
+  // W478 (0.17.1): marketplace Growth events written to the outbox with no subscriber and no handler anywhere. Before the claim scope they went DEAD after 8
+  // attempts ("no handler registered"); with the scope (rows without a local handler are left alone) they would sit PENDING forever, so they are record-only.
+  'IntegrationRunFailed', 'SeoVitalBudgetBreached', 'growth.slug.upserted.v1', 'growth.slug.removed.v1'] as const;
 export type InternalContractEvent = (typeof INTERNAL_CONTRACT_EVENTS)[number];
 
 const log = new Logger('internal-events');

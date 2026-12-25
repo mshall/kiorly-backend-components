@@ -16,6 +16,12 @@ import { resolveDataSplit } from '../prisma/data-split/data-split-config';
 
 export type OutboxClaimMode = 'off' | 'lease' | 'auto';
 export type OutboxTargetFilter = 'all' | 'exclude-xdb' | 'only-xdb';
+/**
+ * Which rows a relay may claim (W478). `handled` (default): only rows whose `type` has a handler registered in THIS process, so two services that
+ * share one database (TEST today, before the AH-C2 split) never burn each other's attempts: a foreign row stays PENDING for its owner. `all` restores
+ * the pre-W478 behaviour (claim every row, a row without a local handler fails and walks to DEAD).
+ */
+export type OutboxClaimScope = 'handled' | 'all';
 export const OUTBOX_LEASE_COLUMNS = ['claimedBy', 'claimToken', 'leaseExpiresAt'] as const;
 
 export interface OutboxRelayConfig {
@@ -27,6 +33,10 @@ export interface OutboxRelayConfig {
   concurrency: number;
   jitter: boolean;
   maxAttempts: number;
+  /** OUTBOX_CLAIM_SCOPE: `handled` (default) or `all` (kill switch back to the old behaviour). */
+  scope: OutboxClaimScope;
+  /** OUTBOX_FOREIGN_CHECK_MS: minimum gap between two foreign-type counts (default 60 s; 0 = every pass, for tests). */
+  foreignCheckMs: number;
 }
 
 const intEnv = (raw: string | undefined, fallback: number, min = 1): number => {
@@ -40,6 +50,10 @@ export function outboxRelayConfig(env: NodeJS.ProcessEnv = process.env): OutboxR
   if (rawMode !== 'off' && rawMode !== 'lease' && rawMode !== 'auto') {
     throw new Error(`OUTBOX_CLAIM_MODE must be one of off, lease, auto (got "${env.OUTBOX_CLAIM_MODE}")`);
   }
+  const rawScope = (env.OUTBOX_CLAIM_SCOPE ?? 'handled').trim().toLowerCase();
+  if (rawScope !== 'handled' && rawScope !== 'all') {
+    throw new Error(`OUTBOX_CLAIM_SCOPE must be one of handled, all (got "${env.OUTBOX_CLAIM_SCOPE}")`);
+  }
   return {
     mode: rawMode,
     leaseMs: intEnv(env.OUTBOX_LEASE_MS, 60_000, 100),
@@ -48,6 +62,8 @@ export function outboxRelayConfig(env: NodeJS.ProcessEnv = process.env): OutboxR
     concurrency: intEnv(env.OUTBOX_CONCURRENCY, 4, 1),
     jitter: (env.OUTBOX_JITTER ?? 'on').trim().toLowerCase() !== 'off',
     maxAttempts: intEnv(env.OUTBOX_MAX_ATTEMPTS, 8, 1),
+    scope: rawScope,
+    foreignCheckMs: intEnv(env.OUTBOX_FOREIGN_CHECK_MS, 60_000, 0),
   };
 }
 
@@ -113,6 +129,8 @@ export interface ClaimBatchOptions {
   target?: OutboxTargetFilter;
   /** Claim only these row ids (ops replay). Disables the fairness ranking. */
   ids?: string[];
+  /** Claim only rows of these types (W478 handled scope). Absent = every type (the pre-W478 behaviour, and the xdb pass). An empty array claims nothing. */
+  types?: readonly string[];
   /** Per-target fairness (phase 1: cap each target at ceil(limit / activeTargets)); default true. */
   fair?: boolean;
 }
@@ -137,10 +155,13 @@ export async function claimBatch(client: Pick<OutboxClaimClient, '$queryRawUnsaf
   let idsClause = '';
   if (opts.ids && opts.ids.length) idsClause = ` AND id = ANY(${p(opts.ids)}::text[])`;
 
+  let typesClause = '';
+  if (opts.types) typesClause = ` AND type = ANY(${p([...opts.types])}::text[])`;
+
   const where = `status IN ('PENDING','FAILED')
       AND "nextAttemptAt" <= now() + interval '50 milliseconds'
       AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" < now())
-      AND attempts < ${maxAttemptsP}${targetClause}${idsClause}`;
+      AND attempts < ${maxAttemptsP}${targetClause}${idsClause}${typesClause}`;
   const setClause = `SET "claimedBy" = ${ownerP}, "claimToken" = ${tokenP}, "leaseExpiresAt" = now() + (${leaseP} * interval '1 millisecond'), attempts = o.attempts + 1`;
   const fair = (opts.fair ?? true) && !(opts.ids && opts.ids.length);
   const sql = fair
@@ -184,14 +205,14 @@ export async function claimBatch(client: Pick<OutboxClaimClient, '$queryRawUnsaf
  * Rows already at the attempt cap whose lease is gone (expired, or never leased after a crash at the cap) become DEAD. Without this a poison row that
  * kills the process on every claim would be picked again forever; attempts already rose at each claim.
  */
-export async function expireExhaustedOutboxLeases(client: Pick<OutboxClaimClient, '$queryRawUnsafe'>, maxAttempts: number, target: OutboxTargetFilter = 'all'): Promise<Array<{ id: string; type: string; attempts: number }>> {
-  const targetClause = target === 'exclude-xdb' ? ` AND target NOT LIKE 'DB:%'` : target === 'only-xdb' ? ` AND target LIKE 'DB:%'` : '';
+export async function expireExhaustedOutboxLeases(client: Pick<OutboxClaimClient, '$queryRawUnsafe'>, maxAttempts: number, target: OutboxTargetFilter = 'all', types?: readonly string[]): Promise<Array<{ id: string; type: string; attempts: number }>> {
+  const targetClause = (target === 'exclude-xdb' ? ` AND target NOT LIKE 'DB:%'` : target === 'only-xdb' ? ` AND target LIKE 'DB:%'` : '') + (types ? ` AND type = ANY($2::text[])` : '');
   const rows = await client.$queryRawUnsafe<Array<{ id: string; type: string; attempts: number }>>(
     `UPDATE "OutboxEvent"
      SET status = 'DEAD', "claimedBy" = NULL, "claimToken" = NULL, "leaseExpiresAt" = NULL, "lastError" = COALESCE("lastError", 'outbox lease expired at the attempt cap')
      WHERE status IN ('PENDING','FAILED') AND attempts >= $1 AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" < now())${targetClause}
      RETURNING id, type, attempts`,
-    maxAttempts,
+    ...(types ? [maxAttempts, [...types]] : [maxAttempts]),
   );
   return Array.isArray(rows) ? rows : [];
 }
@@ -236,4 +257,18 @@ export async function resetOutboxRowForReplay(client: OutboxClaimClient, id: str
   const sql = `UPDATE "OutboxEvent" SET status = 'PENDING', attempts = 0, "nextAttemptAt" = now(), "claimedBy" = NULL, "claimToken" = NULL, "leaseExpiresAt" = NULL WHERE id = $1`;
   if (typeof client.$executeRawUnsafe === 'function') await client.$executeRawUnsafe(sql, id);
   else await client.$queryRawUnsafe(sql, id);
+}
+
+/**
+ * Foreign-type census (W478): due rows (PENDING or FAILED) whose type this process has no handler for, grouped by type. Counts only; no payload, no id.
+ * Used for the `skipped foreign type` log line and the relay stats; the rows themselves are left untouched for the service that owns the handler.
+ */
+export async function countForeignOutboxTypes(client: Pick<OutboxClaimClient, '$queryRawUnsafe'>, handledTypes: readonly string[]): Promise<Record<string, number>> {
+  const rows = await client.$queryRawUnsafe<Array<{ type: string; n: number | bigint }>>(
+    `SELECT type, COUNT(*)::int AS n FROM "OutboxEvent" WHERE status IN ('PENDING','FAILED') AND NOT (type = ANY($1::text[])) GROUP BY type ORDER BY type LIMIT 50`,
+    [...handledTypes],
+  );
+  const out: Record<string, number> = {};
+  for (const r of Array.isArray(rows) ? rows : []) out[String(r.type)] = Number(r.n);
+  return out;
 }
