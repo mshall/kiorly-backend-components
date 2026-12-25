@@ -14,7 +14,7 @@ import { CURRENCY_DIGITS, METHOD_FAMILIES, WALLET_BRANDS, type Merchant, type Me
 const OBJ = { schema: { type: 'object', additionalProperties: true } } as const;
 const ID = /^[A-Za-z0-9_.:-]{1,120}$/;
 class PayMerchantRef { @IsOptional() @IsString() @Matches(/^[a-z][a-z0-9-]{1,40}$/) product?: string; @IsString() @Matches(ID) orgId!: string; @IsOptional() @IsString() @Matches(ID) merchantId?: string; @IsOptional() @IsString() @Matches(ID) branchId?: string }
-class PaySubject { @IsString() @Matches(/^[A-Za-z_]{2,40}$/) type!: string; @IsString() @Matches(ID) id!: string }
+class PaySubject { @IsString() @Matches(/^[A-Za-z_]{2,40}$/) type!: string; @IsString() @Matches(ID) id!: string; /** W473 (R074): the billing period of a renewal (for example 2027-01). With it, one payment exists per subject and period whatever the Idempotency-Key. */ @IsOptional() @IsString() @Matches(/^[A-Za-z0-9_.:-]{1,40}$/) period?: string }
 class PayAmount { @IsInt() @Min(1) @Max(2_147_483_647) amountMinor!: number; @IsString() @Matches(/^[A-Z]{3}$/) currency!: string }
 class PayCreateIntentBody {
   @ValidateNested() @Type(() => PayMerchantRef) merchantRef!: PayMerchantRef;
@@ -72,7 +72,7 @@ export class PayProductApiController {
     return {
       id: x.id, status: PayOrchestratorService.stateOf(x as never), amount: { amountMinor: x.amountMinor, currency: x.currency }, refundedMinor: x.refundedMinor,
       merchant: x.merchantId ? { merchantId: x.merchantId, operatingModel: x.operatingModel ?? null } : null,
-      captureMode: x.captureMode, method: x.method, nextAction: PayOrchestratorService.nextAction(x as never), subject: x.productRef, createdAt: x.createdAt,
+      captureMode: x.captureMode, method: x.method, nextAction: PayOrchestratorService.nextAction(x as never), subject: x.productRef, ...(x.subjectPeriod ? { subjectPeriod: x.subjectPeriod } : {}), createdAt: x.createdAt,
       ...(Array.isArray(x.attempts) ? { attempts: x.attempts.map((a: any) => ({ seq: a.seq, operation: a.operation, state: a.state, failureClass: a.failureClass })) } : {}),
     };
   }
