@@ -72,7 +72,7 @@ export class PayProductApiController {
     return {
       id: x.id, status: PayOrchestratorService.stateOf(x as never), amount: { amountMinor: x.amountMinor, currency: x.currency }, refundedMinor: x.refundedMinor,
       merchant: x.merchantId ? { merchantId: x.merchantId, operatingModel: x.operatingModel ?? null } : null,
-      captureMode: x.captureMode, method: x.method, nextAction: PayOrchestratorService.nextAction(x as never), subject: x.productRef, ...(x.subjectPeriod ? { subjectPeriod: x.subjectPeriod } : {}), createdAt: x.createdAt,
+      captureMode: x.captureMode, method: x.method, nextAction: PayOrchestratorService.nextAction(x as never), subject: x.productRef, createdAt: x.createdAt,
       ...(Array.isArray(x.attempts) ? { attempts: x.attempts.map((a: any) => ({ seq: a.seq, operation: a.operation, state: a.state, failureClass: a.failureClass })) } : {}),
     };
   }
