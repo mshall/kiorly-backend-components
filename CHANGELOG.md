@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.20.0 (minor, additive; client generator learns the `prisma7` CLI, W503 R1 of the Prisma 8 rollout)
+
+- `tools/gen-prisma-client.mjs` now picks the Prisma 7 CLI the consumer actually has: `prisma7` (package `@prisma/prisma7`, the name a consumer uses once it adopted the Prisma 8 side-by-side path, where the bin `prisma` means Prisma 8) when `node_modules/@prisma/prisma7` is found from the output directory upwards, otherwise `prisma` exactly as before. The throw-away config it writes imports `defineConfig` from `@prisma/prisma7/config` or `prisma/config` accordingly. New helper `tools/prisma-cli.mjs` (`resolvePrismaCli`, `prismaConfigText`) and a `--print-cli` flag (prints the choice as JSON, writes nothing).
+- Compatibility: no consumer changes behaviour until it installs `@prisma/prisma7`. Order rule: pin a consumer to this version (or later) BEFORE its PR renames its CLI to `prisma7`; the rename without this pin generates the client with the Prisma 8 bin and fails. No runtime (`src/**`) change, no schema, route or flag change.
+- Tests: `tools/prisma-cli.test.mjs` (both CLI-name cases, nested start directory, malformed package, config text, end to end `--print-cli`). A real `prisma7 generate` run was not made in this package (no install in this lane): UNVERIFIED until the first consumer builds with it.
+
 ## 0.17.1 (patch; outbox relay claims only the types it can handle, W478)
 
 - Defect (measured on TEST by W467): two services on ONE database (marketplace and provider on the shared `platform` database before the AH-C2 split) each ran a relay that polled EVERY `PENDING`/`FAILED` `OutboxEvent` row. A relay with no handler for a row's type threw `no handler registered`, incremented `attempts` and backed the row off; after 8 attempts (about 4 minutes) the row was `DEAD` before its owner's relay won a claim. All three fresh `analytics.event.recorded.v1` rows ended DEAD that way.
