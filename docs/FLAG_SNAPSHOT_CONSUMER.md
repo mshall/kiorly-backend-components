@@ -120,3 +120,14 @@ A consumer that vendors the full platform (provider-services) imports `@kiorly/p
 
 ## Rollback
 Delete the `./flag-snapshot` export, `src/entry/flag-snapshot.ts`, the `flag-snapshot` group and `src/flag-snapshot/`. No consumer uses it yet.
+
+## Mode `and` (0.30.0, AH-C2 F3, W540): the snapshot restricts the local decision
+
+A product that moved to its own database (the Provider) no longer has the operator's `FlagValue` OFF rows, so `FlagsService` alone would answer ON for a flag the operator switched OFF. Set `KIORLY_FLAGS_SNAPSHOT_MODE=and` and provide `FLAG_DECISION_OVERLAY` (the consumer): the effective decision is `local AND snapshot`.
+
+| Snapshot state | Ordinary flag | Launch-locked flag |
+|---|---|---|
+| FRESH, STALE, EXPIRED (verified snapshot, last known values) | snapshot OFF (global, market, org, dependency) blocks; otherwise local decides | snapshot gate and hold apply, stays OFF without a satisfied gate |
+| COLD, UNMANAGED (control plane URL missing), overlay error | `KIORLY_FLAGS_SNAPSHOT_COLD_POLICY`: `closed` (default, OFF) or `local` (local decision) | OFF |
+
+Never enables anything, never defaults an operator OFF to ON. Reasons `not_entitled`, `out_of_org_scope` and `default` give the snapshot no opinion. Counters: `flagAndStats` (counts, at most 20 keys). Rollback: unset the mode variable. Cutover precondition for a product on its own database: control plane URL, flags secret and product name set, `/health/service` reports `FRESH`.

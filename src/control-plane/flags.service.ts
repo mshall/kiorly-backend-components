@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { signSnapshot, signWebhook as cSignWebhook } from '@kiorly/contracts';
 import { FlagDefinition, FlagValue, Prisma } from '@kiorly/prisma-client';
 import { cfg } from '../common/config';
@@ -14,6 +14,7 @@ import { EvalContext, EvalResult, evaluateFlag, SnapshotFlag } from './flag-eval
 import { allowedScopeNames, allowsHierarchyScope, isLocalHierarchyScope, normalizeScopeId, resolveEnvironmentScope } from './flag-hierarchy';
 import { flagGovernanceOf } from './flag-governance';
 import { isSafetyControlKey } from './safety-controls';
+import { FLAG_DECISION_OVERLAY, type FlagDecisionOverlay, snapshotRestriction } from './flag-decision-overlay';
 
 export interface SetValueInput {
   key: string;
@@ -47,7 +48,7 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('flags');
   private cache?: Cache;
   private timer?: NodeJS.Timeout;
-  constructor(private readonly prisma: PrismaService, private readonly outbox: OutboxService) {}
+  constructor(private readonly prisma: PrismaService, private readonly outbox: OutboxService, @Optional() @Inject(FLAG_DECISION_OVERLAY) private readonly overlay?: FlagDecisionOverlay) {}
 
   onModuleInit() {
     this.outbox.register('flag.changed', (e) => this.deliverPush(e));
@@ -134,7 +135,11 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
     // D-37: the ENVIRONMENT level defaults to the server deployment environment (never client input); an explicit internal ctx wins.
     // PRODUCT / PLAN / BRANCH / ROLE / USER are supplied by the caller that already holds that request context (missing = level does not apply).
     const local: EvalContext = { ...ctx, environment: ctx.environment ?? resolveEnvironmentScope() };
-    return evaluateFlag(c.map, key, cohort ? { ...local, cohort } : local);
+    const r = evaluateFlag(c.map, key, cohort ? { ...local, cohort } : local);
+    // AH-C2 F3 (W540): KIORLY_FLAGS_SNAPSHOT_MODE=and lets the signed snapshot only RESTRICT (never enable). Off by default: no overlay or another mode is today's behaviour exactly.
+    if (!r.effective || !this.overlay) return r;
+    const x = snapshotRestriction(this.overlay, key, { market: ctx.market, orgId: ctx.orgId });
+    return x?.block ? { effective: false, reason: 'OFF_SNAPSHOT', scope: 'GLOBAL' } : r;
   }
 
   /** Read-only view for the Ops console: organisations that carry a release cohort. */

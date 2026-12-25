@@ -59,6 +59,7 @@ export type EvalReason =
   | 'NOT_ENTITLED'
   | 'AWAITING_GATE'
   | 'DEPENDENCY_OFF'
+  | 'OFF_SNAPSHOT'
   | 'UNKNOWN_FLAG';
 
 export type EvalScope =

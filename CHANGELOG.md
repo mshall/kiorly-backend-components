@@ -2,6 +2,14 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.30.0 (minor, additive; signed flag snapshot can restrict the local flag decision, mode `and`, AH-C2 F3, W540)
+
+- `KIORLY_FLAGS_SNAPSHOT_MODE=and` is now implemented (it was reserved and ran as shadow). `FlagsService` takes the existing optional `FLAG_DECISION_OVERLAY` and the effective decision becomes `local AND snapshot`: the verified signed snapshot can only RESTRICT, never enable. New eval reason `OFF_SNAPSHOT` (scope GLOBAL, FEATURE_DISABLED 403 as for any OFF flag).
+- Why: a product on its own database no longer holds the operator's `FlagValue` OFF rows, so the local evaluator answered ON for a flag the operator had switched OFF. FRESH, STALE and EXPIRED snapshots keep serving the last known value (never a default), launch-locked flags stay OFF without a usable snapshot, and `not_entitled` / `out_of_org_scope` / `default` give the snapshot no opinion.
+- No snapshot at all (COLD, UNMANAGED because the control plane URL is missing, overlay error): `KIORLY_FLAGS_SNAPSHOT_COLD_POLICY` = `closed` (default in mode `and`, fail-safe OFF) or `local` (local decision, launch-locked held OFF).
+- New exports through `control-plane-public`: `snapshotRestriction`, `snapshotColdPolicy`, `flagAndStats` (counts and at most 20 keys, no payloads) and the types. Mode unset, `off`, `shadow` or `authoritative` and a product without an overlay are today's behaviour exactly. `FlagsService` gains an optional third constructor argument (existing `new FlagsService(prisma, outbox)` callers compile and behave unchanged).
+- Tests: `src/control-plane/flag-snapshot-and.unit.spec.ts` (13, real `FlagSnapshotConsumer`, fake Prisma without operator rows): red case without the mode, OFF global and market, never ON, STALE/EXPIRED last-known, control plane down after a good snapshot, COLD closed, UNMANAGED closed, `local` policy, overlay error, backward compatibility. Evidence FIXTURE_TESTED; nothing deployed.
+
 ## 0.29.0 (minor, additive; wallet issuer adapter skeletons Apple, Google, Huawei, WN-03)
 
 - New `src/wallet-issuance/issuer-adapters.ts` and `adapter-messages.ts`, exported through the existing `@kiorly/platform/wallet-issuance` entry barrel (`walletIssuance` namespace): `createAppleIssuerAdapter`, `createGoogleIssuerAdapter`, `createHuaweiIssuerAdapter` implementing `IssuerAdapter` with exact method listing (`update`, `revoke`, `status` absent, so core returns explicit `UNSUPPORTED` / `replaceInstead: true` and local revocation still completes with `providerVoid: 'UNSUPPORTED'`).
