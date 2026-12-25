@@ -18,8 +18,8 @@
     },
     "pay-contract": {
       "repo": "https://github.com/mshall/kiorly-pay-contract.git",
-      "ref": "0cb47be2bcd1c7aa600b17e6529ce16f6a9dc435",
-      "version": "2.1.0",
+      "ref": "d1537faa9ccb9b8a841b25d25b40bd3651b3c1cc",
+      "version": "2.3.0",
       "dir": ".",
       "install": [
         "npm",
