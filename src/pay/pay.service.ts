@@ -29,6 +29,7 @@ import { PAYOUT_ROUTE_GATE_PORT, type PayoutRouteGatePort } from '../common/payo
 import { PayReconcileService } from './pay-reconcile.service';
 import { unavailable } from '../common/errors';
 import { PSP_EVENT_TYPES } from '../common/providers/vendors/psp-event';
+import { scrubCardSecrets } from './card-secret-scrub';
 
 const isoWeek = (d: Date) => {
   const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -325,7 +326,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
     const s = settings ?? await this.settingsOf(psp);
     const eventId = `psp:${ev.eventId}`;
     try {
-      await this.prisma.webhookReceipt.create({ data: { eventId, source: `${source}:${psp}`, type: ev.type, aggregateId: ev.paymentId ?? ev.pspRef, payload: payload as never, status: 'PROCESSED', processedAt: new Date() } });
+      await this.prisma.webhookReceipt.create({ data: { eventId, source: `${source}:${psp}`, type: ev.type, aggregateId: ev.paymentId ?? ev.pspRef, payload: scrubCardSecrets(payload) as never, status: 'PROCESSED', processedAt: new Date() } });
     } catch (e) {
       if ((e as { code?: string }).code === 'P2002') {
         // E4: a replay that reuses an event id with a DIFFERENT payload is never applied (the first receipt wins) but is flagged for ops — it may be tampering or a PSP defect.
@@ -345,7 +346,7 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
   private async flagConflictingReplay(eventId: string, psp: string, payload: unknown): Promise<void> {
     const prev = await this.prisma.webhookReceipt.findUnique({ where: { eventId }, select: { eventId: true, payload: true } });
     if (!prev) return;
-    const a = canonicalPayloadHash(prev.payload), b = canonicalPayloadHash(payload);
+    const a = canonicalPayloadHash(prev.payload), b = canonicalPayloadHash(scrubCardSecrets(payload));
     if (a === b) return;
     await this.prisma.auditLog.create({ data: { actor: 'psp', action: 'pay.webhook_conflicting_replay', resource: 'WebhookReceipt', resourceId: prev.eventId, metadata: { psp, eventId, firstPayloadHash: a, replayPayloadHash: b } } });
   }
@@ -434,11 +435,13 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
     const postSponsored = p.sponsoredMinor > 0 && postToPay; const postCorporate = p.corporateMinor > 0 && postToPay;
     let claimedNow = false;
     await this.prisma.$transaction(async (tx) => {
-      const claimed = await tx.paymentIntent.updateMany({ where: { id: p.id, status: { in: ['CREATED', 'FAILED', 'AUTHORIZED', 'VOIDED'] } }, data: { status: 'CAPTURED', capturedAt: new Date(ev.occurredAt), feeMinor: fee, ...(card ? { cardBrand: card.brand ?? null, cardLast4: card.last4 ?? null, threeDsStatus: card.threeDs ?? null, ...(fpOk ? { cardFingerprint: card.fingerprint } : {}) } : {}) } });
+      const claimed = await tx.paymentIntent.updateMany({ where: { id: p.id, status: { in: ['CREATED', 'FAILED', 'AUTHORIZED', 'VOIDED', 'UNKNOWN'] } }, data: { status: 'CAPTURED', capturedAt: new Date(ev.occurredAt), feeMinor: fee, ...(card ? { cardBrand: card.brand ?? null, cardLast4: card.last4 ?? null, threeDsStatus: card.threeDs ?? null, ...(fpOk ? { cardFingerprint: card.fingerprint } : {}) } : {}) } });
       if (!claimed.count) return;
       claimedNow = true;
       // Slice C T04: the PSP says the money moved after we had voided or failed the payment locally (a void that lost the race with the capture). The money is real, so it is recorded, never dropped;
       // the booking side then keeps or refunds it (a dead booking is refunded automatically), and ops can see it.
+      // the provider's own signed word that the money moved settles an attempt left UNKNOWN by a lost answer (network loss after the debit)
+      if (p.status === 'UNKNOWN') await tx.paymentAttempt.updateMany({ where: { paymentId: p.id, state: 'UNKNOWN' }, data: { state: 'SUCCEEDED', resolvedBy: 'WEBHOOK', finishedAt: new Date() } });
       if (p.status === 'VOIDED' || p.status === 'FAILED') await tx.auditLog.create({ data: { actor: 'psp', action: p.status === 'VOIDED' ? 'pay.capture_after_void' : 'pay.capture_after_failed', resource: 'PaymentIntent', resourceId: p.id, metadata: { event: ev.eventId } } });
       await this.queueProductEvent(tx, p.id, p.status);
       if (p.payLinkToken) await tx.payLink.updateMany({ where: { token: p.payLinkToken }, data: { status: 'PAID' } }); // a real PSP capture (not only the sandbox page) closes the link
