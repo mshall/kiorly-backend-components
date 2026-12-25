@@ -34,9 +34,9 @@ describe('T9: backoff and relay configuration', () => {
   });
 
   it('outboxRelayConfig defaults: mode off (today\'s path), 60 s lease, 45 s handler timeout, batch 10, concurrency 4, jitter on, max attempts 8', () => {
-    expect(outboxRelayConfig({})).toEqual({ mode: 'off', leaseMs: 60_000, handlerTimeoutMs: 45_000, batchSize: 10, concurrency: 4, jitter: true, maxAttempts: 8 });
+    expect(outboxRelayConfig({})).toEqual({ mode: 'off', leaseMs: 60_000, handlerTimeoutMs: 45_000, batchSize: 10, concurrency: 4, jitter: true, maxAttempts: 8, scope: 'handled', foreignCheckMs: 60_000 });
     expect(outboxRelayConfig({ OUTBOX_CLAIM_MODE: 'LEASE', OUTBOX_LEASE_MS: '90000', OUTBOX_HANDLER_TIMEOUT_MS: '30000', OUTBOX_BATCH_SIZE: '20', OUTBOX_CONCURRENCY: '2', OUTBOX_JITTER: 'off', OUTBOX_MAX_ATTEMPTS: '5' }))
-      .toEqual({ mode: 'lease', leaseMs: 90_000, handlerTimeoutMs: 30_000, batchSize: 20, concurrency: 2, jitter: false, maxAttempts: 5 });
+      .toEqual({ mode: 'lease', leaseMs: 90_000, handlerTimeoutMs: 30_000, batchSize: 20, concurrency: 2, jitter: false, maxAttempts: 5, scope: 'handled', foreignCheckMs: 60_000 });
     expect(outboxRelayConfig({ OUTBOX_CLAIM_MODE: 'auto' }).mode).toBe('auto');
     // typo / bad values fail fast instead of silently enabling lease, and non-numeric sizes keep defaults
     expect(() => outboxRelayConfig({ OUTBOX_CLAIM_MODE: 'leese' })).toThrow(/OUTBOX_CLAIM_MODE must be one of off, lease, auto/);
