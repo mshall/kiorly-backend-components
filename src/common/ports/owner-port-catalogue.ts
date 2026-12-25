@@ -247,6 +247,10 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // Provider handle-reads wave 3 (contract analytics.event.v1, @kiorly/contracts 2.3.0): the marketplace owns the analytics event rows; the provider liquidity dashboard reads COUNTS (per event name, care type and visit location, market and provider scoped) through one
   // read instead of the table. The write half is the event `analytics.event.recorded.v1` (outbox, idempotent by eventKey), not a handle command. One read, no commands. Strict, no `soft`: an unreachable marketplace is a typed 503 and the caller shows zeros flagged as degraded. Callers allow-list: provider.
   analyticsAggregate: { zone: 'MARKETPLACE', read: ['aggregate'], command: [] },
+  // Provider handle-reads wave 3, WRITE half (W418): the provider's outbox relay delivers each `analytics.event.recorded.v1` row to this one keyed command; the marketplace stores one row per `eventKey` (a repeat answers DUPLICATE). Business key = the
+  // eventKey itself, so a retry from any process replays the stored answer. Strict, fail closed: an unreachable marketplace is a typed 503 and the provider outbox retries with backoff (dead after 8 attempts, replayable). Callers allow-list: provider.
+  analyticsRecorder: { zone: 'MARKETPLACE', read: [], command: ['record'],
+    wire: { record: ([ev]) => { const k = (ev as { eventKey?: unknown } | null | undefined)?.eventKey; if (typeof k !== 'string' || !k) throw new Error('analyticsRecorder.record needs an eventKey'); return { args: [ev], businessKey: `analytics-record:${k}` }; } } },
   // Pay money command: the unspent rest of an expired REFUND_CREDIT lot goes back to the ORIGINAL payment method exactly once. Business key = lot + source refund + amount (a replay returns the first
   // answer; the owner method is itself idempotent per lot and amount). Strict, fail closed: an unreachable provider is a typed 503 and the marketplace outbox retries with backoff, never dropping the row.
   // The marketplace keeps the durable outbox row; its handler is a thin caller of this command and runs no Pay logic. Callers allow-list: marketplace.

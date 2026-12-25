@@ -2,6 +2,11 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.14.0 (minor, additive; analytics event recorder, write half of analytics.event.v1, W418)
+- New marketplace-served keyed command handle `analyticsRecorder` (`SVC.analyticsRecorder`, `SERVICE_HANDLE_EXPOSURE.analyticsRecorder`, type `AnalyticsRecorderPort` in `common/ports/analytics-recorder.port`): `record` stores one analytics event idempotently by `eventKey` and answers `RECORDED`, `DUPLICATE` or `DISABLED`. The provider outbox relay is the only caller. Strict (no soft default): an unreachable marketplace is a typed 503 and the provider outbox retries.
+- New catalogue flag `kiorly.analytics_event_delivery` (product `kiorly`, class Module, scopes global and market, default ON, no launch lock, no gate): the marketplace recorder's kill switch. OFF = events are acknowledged and not stored.
+- Compatibility: nothing existing changes; a peer on an older pin simply does not serve `analyticsRecorder` (the provider keeps the row in its outbox until both pins are adopted).
+
 ## 0.13.2 (patch, additive; the three app kill switches are defined by the platform, W404)
 - `kuxf.deep_links`, `kuxf.barcode`, `kuxf.offline` are now catalogue entries of the platform itself (product `all`, class Module, default ON, no lock, no gate; same text as contracts 2.7.0, 2.9.0, 2.13.0), so a consumer whose installed `@kiorly/contracts` predates 2.6.0 (the marketplace pins 2.0.0) serves them in `GET /flags/effective` without taking a contracts bump. A consumer with newer contracts is unchanged: the contracts-derived block skips a key already defined here. `flags-effective.kuxf.unit.spec.ts` pins both facts (contracts catalogue mocked without `kuxf.*`, and parity with the real contracts definition).
 - Compatibility: nothing existing changes. No flag value, gate or schema change.
