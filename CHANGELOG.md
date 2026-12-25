@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.25.0 (minor, additive; Accounting Period Engine U9 Pay adapter, W514)
+
+Additive.
+
+- New entry `@kiorly/platform/accounting-period` (`src/accounting-period/**`), unit U9 of the Accounting Period Engine (design `ACCOUNTING_PERIOD_ENGINE_DESIGN.md`, decision D-FIN-PERIOD-CLOSE-1): the Pay and Marketplace adapter over the pure rules of `@kiorly/engines` 1.1.0 (engines pin stays at main's 1.2.0, `f7266dcc`, which contains 1.1.0). Period lifecycle (seven states, maker-checker, `expectedVersion`, idempotent replay), readiness facts computed from stored Pay ledger data (fail closed), frozen closed figures with a fingerprint, reopen workflow (request, approval with fresh MFA, scoped window, forced review, RECLOSED), correction planning, consolidation read model, a hash-chained audit row per decision, per-ledger advisory lock that can join the caller's transaction, and the closed-period guard (`PayPeriodGuard`, modes OFF, SHADOW, ENFORCE; SHADOW is the default and no tenant is set to ENFORCE here). Ports: `PayPeriodStore` (in-memory and PostgreSQL implementations), `PayLedgerReader` (read-only SQL), `SettlementReader`. Tables are a PROPOSAL (`docs/accounting-period/pay-period-tables.proposal.sql`) for the Pay schema owner; this package changes no Pay schema, no `pay-ledger.ts`, no `pay-reconcile.ts`, no recovery or holds code. Country values stay empty and unvalidated; nothing here is a statutory function (internal management report). New jest project `period-db` (`npm run test:period-db`, `PERIOD_TEST_ADMIN_URL`).
+
 ## 0.24.0 (minor, additive; generic country policy store and Pay registry adapter on policy-governance core 1.2.0, CP-U3, W501 and W518)
 - New `src/country-policy/**`: a generic, versioned country policy store (service, port, PostgreSQL store, testkit) over the `@kiorly/engines` policy-governance core 1.2.0, plus the Pay registry adapter `src/pay/policy/pay-policy-port.ts`. Evaluation uses `core.evaluate` (per-key shadowing, equally specific suspended sets block, `VERSION_SUSPENDED`, `VALIDATION_RECORD_MISSING`); the earlier local `evaluateGuarded` is removed.
 - New store action `closeWindow` (approver, fresh MFA, ticket, reason; RBAC action `policy.close`, hosts must map it): ends a version's window earlier; rollback hands over through the core `windowEnd`.
