@@ -25,7 +25,8 @@ import {
   type ProductBillingKind,
 } from './product-billing-projection.client';
 import type { BillingSnapshotCompleteness, PartnerUnavailableSlot } from './partner-read-contracts';
-import { ActivityPolicyService } from './activity-policy.service';
+import { ACTIVITY_POLICY_PORT, type ActivityPolicyPort } from './activity-policy.port';
+import { proposedDefaultPolicyPayload, validateThresholds } from './activity-policy';
 import {
   DEFAULT_PROV_ACTIVITY_THRESHOLDS,
   ORG_REF_RE,
@@ -123,7 +124,7 @@ export class ControlCenterProvider360Service {
     private readonly cs: ControlCenterCustomerSuccessService,
     @Inject(ACTIVITY_SIGNAL_PORT) private readonly activitySignals: ActivitySignalPort,
     private readonly partners: ProductPartnerReadClient,
-    private readonly activityPolicies: ActivityPolicyService,
+    @Optional() @Inject(ACTIVITY_POLICY_PORT) private readonly activityPolicies: ActivityPolicyPort | undefined,
     @Optional() @Inject(PROVIDER_ACQUISITION_READ) private readonly acquisitionCrm?: ProviderAcquisitionReadPort,
     @Optional() private readonly migrationHub?: MigrationHubClient,
   ) {}
@@ -371,6 +372,13 @@ export class ControlCenterProvider360Service {
   }
 
   private async activityThresholdsFor(f: Pick<CsOrgFacts, 'market' | 'product'>): Promise<ProvActivityThresholds> {
+    if (!this.activityPolicies) {
+      // W433: no port provided (the marketplace activity-policy module is not part of this deployment) = no ACTIVE version = the proposed default, as before.
+      const d = proposedDefaultPolicyPayload((f.product ?? 'ALL').toUpperCase());
+      const t = validateThresholds(d.thresholds);
+      const th = 'error' in t ? d.thresholds : t;
+      return { activeDays: th.activeDays, atRiskDays: th.atRiskDays, inactiveDays: th.inactiveDays };
+    }
     const policy = await this.activityPolicies.effectivePolicy(f.market, f.product ?? 'ALL');
     return {
       activeDays: policy.thresholds.activeDays,

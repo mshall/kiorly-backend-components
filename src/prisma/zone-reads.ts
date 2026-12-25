@@ -44,6 +44,7 @@ export interface ZoneReadCatalogue {
   SponsoredPromotionProjection: ZoneReader<'sponsoredPromotionProjection'>;
   SeoQualityReport: ZoneReader<'seoQualityReport'>;
   GrowthConfigVersion: ZoneReader<'growthConfigVersion'>;
+  GrowthActivityPolicyVersion: ZoneReader<'growthActivityPolicyVersion'>;
   MarketOnboardingPlan: ZoneReader<'marketOnboardingPlan'>;
   CustomerSuccessAccount: ZoneReader<'customerSuccessAccount'>;
   RewardLedgerEntry: ZoneReader<'rewardLedgerEntry'>;
