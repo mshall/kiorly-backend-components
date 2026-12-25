@@ -2,6 +2,10 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.13.1 (patch, additive; the three app kill switches are defined by the platform, W404)
+- `kuxf.deep_links`, `kuxf.barcode`, `kuxf.offline` are now catalogue entries of the platform itself (product `all`, class Module, default ON, no lock, no gate; same text as contracts 2.7.0, 2.9.0, 2.13.0), so a consumer whose installed `@kiorly/contracts` predates 2.6.0 (the marketplace pins 2.0.0) serves them in `GET /flags/effective` without taking a contracts bump. A consumer with newer contracts is unchanged: the contracts-derived block skips a key already defined here. `flags-effective.kuxf.unit.spec.ts` pins both facts (contracts catalogue mocked without `kuxf.*`, and parity with the real contracts definition).
+- Compatibility: nothing existing changes. No flag value, gate or schema change.
+
 ## 0.13.0 (minor, additive; kuxf kill switches in the public effective-flags answer, W404)
 - `GET /flags/effective` (control plane, public) now also serves the KUXF kill switches (`kuxf.*`: product `all`, class Module, default ON, no launch lock, no gate; contracts 2.6.0 onwards). Before, the Kiorly-own filter dropped them (they are not product `kiorly`), so the apps' switches (`kuxf.deep_links`, `kuxf.barcode`, `kuxf.offline` read by the staff and patient apps) could not be operated from the Control Center. New export `KUXF_KILL_SWITCH_FLAGS` (derived from the catalogue; a launch-locked or gated key is never included). `KIORLY_OWN_FLAGS` is unchanged, so the flag-OFF contract tests and every existing answer key keep their values.
 - The dev pin of `@kiorly/contracts` in `libs.lock.json` moves 2.0.0 to 2.15.0 (CHANGELOG range 2.1.0 to 2.15.0 is additive: read contracts and new flag keys; the whole unit suite is unchanged). A consumer's catalogue still comes from the contracts version it installs: it must install 2.6.0 or later to serve the keys.
