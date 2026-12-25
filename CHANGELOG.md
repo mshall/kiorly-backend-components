@@ -2,6 +2,10 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.17.3 (patch; backport of the W517 care-hub kill switch onto the 0.17 line, cut by W526)
+- New catalogue flag `kiorly.care_hub_vertical_read_owner` (product `kiorly`, class Module, scopes global and market, default ON, no launch lock, no gate): the marketplace care-hub calendar reads the provider-owned vertical booking table only through `ZoneReads.of('VerticalBooking')`; OFF = the owner is not called and the calendar says care visits are missing (typed `incomplete`), it never falls back to a local table read.
+- Compatibility: nothing existing changes. No flag value, gate or schema change. Same entry and spec as mainline 0.21.0 (`7232d09f`). Why a backport: the marketplace stays on the 0.17 line (see 0.17.2) because mainline 0.19.0 adds a `provider-availability` module without a `-public` facade.
+
 ## 0.17.2 (patch; backport of W473 onto the 0.17 line, cut by W469: subject-period renewal dedupe R074 and per-mode daily reconciliation R078)
 
 - Pay product API `POST /kiorly-pay/v1/payment-intents`: optional `subject.period` (for example `2027-01`). With it there is ONE live payment per (product, organisation, subject, period) whatever the Idempotency-Key: a second renewal resolves to the first payment. No schema change.
