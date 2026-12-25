@@ -1,6 +1,6 @@
 // Wallet pass vocabulary used by the issuance core. It mirrors `@kiorly/contracts` 2.23.0 `wallet-issuance` (states, template ids, provider ids, error codes, transition table).
 // The module stays a leaf (node:crypto only) so it does not depend on the contracts pin of the consuming service; `wallet-issuance.vocabulary.unit.spec.ts` asserts equality with
-// the installed contracts whenever that pin is 2.23.0 or newer, so the two copies cannot drift unnoticed.
+// the installed contracts (this repository pins contracts 2.25.0 or newer), so the two copies cannot drift unnoticed.
 
 export const WALLET_PASS_STATES = ['DRAFTED', 'AUTHORIZED', 'SIGNED', 'DISTRIBUTED', 'INSTALL_REPORTED', 'ACTIVE', 'UPDATED', 'EXPIRED', 'REVOKED', 'REPLACED', 'FAILED'] as const;
 export type WalletPassState = (typeof WALLET_PASS_STATES)[number];

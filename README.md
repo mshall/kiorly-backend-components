@@ -31,4 +31,4 @@ Since 0.11.0: `@kiorly/platform/share-token`, the secure-sharing token capabilit
 
 Since 0.12.0: `@kiorly/platform/sync-contract`, the server half of the offline sync contract (`docs/SYNC_CONTRACT.md`).
 
-Since 0.18.0: `@kiorly/platform/wallet-issuance`, the wallet pass issuance core with a fake adapter only (`docs/WALLET_ISSUANCE.md`).
+Since 0.20.0: `@kiorly/platform/wallet-issuance`, the wallet pass issuance core with a fake adapter only (`docs/WALLET_ISSUANCE.md`).

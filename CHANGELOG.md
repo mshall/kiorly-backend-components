@@ -2,11 +2,18 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
-## 0.18.0 (minor, additive; wallet pass issuance core with a FAKE adapter only, W494, WN-02)
+## 0.20.0 (minor, additive; wallet pass issuance core with a FAKE adapter only, W494, WN-02)
 - New entry `@kiorly/platform/wallet-issuance` (leaf module, `node:crypto` only; `src/wallet-issuance/`, group `wallet-issuance`, doc `docs/WALLET_ISSUANCE.md`): template registry with immutable versions and a closed field schema, the pass lifecycle service driven by the contracts 2.23.0 transition table (create, authorize, sign, single-use distribution, install report, activate, update, expire, revoke, replace), opaque revocable `kq2_` references (a Passport handle is admitted only for `passport_ref`), the authoritative revocation list (written in the same commit as the state change, before any provider void), anti-replay distribution tokens (keyed hash at rest, bound to tenant, subject and device class), idempotency keys, rate-limit and tenant-cap hooks, kill-switch semantics (global and per provider stop issuance and updates only; revoke, the list, point-of-use checks and expiry never stop), the in-app code fallback, the `IssuerAdapter` port with explicit UNSUPPORTED results, an adapter conformance checker, a FAKE in-memory adapter and a reference in-memory store.
 - Audit and events: every state change is ONE `WalletStore.commit` (pass compare-and-set, token, revocation entry, contract outbox events `WalletPassStateChanged` and `WalletPassRevoked`, audit rows); denials go to a best-effort `AuditSink`. Nothing carries a name, a subject handle, a field value, a token, an artifact or provider text.
-- Status: BUILT and FIXTURE_TESTED only. No issuer, no signing key, no certificate, no network, no real pass; production support claims stay forbidden (evidence ladder, design section 11). The vocabulary mirrors contracts 2.23.0 locally (this repository still pins contracts 2.15.0); a drift test compares it with the installed contracts once the pin is 2.23.0 or newer.
+- Status: BUILT and FIXTURE_TESTED only. No issuer, no signing key, no certificate, no network, no real pass; production support claims stay forbidden (evidence ladder, design section 11). The vocabulary mirrors contracts 2.23.0 locally (the module stays a leaf); a drift test compares it with the installed `@kiorly/contracts` whenever it exports the wallet vocabulary (the pin is 2.25.0).
 - Compatibility: nothing existing changes; no schema, route or flag change (the flags `kuxf.wallet`, `kuxf.wallet_apple|google|huawei` are read through `isEnabled` and `isProviderEnabled`). Rollback: delete the `./wallet-issuance` export, `src/entry/wallet-issuance.ts`, the group and `src/wallet-issuance/` (no consumer yet).
+
+## 0.19.0 (minor, additive; D-AR Provider Market Availability evaluator, AH-C3 slice 2 U2)
+
+- `src/provider-availability/**`: pure deterministic evaluator `evaluateProviderAvailability(snapshot, context, facts)` (restrictive dimensions win at every level; enablement most-specific-wins, a less-specific DENY holds except in RESTRICTED_PILOT/INTERNAL_TESTING; REQUIRE facts for compliance/licence/capability/supply/commercial; Marketplace modes answer only `ELIGIBLE_PENDING_MARKETPLACE_AUTHORIZATION`; unknown snapshot => UNKNOWN_FAIL_CLOSED) and signed projection helpers (anti-rollback setVersion, FRESH/STALE/EXPIRED/COLD state, emergency epoch).
+- New public entry `@kiorly/platform/provider-availability/provider-availability-public` (src/entry/provider-availability-public.ts).
+- Pin: contracts 2.25.0 (81deb464); tests: 11 new unit cases; full unit suite 258 suites / 2602 tests.
+- No Marketplace import, no I/O on the decision path.
 
 ## 0.17.1 (patch; outbox relay claims only the types it can handle, W478)
 

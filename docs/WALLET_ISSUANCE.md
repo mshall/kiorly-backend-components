@@ -1,4 +1,4 @@
-# Wallet pass issuance core (`@kiorly/platform/wallet-issuance`, 0.18.0, KUXF-WALLET-SIGN-1, WN-02)
+# Wallet pass issuance core (`@kiorly/platform/wallet-issuance`, 0.20.0, KUXF-WALLET-SIGN-1, WN-02)
 
 Server half of wallet passes. Design: Clinic `_docs/kuxf/WALLET_AND_NATIVE_PLATFORM_DESIGN.md` (sections 3 to 9, 13). Vocabulary: `@kiorly/contracts` 2.23.0. Status: BUILT and FIXTURE_TESTED against the in-memory store and the FAKE adapter. No issuer, no signing key, no certificate, no network, no real pass. A production support claim for any platform, type or region is forbidden until the evidence ladder (design section 11) says otherwise.
 
