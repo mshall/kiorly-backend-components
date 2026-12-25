@@ -8,6 +8,7 @@ import { classifyFailure, inboxBackoffMs } from './failure-class';
 import { PSP_EVENT_TYPES } from '../common/providers/vendors/psp-event';
 import type { PspWebhookEvent } from './psp-types';
 import { PayService } from './pay.service';
+import { scrubCardSecrets, scrubRawBody } from './card-secret-scrub';
 
 /** After this many failed processing attempts an event is DEAD: a financial exception that waits for an ops decision (replay with a reason). */
 export const INBOX_MAX_ATTEMPTS = 8;
@@ -42,7 +43,7 @@ export class PayWebhookInboxService implements OnModuleInit, OnModuleDestroy {
     const known = PSP_EVENT_TYPES.includes(ev.type);
     const id = newId('pwi');
     try {
-      await this.prisma.payWebhookInbox.create({ data: { id, psp, eventId: String(ev.eventId).slice(0, 200), eventType: String(ev.type ?? 'unknown').slice(0, 80), paymentRef: ev.paymentId ?? ev.pspRef ?? null, state: known ? 'RECEIVED' : 'IGNORED', result: known ? null : 'UNKNOWN_EVENT_TYPE', eventEnc: encryptField(JSON.stringify(ev)), rawEnc: encryptField(rawBody), ...(known ? {} : { processedAt: new Date() }) } });
+      await this.prisma.payWebhookInbox.create({ data: { id, psp, eventId: String(ev.eventId).slice(0, 200), eventType: String(ev.type ?? 'unknown').slice(0, 80), paymentRef: ev.paymentId ?? ev.pspRef ?? null, state: known ? 'RECEIVED' : 'IGNORED', result: known ? null : 'UNKNOWN_EVENT_TYPE', eventEnc: encryptField(JSON.stringify(scrubCardSecrets(ev))), rawEnc: encryptField(scrubRawBody(rawBody)), ...(known ? {} : { processedAt: new Date() }) } });
     } catch (e) {
       if ((e as { code?: string }).code === 'P2002') return { status: 'DUPLICATE' };
       throw e;

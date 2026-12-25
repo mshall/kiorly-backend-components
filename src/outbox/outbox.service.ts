@@ -148,6 +148,15 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   async enqueue(client: Tx | PrismaService, e: EnqueueInput) {
+    if (e.dedupeKey) {
+      // ON CONFLICT DO NOTHING: a duplicate key must not raise inside the caller's transaction (Postgres aborts the whole transaction after a unique violation, even when the error is caught)
+      const made = await client.outboxEvent.createMany({
+        data: [{ type: e.type, aggregateType: e.aggregateType, aggregateId: e.aggregateId, target: e.target ?? 'INTERNAL', payload: e.payload as Prisma.InputJsonValue, dedupeKey: e.dedupeKey }],
+        skipDuplicates: true,
+      });
+      if (made.count === 0) return null; // already enqueued
+      return client.outboxEvent.findUnique({ where: { dedupeKey: e.dedupeKey } });
+    }
     try {
       return await client.outboxEvent.create({
         data: { type: e.type, aggregateType: e.aggregateType, aggregateId: e.aggregateId, target: e.target ?? 'INTERNAL', payload: e.payload as Prisma.InputJsonValue, dedupeKey: e.dedupeKey },
