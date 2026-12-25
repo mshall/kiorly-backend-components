@@ -37,6 +37,9 @@ export const PROVIDER_OWNED_DELEGATES = [
   // F-01 / D10 (W260): the partner registry is owned by the PROVIDER (onboarding outcome, credentials used at request time). It stays listed under the MARKETPLACE tokens below for ONE
   // transition release (expand, then contract) so a peer on an older pin keeps answering; nothing in this package reads it through the MARKETPLACE tokens any more.
   'partnerRegistration',
+  // D09 wave 6 P2 (W528): the vertical booking table is owned by the PROVIDER (care-hub and growth reads already go through ZoneReads.of('VerticalBooking')). Like partnerRegistration it
+  // stays listed under the MARKETPLACE tokens below for ONE transition release (expand, then contract) so a peer on an older pin keeps answering.
+  'verticalBooking',
 ] as const;
 /** Tables the MARKETPLACE zone owns (partner registration is listed for the transition only: its owner is the PROVIDER, see above; vertical bookings, vault shares, surgical and travel workspace, slugs, analytics); the growth module binds the token. */
 export const MARKETPLACE_OWNED_DELEGATES = [
