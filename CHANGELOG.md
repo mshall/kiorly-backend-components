@@ -2,6 +2,11 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.31.0 (minor, additive; provider availability tables declared PROVIDER-owned, AH-C2 F7, W540)
+
+- `src/model-databases.json`: `ProviderAvailabilityAudit`, `ProviderAvailabilityPolicy`, `ProviderAvailabilityPolicySet` are PROVIDER (they had no owner entry, so every ownership checker saw owner UNKNOWN). Additive entries for tables the Provider ledger already creates (migration 20271218900001); no schema, route, flag or behaviour change, no consumer changes unless it reads the model database map.
+- Test: `src/common/ports/provider-availability-owner.unit.spec.ts` (map says PROVIDER). FIXTURE_TESTED; nothing deployed.
+
 ## 0.30.0 (minor, additive; signed flag snapshot can restrict the local flag decision, mode `and`, AH-C2 F3, W540)
 
 - `KIORLY_FLAGS_SNAPSHOT_MODE=and` is now implemented (it was reserved and ran as shadow). `FlagsService` takes the existing optional `FLAG_DECISION_OVERLAY` and the effective decision becomes `local AND snapshot`: the verified signed snapshot can only RESTRICT, never enable. New eval reason `OFF_SNAPSHOT` (scope GLOBAL, FEATURE_DISABLED 403 as for any OFF flag).
