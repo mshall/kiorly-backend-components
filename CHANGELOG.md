@@ -2,6 +2,11 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.15.3 (patch, additive; Pay owner follow-ups R074 and R078 from the G01 S14 scenario replay, W473)
+- Pay product API `POST /kiorly-pay/v1/payment-intents`: optional `subject.period` (for example `2027-01`). With it there is ONE live payment per (product, organisation, subject, period) whatever the Idempotency-Key: a second renewal resolves to the first payment (same id), the same period with another amount or currency is refused 409 `SUBJECT_PERIOD_CONFLICT`, and a failed, voided or refunded payment lets the renewal be tried again. The check and the insert run under one advisory lock per subject-period (no extra unique index, so a late capture of an earlier payment can never fail on a constraint). Without `period` nothing changes (split tenders for one subject stay separate payments). No schema change: the payment's unique key carries the period (`<product>:<org>:period:<type>:<id>:<period>#<payment id>`); the client Idempotency-Key of a period request is not stored (a replay resolves through the period).
+- Daily PSP reconciliation (`reconcileDaily`) reconciles every payment mode, each payment against the report of its own mode (file mode); a sandbox payment never matches a live report line, a live payment is no longer hidden when the card gateway setting says sandbox, a payment without a mode keeps matching any report. `simulated` payments (synthetic provider) are counted in their own bucket and carry no provider report. The run stats gain `byMode`; `captured` counts every mode.
+- Compatibility: nothing existing changes; no ledger, refund, payout or state-machine change.
+
 ## 0.15.2 (patch; backport of 0.17.1 onto 0.15.1, cut by W433: outbox relay claims only the types it can handle, W478)
 
 - Defect (measured on TEST by W467): two services on ONE database (marketplace and provider on the shared `platform` database before the AH-C2 split) each ran a relay that polled EVERY `PENDING`/`FAILED` `OutboxEvent` row. A relay with no handler for a row's type threw `no handler registered`, incremented `attempts` and backed the row off; after 8 attempts (about 4 minutes) the row was `DEAD` before its owner's relay won a claim. All three fresh `analytics.event.recorded.v1` rows ended DEAD that way.
@@ -14,11 +19,6 @@ Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the 
 ## 0.15.1 (patch; backport of 0.16.1 onto 0.15.0: three Pay defects found by the G01 S14 scenario replay, W439; cut by W433 so the marketplace takes the Growth move without the 0.16 address port)
 
 ## 0.16.1 (patch; three Pay defects found by the G01 S14 scenario replay, W439)
-
-## 0.14.2 (patch, additive; Pay owner follow-ups R074 and R078 from the G01 S14 scenario replay, W473)
-- Pay product API `POST /kiorly-pay/v1/payment-intents`: optional `subject.period` (for example `2027-01`). With it there is ONE live payment per (product, organisation, subject, period) whatever the Idempotency-Key: a second renewal resolves to the first payment (same id), the same period with another amount or currency is refused 409 `SUBJECT_PERIOD_CONFLICT`, and a failed, voided or refunded payment lets the renewal be tried again. The check and the insert run under one advisory lock per subject-period (no extra unique index, so a late capture of an earlier payment can never fail on a constraint). Without `period` nothing changes (split tenders for one subject stay separate payments). No schema change: the payment's unique key carries the period (`<product>:<org>:period:<type>:<id>:<period>#<payment id>`); the client Idempotency-Key of a period request is not stored (a replay resolves through the period).
-- Daily PSP reconciliation (`reconcileDaily`) reconciles every payment mode, each payment against the report of its own mode (file mode); a sandbox payment never matches a live report line, a live payment is no longer hidden when the card gateway setting says sandbox, a payment without a mode keeps matching any report. `simulated` payments (synthetic provider) are counted in their own bucket and carry no provider report. The run stats gain `byMode`; `captured` counts every mode.
-- Compatibility: nothing existing changes; no ledger, refund, payout or state-machine change.
 
 ## 0.14.1 (patch; backport of 0.16.1: three Pay defects found by the G01 S14 scenario replay, W439)
 
