@@ -1,7 +1,7 @@
 # Publish the schema inputs of a consumer's own-schema derivation ONCE as an immutable GitHub Release asset (gate G02, AH-C2 schema derivation): the two Marketplace-owned files
 # `apps/api/prisma/schema.prisma` and `apps/api/boundaries/table-database-map.json` at the `moved.json` schemaSource commit, copied verbatim and recorded with their own SHA-256.
 # A consumer pins the tarball by SHA-256 in `artifacts.schemaSource` of its libs.lock.json and never contacts the Marketplace. THIS producer job reads those two blobs once per
-# release (the single Marketplace read, recorded in SOURCE.json). Free-only: public repository, standard runner, no secrets, no registry. See docs/SCHEMA_SOURCE_ARTIFACT.md.
+# release (the single Marketplace read, recorded in SOURCE.json). Free-only: public repository, standard runner, no registry; the only secret is KIORLY_IP_DENYLIST (IP exposure gate, required). See docs/SCHEMA_SOURCE_ARTIFACT.md.
 #   workflow_dispatch (run from main): source_ref = a commit on main whose `ci-required` check is green (blank = the dispatched commit), mode = build-only | release
 # The tag is schema-source-<first 12 hex of the schema commit>; an existing release or tag is never changed or deleted (the job stops).
 name: release-schema-source
@@ -96,6 +96,15 @@ jobs:
           tag="${tgz#kiorly-schema-source-}"; tag="schema-source-${tag%.tgz}"
           echo "tgz=$tgz" >> "$GITHUB_OUTPUT"; echo "tag=$tag" >> "$GITHUB_OUTPUT"
           { echo "### schema-source artifact"; echo '```'; cat "assets/$tgz.sha256"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Copy the tarball for the IP exposure gate
+        run: cp "assets/${{ steps.pack.outputs.tgz }}" ipgate-pack.tgz
+      - name: IP exposure gate on the tarball (required, fail closed)
+        uses: mshall/kiorly-ui-components/.github/actions/ip-exposure-gate@788dc639986447d50edff6e965cb3c0c8b459038
+        with:
+          denylist: ${{ secrets.KIORLY_IP_DENYLIST }}
+          require: 'true'
+          tracked: 'false'
+          tarballs: ipgate-pack.tgz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { name: schema-source-artifact, path: assets/, if-no-files-found: error, retention-days: 30 }
   publish:
