@@ -13,3 +13,7 @@ export type { FakeAdapterOptions, FakeIssuerAdapter } from './fake-adapter';
 export { createMemoryWalletStore } from './memory-store';
 export type { MemoryWalletStore } from './memory-store';
 export { adapterConformanceProblems } from './conformance';
+export { createAppleIssuerAdapter, createGoogleIssuerAdapter, createHuaweiIssuerAdapter, WALLET_PROVIDER_FLAG_KEYS, WALLET_CERTIFICATE_ALERT_DAYS, walletCertificateAlert } from './issuer-adapters';
+export type { WalletIssuerAdapterConfig, WalletIssuerSkeletonKind, WalletKmsSeam, WalletSkeletonSigningMethod, WalletCertificateAlertBand } from './issuer-adapters';
+export { WALLET_ADAPTER_LOCALES, WALLET_ADAPTER_MESSAGE_KEYS, WALLET_ADAPTER_MESSAGES, WALLET_ADAPTER_STRING_REVIEW_STATUS, walletAdapterMessage } from './adapter-messages';
+export type { WalletAdapterLocale, WalletAdapterMessageKey } from './adapter-messages';
