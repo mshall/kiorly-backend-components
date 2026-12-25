@@ -33,4 +33,5 @@ Since 0.12.0: `@kiorly/platform/sync-contract`, the server half of the offline s
 
 Since 0.22.0: `@kiorly/platform/pay/recovery/recovery-public`, the Kiorly Pay recovery and holds posting layer (`docs/PAY_RECOVERY_LEDGER.md`).
 
-Since 0.23.0: `@kiorly/platform/wallet-issuance`, the wallet pass issuance core with a fake adapter only (`docs/WALLET_ISSUANCE.md`).
+Since 0.24.0: the generic country policy store and its Pay registry adapter on policy-governance core 1.2.0 (`src/country-policy`, `src/pay/policy`).
+Since 0.26.0: `@kiorly/platform/wallet-issuance`, the wallet pass issuance core with a fake adapter only (`docs/WALLET_ISSUANCE.md`).

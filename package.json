@@ -1,6 +1,6 @@
 {
   "name": "@kiorly/platform",
-  "version": "0.23.0",
+  "version": "0.26.0",
   "description": "Kiorly shared platform layer for the Nest services (marketplace, provider, platform): common kernel, Prisma service, auth, control plane, outbox, markets, service ports, Pay, commissions, messaging, identity. Built and consumed by pinned commit; one copy per service.",
   "license": "UNLICENSED",
   "private": true,
@@ -96,6 +96,7 @@
     "test:unit": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects unit",
     "test:s3-server": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects s3-server --runInBand",
     "test:pay-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects pay-db --runInBand",
+    "test:country-policy-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects country-policy-db --runInBand",
     "test:outbox-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects outbox-db --runInBand",
     "pack:vendor": "node tools/pack-vendor.mjs",
     "pack:slim": "node tools/pack-slim.mjs",

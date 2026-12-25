@@ -50,8 +50,8 @@
     },
     "engines": {
       "repo": "https://github.com/mshall/kiorly-workspace.git",
-      "ref": "f6afd865f24811beb7a2e41fc107cf5bcb0e7a40",
-      "version": "1.0.0",
+      "ref": "f7266dccdd0258dcab53f2a28a4fbc59bc78d1a9",
+      "version": "1.2.0",
       "dir": "@engines",
       "paths": [
         "platform/engines",
