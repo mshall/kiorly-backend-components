@@ -2,6 +2,13 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.16.1 (patch; three Pay defects found by the G01 S14 scenario replay, W439)
+
+- Outbox: `OutboxService.enqueue` with a `dedupeKey` is now `INSERT ... ON CONFLICT DO NOTHING` (createMany with skipDuplicates) and answers `null` for an already-enqueued key. Before, the unique violation was caught in JavaScript but had already aborted the caller's Postgres transaction, so every later statement in it failed: a second partial refund settling with the same refunded total as the first rolled its whole settle back after the PSP had refunded (the refund then retried until dead). Callers ignore the return value; no signature change.
+- Pay capture: a signed capture event for a payment left UNKNOWN (the provider debited but the answer was lost) is now booked (status UNKNOWN is claimable) and the UNKNOWN attempt is settled `SUCCEEDED` / `resolvedBy WEBHOOK`. Before, the webhook was acknowledged CAPTURED while nothing was booked until the inquiry job found the same fact.
+- Card secrets never reach storage: new `pay/card-secret-scrub` removes the full card number, security code, track data and PIN (by key name, and any Luhn-valid 13-19 digit string by value) from what is kept of a PSP event: `WebhookReceipt.payload` and `PayWebhookInbox.eventEnc` / `rawEnc`. Brand, last4, expiry, fingerprint and 3-D Secure result are kept. Replay conflict detection compares the scrubbed forms.
+- Compatibility: no schema or route change. Unit: card-secret-scrub spec added.
+
 ## 0.16.0 (minor, additive; provider access port for BookingVisitAddress — R4 fix, DeepSeek)
 
 - `PROVIDER_OWNED_ACCESS_OPS.bookingVisitAddress` adds `['findUnique', 'updateMany', 'upsert']` (owner PROVIDER, same `PROVIDER_OWNED_ACCESS` token `patientAddress` already uses). The access catalogue (`ACCESS_OPS`) and the owner-side access handler are generic, so they pick the new table up with no code change.
