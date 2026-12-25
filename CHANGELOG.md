@@ -2,6 +2,10 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.21.0 (minor, additive; care-hub vertical read kill switch, D09 wave 6 step P1, W517) [version number is a placeholder: renumber to the next free minor at release]
+- New catalogue flag `kiorly.care_hub_vertical_read_owner` (product `kiorly`, class Module, scopes global and market, default ON, no launch lock, no gate): the marketplace care-hub calendar reads the provider-owned vertical booking table only through `ZoneReads.of('VerticalBooking')`; OFF = the owner is not called and the calendar says care visits are missing (typed `incomplete`), it never falls back to a local table read.
+- Compatibility: nothing existing changes. No flag value, gate or schema change.
+
 ## 0.19.0 (minor, additive; D-AR Provider Market Availability evaluator, AH-C3 slice 2 U2)
 
 - `src/provider-availability/**`: pure deterministic evaluator `evaluateProviderAvailability(snapshot, context, facts)` (restrictive dimensions win at every level; enablement most-specific-wins, a less-specific DENY holds except in RESTRICTED_PILOT/INTERNAL_TESTING; REQUIRE facts for compliance/licence/capability/supply/commercial; Marketplace modes answer only `ELIGIBLE_PENDING_MARKETPLACE_AUTHORIZATION`; unknown snapshot => UNKNOWN_FAIL_CLOSED) and signed projection helpers (anti-rollback setVersion, FRESH/STALE/EXPIRED/COLD state, emergency epoch).
