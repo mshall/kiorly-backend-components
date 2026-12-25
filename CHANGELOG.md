@@ -1,3 +1,9 @@
+## 0.16.0 (minor, additive; provider access port for BookingVisitAddress — R4 fix, DeepSeek)
+
+- `PROVIDER_OWNED_ACCESS_OPS.bookingVisitAddress` adds `['findUnique', 'updateMany', 'upsert']` (owner PROVIDER, same `PROVIDER_OWNED_ACCESS` token `patientAddress` already uses). The access catalogue (`ACCESS_OPS`) and the owner-side access handler are generic, so they pick the new table up with no code change.
+- `address/address.service.ts` now reads/writes `BookingVisitAddress` only through `providerAccess.bookingVisitAddress()` (the five direct `this.prisma.bookingVisitAddress` calls: the anonymizer wipe, `snapshot` upsert, `scheduleMask` and `maskExpired` updateMany, `forBooking` findUnique). R4: a SHARED package module no longer touches a PROVIDER-owned table directly.
+- maskExpired decision: the periodic sweep stays enabled in the shared service for every deployment that runs it; its updateMany is filtered (`maskAfter <= now AND maskedAt IS NULL`) and idempotent, so a second deployment's sweep is a harmless no-op. No provider-only gate added.
+- Compatibility: additive operations only; nothing existing changes. Unit: owner-access-r4 spec extended (257 suites / 2592 tests pass).
 # Changelog
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.

@@ -59,7 +59,7 @@ export class AddressService implements OnModuleInit, OnModuleDestroy {
     this.patients.registerAnonymizer('addresses', async (sub) => {
       const wiped = encryptField('{}');
       await this.providerAccess.patientAddress().updateMany({ where: { sub }, data: { addressEnc: wiped, deletedAt: new Date(), label: 'deleted' } });
-      await this.prisma.bookingVisitAddress.updateMany({ where: { sub }, data: { addressEnc: null, maskedAt: new Date() } });
+      await this.providerAccess.bookingVisitAddress().updateMany({ where: { sub }, data: { addressEnc: null, maskedAt: new Date() } });
     });
     if (cfg().jobsEnabled) {
       this.timer = setInterval(() => void this.maskExpired().catch((e) => this.log.warn(`address mask sweep failed: ${e.message}`)), 15 * 60_000);
@@ -174,22 +174,22 @@ export class AddressService implements OnModuleInit, OnModuleDestroy {
 
   /** Freeze the address a booking was made with (copy of the ciphertext). */
   async snapshot(bookingId: string, sub: string, a: PatientAddress) {
-    await this.prisma.bookingVisitAddress.upsert({ where: { bookingId }, create: { bookingId, sub, governorate: a.governorate, district: a.district, addressEnc: a.addressEnc }, update: {} });
+    await this.providerAccess.bookingVisitAddress().upsert({ where: { bookingId }, create: { bookingId, sub, governorate: a.governorate, district: a.district, addressEnc: a.addressEnc }, update: {} });
   }
 
   /** KXMHV10: the snapshot is hidden 24 h after the visit ended. Called when a home booking reaches a terminal state. */
   async scheduleMask(bookingId: string, endedAt = new Date()) {
-    await this.prisma.bookingVisitAddress.updateMany({ where: { bookingId, maskAfter: null }, data: { maskAfter: new Date(endedAt.getTime() + cfg().addressMaskHours * 3600_000) } });
+    await this.providerAccess.bookingVisitAddress().updateMany({ where: { bookingId, maskAfter: null }, data: { maskAfter: new Date(endedAt.getTime() + cfg().addressMaskHours * 3600_000) } });
   }
 
   async maskExpired(now = new Date()): Promise<number> {
-    const r = await this.prisma.bookingVisitAddress.updateMany({ where: { maskAfter: { lte: now }, maskedAt: null }, data: { addressEnc: null, maskedAt: now } });
+    const r = await this.providerAccess.bookingVisitAddress().updateMany({ where: { maskAfter: { lte: now }, maskedAt: null }, data: { addressEnc: null, maskedAt: now } });
     return r.count;
   }
 
   /** Booking view: the owner sees the full address until it is masked; after that, district only (also lazily, if the sweep has not run yet). */
   async forBooking(bookingId: string) {
-    const v = await this.prisma.bookingVisitAddress.findUnique({ where: { bookingId } });
+    const v = await this.providerAccess.bookingVisitAddress().findUnique({ where: { bookingId } });
     if (!v) return null;
     const expired = !!v.maskAfter && v.maskAfter <= new Date();
     const masked = !!v.maskedAt || expired || !v.addressEnc;

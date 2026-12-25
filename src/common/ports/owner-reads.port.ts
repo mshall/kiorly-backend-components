@@ -82,6 +82,7 @@ export const PROVIDER_OWNED_ACCESS_OPS = {
   registryAffiliation: ['findFirst', 'findMany', 'findUnique', 'update', 'updateMany'],
   professionalCalendarEntry: ['findMany'],
   patientAddress: ['count', 'create', 'findFirst', 'findMany', 'update', 'updateMany'],
+  bookingVisitAddress: ['findUnique', 'updateMany', 'upsert'],
   kiorlyPatientLink: ['create', 'delete', 'deleteMany', 'findMany', 'update', 'updateMany'],
   registryBranch: ['create', 'findFirst', 'findMany', 'findUnique', 'updateMany'],
   masterOrganization: ['create', 'findMany', 'findUnique', 'update'],
