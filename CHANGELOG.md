@@ -2,9 +2,14 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
-## 0.21.0 (minor, additive; care-hub vertical read kill switch, D09 wave 6 step P1, W517) [version number is a placeholder: renumber to the next free minor at release]
+## 0.21.0 (minor, additive; care-hub vertical read kill switch, D09 wave 6 step P1, W517)
 - New catalogue flag `kiorly.care_hub_vertical_read_owner` (product `kiorly`, class Module, scopes global and market, default ON, no launch lock, no gate): the marketplace care-hub calendar reads the provider-owned vertical booking table only through `ZoneReads.of('VerticalBooking')`; OFF = the owner is not called and the calendar says care visits are missing (typed `incomplete`), it never falls back to a local table read.
 - Compatibility: nothing existing changes. No flag value, gate or schema change.
+
+## 0.19.1 (patch, additive; Pay owner follow-ups R074 and R078 from the G01 S14 scenario replay, W473)
+- Pay product API `POST /kiorly-pay/v1/payment-intents`: optional `subject.period` (for example `2027-01`). With it there is ONE live payment per (product, organisation, subject, period) whatever the Idempotency-Key: a second renewal resolves to the first payment (same id), the same period with another amount or currency is refused 409 `SUBJECT_PERIOD_CONFLICT`, and a failed, voided or refunded payment lets the renewal be tried again. The check and the insert run under one advisory lock per subject-period (no unique index, so a late capture of an earlier payment can never fail on a constraint). Without `period` nothing changes (split tenders for one subject stay separate payments). The presented payment carries `subjectPeriod` when set. Needs the additive consumer column `PaymentIntent.subjectPeriod` (nullable TEXT) only for requests that carry a period.
+- Daily PSP reconciliation (`reconcileDaily`) reconciles every payment mode, each payment against the report of its own mode (file mode); a sandbox payment never matches a live report line, a live payment is no longer hidden when the card gateway setting says sandbox, a payment without a mode keeps matching any report. `simulated` payments (synthetic provider) are counted in their own bucket and carry no provider report. The run stats gain `byMode`; `captured` counts every mode.
+- Compatibility: nothing existing changes; no ledger, refund, payout or state-machine change.
 
 ## 0.19.0 (minor, additive; D-AR Provider Market Availability evaluator, AH-C3 slice 2 U2)
 
