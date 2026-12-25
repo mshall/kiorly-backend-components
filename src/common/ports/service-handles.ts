@@ -64,6 +64,8 @@ export const SVC = {
   reviewsPublic: Symbol('SVC_REVIEWS_PUBLIC'),
   /** The marketplace owns the analytics event rows: the provider liquidity dashboard reads event COUNTS (per name, care type and visit location) through this handle (contract analytics.event.v1), never the table. Events themselves travel as `analytics.event.recorded.v1`. */
   analyticsAggregate: Symbol('SVC_ANALYTICS_AGGREGATE'),
+  /** The marketplace owns the analytics event rows: the provider outbox relay delivers each `analytics.event.recorded.v1` row to this keyed command (contract analytics.event.v1, write half, W418). Idempotent by `eventKey`. */
+  analyticsRecorder: Symbol('SVC_ANALYTICS_RECORDER'),
 } as const;
 export type ServiceKey = keyof typeof SVC;
 
