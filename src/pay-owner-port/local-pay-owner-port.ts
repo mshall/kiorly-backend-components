@@ -20,7 +20,7 @@ export interface PayOwnerPayService {
   holdForReview(bookingId: string, reason: string): Promise<IntentRow | null>;
   releaseOrder(paymentId: string, o: { feeMinor: number }): Promise<unknown>;
   captureOnConfirmation(bookingId: string): Promise<'OFF' | 'NOTHING_TO_CAPTURE' | 'QUEUED'>;
-  runPayouts(now?: Date): Promise<{ period?: string; payouts: Array<{ payoutRef: string; clinicId: string; amountMinor: number; currency?: string; status?: string }> }>;
+  runPayouts(input?: { clinicId?: string; now?: Date } | Date): Promise<{ period?: string; payouts: Array<{ payoutRef: string; clinicId: string; amountMinor: number; currency?: string; status?: string }> }>;
   createPayLink(i: { token: string; clinicId: string; amountMinor: number; currency?: string; externalRef?: string; expiresAt?: Date }): Promise<{ token: string; clinicId: string; amountMinor: number; currency: string; status: string; expiresAt: Date }>;
 }
 export interface IntentRow {
@@ -111,7 +111,7 @@ export class LocalPayOwnerPort implements PayOwnerPort {
    */
   async requestPayout(c: PayOwnerPayoutRequestCommand): Promise<PayOwnerPayoutView> {
     assertPayOwnerCommand('requestPayout', c);
-    const out = await this.run(() => this.pay.runPayouts());
+    const out = await this.run(() => this.pay.runPayouts({ clinicId: c.tenantRef }));
     const rows = Array.isArray(out?.payouts) ? out.payouts : [];
     return { payouts: rows.filter((r) => r.clinicId === c.tenantRef && (!c.currency || !r.currency || r.currency === c.currency)).map((r) => ({ payoutRef: r.payoutRef, amountMinor: r.amountMinor, currency: r.currency ?? c.currency ?? 'EGP', status: r.status ?? 'REQUESTED' })) };
   }
