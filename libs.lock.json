@@ -18,8 +18,8 @@
     },
     "pay-contract": {
       "repo": "https://github.com/mshall/kiorly-pay-contract.git",
-      "ref": "0cb47be2bcd1c7aa600b17e6529ce16f6a9dc435",
-      "version": "2.1.0",
+      "ref": "d1537faa9ccb9b8a841b25d25b40bd3651b3c1cc",
+      "version": "2.3.0",
       "dir": ".",
       "install": [
         "npm",
@@ -50,8 +50,8 @@
     },
     "engines": {
       "repo": "https://github.com/mshall/kiorly-workspace.git",
-      "ref": "f6afd865f24811beb7a2e41fc107cf5bcb0e7a40",
-      "version": "1.0.0",
+      "ref": "f7266dccdd0258dcab53f2a28a4fbc59bc78d1a9",
+      "version": "1.2.0",
       "dir": "@engines",
       "paths": [
         "platform/engines",
