@@ -81,7 +81,22 @@
   "observability/correlation.ts",
   "observability/correlation.unit.spec.ts",
   "ops/activity-policy.port.ts",
-  "ops/ops-growth-public.ts"
+  "ops/ops-growth-public.ts",
+  "accounting-period/accounting-period-public.ts",
+  "accounting-period/accounting-period.period-db.spec.ts",
+  "accounting-period/accounting-period.testkit.testutil.ts",
+  "accounting-period/accounting-period.unit.spec.ts",
+  "accounting-period/chain.ts",
+  "accounting-period/consolidation.ts",
+  "accounting-period/facts.ts",
+  "accounting-period/figures.ts",
+  "accounting-period/guard.ts",
+  "accounting-period/memory-store.ts",
+  "accounting-period/pg-ledger-reader.ts",
+  "accounting-period/pg-store.ts",
+  "accounting-period/roles.ts",
+  "accounting-period/service.ts",
+  "accounting-period/types.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
