@@ -1,0 +1,210 @@
+import { ApiError } from '../common/errors';
+import { HttpPortTransport, PortRegistry } from '../service-ports/service-ports-public';
+import { PAY_OWNER_OPS, PAY_OWNER_PORT_NAME, payOwnerKey, payOwnerPortMode, safeKey, type PayOwnerPort } from '../common/ports/pay-owner-port';
+import { LocalPayOwnerPort, type IntentRow, type PayOwnerPayService, type RefundRow } from './local-pay-owner-port';
+import { PayOwnerPortHandlers } from './pay-owner-port-handlers';
+import { PayOwnerPortModule, assertPayOwnerPortConfig } from './pay-owner-port.module';
+import { DENIED_METHODS, ROUTED_METHODS, installPayOwnerRoute } from './pay-owner-route';
+import { RemotePayOwnerPort } from './remote-pay-owner-port';
+import { FixturePayOwner, startFixturePayOwnerServer } from './fixture-pay-owner';
+
+const SECRET = 'w544-test-pair-secret-0123456789abcdef-0123';
+const T = (tenantRef: string, key: string) => ({ product: 'provider', tenantRef, idempotencyKey: key });
+const code = async (p: Promise<unknown>) => p.then(() => 'OK', (e) => `${(e as { status?: number }).status} ${(e as { code?: string }).code}`);
+
+/** A fake PayService: records every call so a test can prove what the owner executed. */
+function fakePay() {
+  const calls: Array<[string, unknown[]]> = [];
+  const rows = new Map<string, IntentRow>();
+  const rec = <T>(n: string, v: T) => (...a: unknown[]) => { calls.push([n, a]); return Promise.resolve(v); };
+  const pay: PayOwnerPayService = {
+    createDepositIntent: async (i) => { calls.push(['createDepositIntent', [i]]); const r: IntentRow = { id: 'pay_1', bookingId: i.bookingId, clinicId: i.clinicId, sub: i.sub, status: 'CREATED', amountMinor: i.amountMinor, currency: i.currency }; rows.set(r.id, r); return r; },
+    createOrderIntent: async (i) => { calls.push(['createOrderIntent', [i]]); const r: IntentRow = { id: 'pay_2', orderRef: i.orderRef, clinicId: i.partnerId, sub: i.sub, status: 'CREATED', amountMinor: i.amountMinor, currency: i.currency, purpose: i.purpose }; rows.set(r.id, r); return r; },
+    getIntent: async (id) => { const r = rows.get(id); if (!r) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found'); return r; },
+    intentForBooking: async (b) => [...rows.values()].find((r) => r.bookingId === b) ?? null,
+    refund: async (id, o) => { calls.push(['refund', [id, o]]); return { id: 'rf_1', paymentId: id, amountMinor: o.amountMinor ?? 100, status: 'SUCCEEDED' } as RefundRow; },
+    refundOrder: async (id, reason) => { calls.push(['refundOrder', [id, reason]]); return { id: 'rf_2', paymentId: id, amountMinor: 100, status: 'SUCCEEDED' } as RefundRow; },
+    refundForBooking: async (b, reason, o) => { calls.push(['refundForBooking', [b, reason, o]]); return { id: 'rf_3', paymentId: 'pay_1', amountMinor: 100, status: 'SUCCEEDED' } as RefundRow; },
+    releaseForBooking: rec('releaseForBooking', 'COMPLETED') as never, releaseOrder: rec('releaseOrder', 'RELEASED') as never, holdForReview: async (b, r) => { calls.push(['holdForReview', [b, r]]); return rows.get('pay_1') ?? null; },
+    captureOnConfirmation: async (b) => { calls.push(['captureOnConfirmation', [b]]); return 'QUEUED'; },
+    runPayouts: async () => ({ payouts: [{ payoutRef: 'po_a', clinicId: 'clinic_a', amountMinor: 900 }, { payoutRef: 'po_b', clinicId: 'clinic_b', amountMinor: 700 }] }),
+    createPayLink: async (i) => ({ token: i.token, clinicId: i.clinicId, amountMinor: i.amountMinor, currency: i.currency ?? 'EGP', status: 'OPEN', expiresAt: new Date(0) }),
+  };
+  return { pay, calls, rows };
+}
+
+describe('LocalPayOwnerPort (the owner side, today\'s behaviour behind the port)', () => {
+  it('delegates deposits and orders to PayService with the tenant as clinic or partner', async () => {
+    const { pay, calls } = fakePay(); const p = LocalPayOwnerPort.over(pay);
+    const d = await p.createIntent({ ...T('clinic_a', 'deposit:bk_1'), kind: 'DEPOSIT', reference: 'bk_1', sub: 's', amountMinor: 1000, currency: 'EGP', rewardMinor: 100 });
+    expect(d).toMatchObject({ paymentId: 'pay_1', tenantRef: 'clinic_a', bookingId: 'bk_1' });
+    expect(calls[0]).toEqual(['createDepositIntent', [{ bookingId: 'bk_1', sub: 's', clinicId: 'clinic_a', amountMinor: 1000, currency: 'EGP', rewardMinor: 100 }]]);
+    await p.createIntent({ ...T('ph:p1', 'order-intent:PHARMACY:o1'), kind: 'ORDER', reference: 'o1', purpose: 'PHARMACY', sub: 's', amountMinor: 500, currency: 'EGP' });
+    expect(calls[1]).toEqual(['createOrderIntent', [{ orderRef: 'o1', purpose: 'PHARMACY', sub: 's', partnerId: 'ph:p1', amountMinor: 500, currency: 'EGP' }]]);
+  });
+  it('another tenant\'s booking is a conflict on create and a 404 on every read or command; PayService is not called', async () => {
+    const { pay, calls } = fakePay(); const p = LocalPayOwnerPort.over(pay);
+    await p.createIntent({ ...T('clinic_a', 'deposit:bk_1'), kind: 'DEPOSIT', reference: 'bk_1', sub: 's', amountMinor: 1000, currency: 'EGP' }); calls.length = 0;
+    expect(await code(p.createIntent({ ...T('clinic_b', 'deposit:bk_1:b'), kind: 'DEPOSIT', reference: 'bk_1', sub: 's', amountMinor: 1000, currency: 'EGP' }))).toBe('409 PAY_OWNER_TENANT_CONFLICT');
+    expect(await code(p.refund({ ...T('clinic_b', 'refund:bk_1:x1x1'), bookingId: 'bk_1', reason: 'X' }))).toBe('404 PAY_OWNER_NOT_FOUND');
+    expect(await code(p.refund({ ...T('clinic_b', 'refund:bk_1:x2x2'), paymentId: 'pay_1', reason: 'X', amountMinor: 10 }))).toBe('404 PAY_OWNER_NOT_FOUND');
+    expect(await code(p.release({ ...T('clinic_b', 'release:bk_1:C1'), bookingId: 'bk_1', kind: 'COMPLETED' }))).toBe('404 PAY_OWNER_NOT_FOUND');
+    expect((await p.capture({ ...T('clinic_b', 'capture:bk_1:c'), bookingId: 'bk_1' })).outcome).toBe('NOTHING_TO_CAPTURE');
+    expect((await p.hold({ ...T('clinic_b', 'hold:bk_1:rr'), bookingId: 'bk_1', reason: 'r' })).outcome).toBe('NOTHING_TO_HOLD');
+    expect(await p.getIntent({ product: 'provider', tenantRef: 'clinic_b', paymentId: 'pay_1' })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+  it('picks the right PayService method: booking refund, amount refund (with the port key), order refund; releases; capture; hold', async () => {
+    const { pay, calls } = fakePay(); const p = LocalPayOwnerPort.over(pay);
+    await p.createIntent({ ...T('clinic_a', 'deposit:bk_1'), kind: 'DEPOSIT', reference: 'bk_1', sub: 's', amountMinor: 1000, currency: 'EGP' }); calls.length = 0;
+    await p.refund({ ...T('clinic_a', 'refund:bk_1:CANCEL'), bookingId: 'bk_1', reason: 'CANCEL', destination: 'CREDIT', source: 'PATIENT_CANCEL' });
+    await p.refund({ ...T('clinic_a', 'refund-payment:p:r:50'), paymentId: 'pay_1', reason: 'PART', amountMinor: 50 });
+    await p.refund({ ...T('clinic_a', 'refund-order:pay_1:REJECTED'), paymentId: 'pay_1', reason: 'REJECTED' });
+    await p.release({ ...T('clinic_a', 'release:bk_1:COMPLETED'), bookingId: 'bk_1', kind: 'COMPLETED' });
+    await p.release({ ...T('clinic_a', 'release-order:pay_1:90'), paymentId: 'pay_1', kind: 'COMPLETED', feeMinor: 90 });
+    await p.capture({ ...T('clinic_a', 'capture:bk_1'), bookingId: 'bk_1' }); await p.hold({ ...T('clinic_a', 'hold:bk_1:UNSAFE'), bookingId: 'bk_1', reason: 'UNSAFE' });
+    expect(calls.map((c) => c[0])).toEqual(['refundForBooking', 'refund', 'refundOrder', 'releaseForBooking', 'releaseOrder', 'captureOnConfirmation', 'holdForReview']);
+    expect(calls[0][1]).toEqual(['bk_1', 'CANCEL', { destination: 'CREDIT', source: 'PATIENT_CANCEL' }]);
+    expect(calls[1][1]).toEqual(['pay_1', { reason: 'PART', idempotencyKey: 'refund-payment:p:r:50', amountMinor: 50 }]);
+  });
+  it('a payout request answers only the calling tenant\'s payouts', async () => {
+    const p = LocalPayOwnerPort.over(fakePay().pay);
+    expect((await p.requestPayout({ ...T('clinic_a', 'payout-request:a:ANY:d1') })).payouts).toEqual([{ payoutRef: 'po_a', amountMinor: 900, currency: 'EGP', status: 'REQUESTED' }]);
+  });
+  it('a PayService 4xx crosses as the same status and code (the owner\'s own answer)', async () => {
+    const { pay } = fakePay(); pay.refund = async () => { throw new ApiError(409, 'REFUND_EXCEEDS', 'too much'); };
+    const p = LocalPayOwnerPort.over(pay);
+    await p.createIntent({ ...T('clinic_a', 'deposit:bk_1'), kind: 'DEPOSIT', reference: 'bk_1', sub: 's', amountMinor: 1000, currency: 'EGP' });
+    expect(await code(p.refund({ ...T('clinic_a', 'refund-payment:p:z:9'), paymentId: 'pay_1', reason: 'Z', amountMinor: 9 }))).toBe('409 REFUND_EXCEEDS');
+  });
+});
+
+describe('owner-side handlers (the served port)', () => {
+  it('registers every operation of the port and runs the command through the owner', async () => {
+    const registry = new PortRegistry(); const owner = new FixturePayOwner();
+    new PayOwnerPortHandlers(registry, owner).onModuleInit();
+    expect(registry.wired()).toEqual(Object.keys(PAY_OWNER_OPS).map((o) => `${PAY_OWNER_PORT_NAME}.${o}`).sort());
+    const v = await registry.get(PAY_OWNER_PORT_NAME, 'createIntent')({ ...T('clinic_a', 'deposit:bk_1'), kind: 'DEPOSIT', reference: 'bk_1', sub: 's', amountMinor: 1000, currency: 'EGP' }, { port: PAY_OWNER_PORT_NAME, op: 'createIntent', idempotencyKey: 'deposit:bk_1', remote: true });
+    expect((v as { status: string }).status).toBe('CREATED');
+  });
+  it('refuses to serve when this service does not own the ledger (REMOTE port or none)', async () => {
+    const remote = new RemotePayOwnerPort(new HttpPortTransport({ env: {} }));
+    const h = new PayOwnerPortHandlers(undefined, remote).handler('createIntent');
+    await expect(h({ ...T('clinic_a', 'deposit:bk_1'), kind: 'DEPOSIT', reference: 'bk_1', sub: 's', amountMinor: 1000, currency: 'EGP' }, { port: PAY_OWNER_PORT_NAME, op: 'createIntent', idempotencyKey: 'deposit:bk_1', remote: true })).rejects.toMatchObject({ status: 503, code: 'PAY_OWNER_NOT_LOCAL' });
+    await expect(new PayOwnerPortHandlers().handler('getIntent')({}, { port: PAY_OWNER_PORT_NAME, op: 'getIntent', remote: true })).rejects.toMatchObject({ status: 503 });
+  });
+});
+
+describe('mode and configuration (default OFF-safe)', () => {
+  it('PAY_OWNER_PORT_REMOTE: unset or false is LOCAL, true is REMOTE, anything else is a start-up error', () => {
+    expect(payOwnerPortMode({})).toBe('LOCAL'); expect(payOwnerPortMode({ PAY_OWNER_PORT_REMOTE: 'false' })).toBe('LOCAL'); expect(payOwnerPortMode({ PAY_OWNER_PORT_REMOTE: ' TRUE ' })).toBe('REMOTE');
+    expect(() => payOwnerPortMode({ PAY_OWNER_PORT_REMOTE: 'yes' })).toThrow(/true or false/);
+  });
+  it('REMOTE without the owner URL or the pair secret refuses to boot and names only the missing settings', () => {
+    expect(assertPayOwnerPortConfig({})).toBe('LOCAL');
+    expect(() => assertPayOwnerPortConfig({ PAY_OWNER_PORT_REMOTE: 'true' })).toThrow(/SEPARATION_PEER_SHARED_URL.*SEPARATION_PORT_SECRET/s);
+    expect(() => assertPayOwnerPortConfig({ PAY_OWNER_PORT_REMOTE: 'true', SEPARATION_PEER_SHARED_URL: 'http://owner', SEPARATION_PORT_SECRET: 'short' })).toThrow(/SEPARATION_PORT_SECRET/);
+    expect(assertPayOwnerPortConfig({ PAY_OWNER_PORT_REMOTE: 'true', SEPARATION_PEER_SHARED_URL: 'http://owner', SEPARATION_PORT_SECRET: SECRET })).toBe('REMOTE');
+  });
+  it('the module in the default mode installs no route (behaviour unchanged) and REMOTE needs the route options', () => {
+    const local = PayOwnerPortModule.register({ env: {} });
+    expect(JSON.stringify((local.providers ?? []).map((x) => (typeof x === 'function' ? x.name : (x as { provide?: unknown }).provide?.toString())))).not.toMatch(/Installer/);
+    const env = { PAY_OWNER_PORT_REMOTE: 'true', SEPARATION_PEER_SHARED_URL: 'http://owner', SEPARATION_PORT_SECRET: SECRET };
+    expect(() => PayOwnerPortModule.register({ env })).toThrow(/route options/);
+    const remote = PayOwnerPortModule.register({ env, route: { product: 'provider', tenantOfBooking: async () => null, tenantOfPayment: async () => null } });
+    const viaFactory = PayOwnerPortModule.register({ env, route: { inject: ['X'], useFactory: () => ({ product: 'provider', tenantOfBooking: async () => null, tenantOfPayment: async () => null }) } });
+    expect(JSON.stringify(viaFactory.providers?.map((x) => Object.keys(x as object)))).toContain('useFactory');
+    expect(remote.providers?.map((x) => (typeof x === 'function' ? x.name : ''))).toContain('PayOwnerRouteInstaller');
+  });
+  it('safeKey keeps a free-text key part safe and unique', () => {
+    expect(safeKey('refund:bk_1:CANCEL')).toBe('refund:bk_1:CANCEL');
+    const a = payOwnerKey.refundOrder('pay_1', 'PAID AFTER ORDER CLOSED'), b = payOwnerKey.refundOrder('pay_1', 'PAID AFTER ORDER-CLOSED');
+    expect(a).toMatch(/^[A-Za-z0-9][A-Za-z0-9:_.\-@~]{7,119}$/); expect(a).not.toBe(b);
+    expect(payOwnerKey.refundOrder('p', 'x'.repeat(300)).length).toBeLessThanOrEqual(120);
+  });
+});
+
+describe('the route: PayService money writes go to the owner, never to this database', () => {
+  const setup = async () => {
+    const wire = await startFixturePayOwnerServer({ secret: SECRET });
+    const env = { SEPARATION_PEER_SHARED_URL: wire.url, SEPARATION_PORT_SECRET: SECRET, SEPARATION_PORT_CALLER: 'provider' };
+    const port: PayOwnerPort = new RemotePayOwnerPort(new HttpPortTransport({ env, retryBudget: false, random: () => 0, sleep: async () => undefined }));
+    const local: string[] = [];
+    const svc: Record<string, unknown> = {};
+    for (const n of [...ROUTED_METHODS, ...DENIED_METHODS, 'runPayouts', 'pollPending']) svc[n] = async () => { local.push(n); return 'LOCAL'; };
+    const tenants = { bookings: new Map([['bk_1', 'clinic_a']]), payments: new Map<string, string>() };
+    const inst = installPayOwnerRoute(svc, port, { product: 'provider', tenantOfBooking: async (b) => tenants.bookings.get(b), tenantOfPayment: async (p) => tenants.payments.get(p) });
+    return { wire, svc: svc as Record<string, (...a: any[]) => Promise<any>>, local, inst, tenants };
+  };
+
+  it('routes the deposit, refund, release, capture, hold and reads to the owner and executes NOTHING locally', async () => {
+    const { wire, svc, local, tenants } = await setup();
+    try {
+      const i = await svc.createDepositIntent({ bookingId: 'bk_1', sub: 's', clinicId: 'clinic_a', amountMinor: 10_000, currency: 'EGP' });
+      expect(i).toMatchObject({ bookingId: 'bk_1', clinicId: 'clinic_a', status: 'CREATED', amountMinor: 10_000, rewardMinor: 0 }); expect(typeof i.id).toBe('string');
+      expect((await svc.createDepositIntent({ bookingId: 'bk_1', sub: 's', clinicId: 'clinic_a', amountMinor: 10_000, currency: 'EGP' })).id).toBe(i.id); // a retry is the same payment
+      expect(wire.owner.intents.size).toBe(1);
+      wire.owner.simulateCapture(i.id); tenants.payments.set(i.id, 'clinic_a');
+      expect((await svc.intentForBooking('bk_1')).id).toBe(i.id); expect(await svc.intentForBooking('bk_unknown')).toBeNull(); expect((await svc.getIntent(i.id)).status).toBe('CAPTURED');
+      await expect(svc.getIntent('pay_other')).rejects.toMatchObject({ status: 404, code: 'PAYMENT_NOT_FOUND' });
+      const rf = await svc.refund(i.id, { reason: 'PART', amountMinor: 2_000, idempotencyKey: 'refund-partial:' + i.id });
+      expect(rf).toMatchObject({ amountMinor: 2_000, status: 'SUCCEEDED' });
+      expect(await svc.refundForBooking('bk_1', 'CANCELLED')).toMatchObject({ amountMinor: 8_000 });
+      expect(await svc.refundForBooking('bk_1', 'CANCELLED_AGAIN')).toBeNull(); // nothing left to refund: the same short answer PayService gives
+      expect(wire.owner.intents.get(i.id)).toMatchObject({ status: 'REFUNDED', refundedMinor: 10_000 });
+      expect(await svc.captureOnConfirmation('bk_1')).toBe('NOTHING_TO_CAPTURE');
+      expect(await svc.releaseForBooking('bk_1', 'COMPLETED')).toBeNull();
+      expect(await svc.holdForReview('bk_1', 'UNSAFE')).toBeNull();
+      expect(wire.owner.invariants()).toMatchObject({ balanced: true, trialBalanceZero: true, refundRowsMatch: true });
+      expect(local).toEqual([]); // not one routed method ran its original
+    } finally { await wire.close(); }
+  });
+  it('an order intent, an order refund and an order release go through the order tenant', async () => {
+    const { wire, svc, tenants, local } = await setup();
+    try {
+      const o = await svc.createOrderIntent({ orderRef: 'o1', purpose: 'LAB', sub: 's', partnerId: 'lab:l1', amountMinor: 4_000, currency: 'EGP' });
+      expect(o).toMatchObject({ orderRef: 'o1', clinicId: 'lab:l1', purpose: 'LAB' });
+      wire.owner.simulateCapture(o.id); tenants.payments.set(o.id, 'lab:l1');
+      expect(await svc.releaseOrder(o.id, { feeMinor: 400 })).toBe('RELEASED');
+      expect(await svc.refundOrder(o.id, 'LATE')).toBeNull();
+      expect(wire.owner.invariants()).toMatchObject({ balanced: true, trialBalanceZero: true });
+      expect(wire.owner.invariants().balances).toMatchObject({ 'PAYABLE:lab:l1': -3_600, KIORLY_FEE: -400 });
+      await expect(svc.createOrderIntent({ orderRef: 'o2', purpose: 'SURGICAL_FEE', sub: 's', partnerId: 'ra:x', amountMinor: 1, currency: 'EGP' })).rejects.toMatchObject({ status: 503, code: 'PAY_OWNER_ROUTE_NOT_AVAILABLE' });
+      expect(local).toEqual([]);
+    } finally { await wire.close(); }
+  });
+  it('a booking or payment this service cannot place is a 404, not a guess, and nothing is sent', async () => {
+    const { wire, svc } = await setup();
+    try {
+      await expect(svc.refundForBooking('bk_unknown', 'X')).rejects.toMatchObject({ status: 404, code: 'PAY_OWNER_NOT_FOUND' });
+      await expect(svc.refundOrder('pay_unknown', 'X')).rejects.toMatchObject({ status: 404, code: 'PAY_OWNER_NOT_FOUND' });
+      expect(wire.requests).toHaveLength(0);
+    } finally { await wire.close(); }
+  });
+  it('an owner that does not answer is a typed 503 ApiError that says retry with the same key; the key is stable across retries', async () => {
+    const { wire, svc } = await setup();
+    try {
+      wire.dropResponseAfterCommit.add('createIntent');
+      const e = await svc.createDepositIntent({ bookingId: 'bk_1', sub: 's', clinicId: 'clinic_a', amountMinor: 10_000, currency: 'EGP' }).catch((x: unknown) => x);
+      // the transport retried the same key inside the call: the owner replayed it, so this succeeds with ONE intent
+      expect(e).not.toBeInstanceOf(Error);
+      expect(wire.owner.intents.size).toBe(1);
+      const keys = wire.requests.filter((r) => r.op === 'createIntent').map((r) => r.key); expect(new Set(keys).size).toBe(1);
+      await wire.close();
+      const down = await svc.createDepositIntent({ bookingId: 'bk_2', sub: 's', clinicId: 'clinic_a', amountMinor: 1_000, currency: 'EGP' }).catch((x: unknown) => x);
+      expect(down).toBeInstanceOf(ApiError); expect(down).toMatchObject({ status: 503 }); expect((down as ApiError).getResponse()).toMatchObject({ code: 'PAY_OWNER_UNAVAILABLE', retrySameKey: true });
+    } finally { await wire.close().catch(() => undefined); }
+  });
+  it('owner and operator flows are DENIED with a typed 503 and the original never runs', async () => {
+    const { wire, svc, local, inst } = await setup();
+    try {
+      for (const n of DENIED_METHODS) await expect(svc[n]()).rejects.toMatchObject({ status: 503, code: 'PAY_OWNER_ROUTE_NOT_AVAILABLE' });
+      expect(inst.denied.sort()).toEqual([...DENIED_METHODS].sort()); expect(local).toEqual([]);
+      expect(await svc.runPayouts()).toBe('LOCAL'); // not routed and not denied: the owner's own jobs run (or are idle) exactly as before
+    } finally { await wire.close(); }
+  });
+  it('uninstall restores every original (rollback without a restart)', async () => {
+    const { wire, svc, inst, local } = await setup();
+    try { inst.uninstall(); expect(await svc.createDepositIntent()).toBe('LOCAL'); expect(await svc.reviewRelease()).toBe('LOCAL'); expect(local).toEqual(['createDepositIntent', 'reviewRelease']); expect(wire.requests).toHaveLength(0); } finally { await wire.close(); }
+  });
+});

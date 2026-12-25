@@ -33,6 +33,20 @@ export const PORT_DEFS = {
       refund: { mutating: true, timeoutMs: 10000, durable: true },
     },
   },
+  // AH-C2 F1 lift (W544, PayOwnerPort): a service whose database does not own the Pay ledger asks the single Pay owner for every money write. Callee SHARED (SEPARATION_PEER_SHARED_URL). Every state-changing op needs the business key (deposit:<bookingId>, refund:<bookingId>:<reason> ...), the owner replays it; tenant (product, tenantRef) is part of every command.
+  'pay-owner': {
+    name: 'pay-owner', callee: 'SHARED', description: 'PayOwnerPort: intent, refund, release, capture, payout request and pay link commands of a service that does not own the Pay ledger; tenant scoped, idempotent, never card data',
+    ops: {
+      getIntent: { mutating: false, timeoutMs: 4000 },
+      createIntent: { mutating: true, timeoutMs: 12000 },
+      refund: { mutating: true, timeoutMs: 12000 },
+      release: { mutating: true, timeoutMs: 10000 },
+      capture: { mutating: true, timeoutMs: 10000 },
+      hold: { mutating: true, timeoutMs: 10000 },
+      requestPayout: { mutating: true, timeoutMs: 15000 },
+      createPayLink: { mutating: true, timeoutMs: 8000 },
+    },
+  },
   notify: {
     name: 'notify', callee: 'SHARED', description: 'NotifyPort: the single communication layer stays the only sender; callers queue a notification request',
     ops: { send: { mutating: true, timeoutMs: 5000, durable: true } },

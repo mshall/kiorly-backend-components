@@ -99,7 +99,17 @@
   "accounting-period/types.ts",
   "wallet-issuance/adapter-messages.ts",
   "wallet-issuance/issuer-adapters.ts",
-  "wallet-issuance/wallet-adapters.unit.spec.ts"
+  "wallet-issuance/wallet-adapters.unit.spec.ts",
+  "common/ports/pay-owner-port.ts",
+  "pay-owner-port/fixture-pay-owner.ts",
+  "pay-owner-port/local-pay-owner-port.ts",
+  "pay-owner-port/pay-owner-local-route.unit.spec.ts",
+  "pay-owner-port/pay-owner-port-handlers.ts",
+  "pay-owner-port/pay-owner-port-public.ts",
+  "pay-owner-port/pay-owner-port.contract.unit.spec.ts",
+  "pay-owner-port/pay-owner-port.module.ts",
+  "pay-owner-port/pay-owner-route.ts",
+  "pay-owner-port/remote-pay-owner-port.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
