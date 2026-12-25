@@ -117,7 +117,12 @@ export class RecoveryLedgerService {
     assertCurrency(currency);
     await tx.lock(a.providerId, currency);
     const key = recoveryPostingKey(a.claimId, 'fund', a.n ?? 1);
-    if (await tx.find(key)) return { status: 'REPLAY', key };
+    const prior = await tx.find(key);
+    if (prior) {
+      const funded = prior.postings.filter((p) => p.account === 'REFUND_PAYABLE').reduce((s, p) => s + p.credit, 0);
+      if (prior.currency !== currency || funded !== a.input.refundAmount.amountMinor) throw new RecoveryLedgerError('KEY_CONFLICT', `claim ${a.claimId} was funded with a different refund`);
+      return { status: 'REPLAY', key };
+    }
     const decision = evaluateRefundAfterPayout(a.input, this.policy, { now: a.input.now, ...(a.refundWhileDisputed ? { refundWhileDisputed: a.refundWhileDisputed } : {}) });
     if (decision.outcome === 'INACTIVE_UNVALIDATED') { await this.blocked('FUND_REFUND_AFTER_PAYOUT', key, a.providerId, currency, decision.gate, tx); return { status: 'INACTIVE', decision }; }
     if (decision.outcome !== 'ELIGIBLE' || !decision.liability) return { status: 'NOT_ELIGIBLE', decision };
