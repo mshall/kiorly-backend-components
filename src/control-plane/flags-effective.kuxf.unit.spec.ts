@@ -54,3 +54,38 @@ describe('GET /flags/effective carries the kuxf.* kill switches', () => {
     }
   });
 });
+
+describe('the three app kill switches are defined by the platform itself', () => {
+  const load = (withoutContractsKuxf: boolean) => {
+    let mod: typeof import('./flag-catalogue') | undefined;
+    jest.isolateModules(() => {
+      if (withoutContractsKuxf) {
+        jest.doMock('@kiorly/contracts', () => {
+          const real = jest.requireActual('@kiorly/contracts');
+          return { ...real, FLAG_CATALOGUE: (real.FLAG_CATALOGUE as any[]).filter((f) => !String(f.key).startsWith('kuxf.')) };
+        });
+      }
+      mod = require('./flag-catalogue');
+    });
+    jest.dontMock('@kiorly/contracts');
+    return mod!;
+  };
+
+  it('a consumer whose contracts has no kuxf.* keys (older than 2.6.0) still serves deep_links, barcode and offline', () => {
+    const m = load(true);
+    expect(m.KUXF_KILL_SWITCH_FLAGS.sort()).toEqual([...APP_KEYS].sort());
+    for (const k of APP_KEYS) expect(m.FLAG_CATALOGUE.find((f) => f.key === k)).toMatchObject({ product: 'all', class: 'MODULE', dependsOn: [] });
+  });
+
+  it('the local definition equals the contracts definition (same product, class, scopes, dependencies, lock, text) so the two never drift', () => {
+    const contracts = (jest.requireActual('@kiorly/contracts').FLAG_CATALOGUE as any[]).filter((f) => APP_KEYS.includes(f.key));
+    expect(contracts.map((c) => c.key).sort()).toEqual([...APP_KEYS].sort());
+    const cat = load(false).FLAG_CATALOGUE;
+    for (const c of contracts) {
+      const d = cat.find((f) => f.key === c.key)!;
+      expect({ product: d.product, class: d.class, scopes: [...d.scopes].sort(), dependsOn: d.dependsOn, locked: d.launchLocked ?? false, gate: d.gateHint ?? null, whenOff: d.whenOff })
+        .toEqual({ product: c.product, class: 'MODULE', scopes: c.scopes.map((x: string) => x.toUpperCase()).sort(), dependsOn: c.dependsOn, locked: Boolean(c.launchLocked), gate: c.gate ?? null, whenOff: c.whenOff });
+    }
+  });
+});
+
