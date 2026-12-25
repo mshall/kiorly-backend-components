@@ -153,15 +153,17 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
       const data = { id, clinicId: i.tenantRef, merchantId: m.id, operatingModel: m.operatingModel, product: i.product, productRef: `${i.subject.type}:${i.subject.id}`.slice(0, 200), amountMinor: i.amountMinor, currency: i.currency, psp: 'unrouted', purpose: 'ORCHESTRATED', orderRef: `${i.subject.type}:${i.subject.id}`.slice(0, 200), captureMode: i.captureMode ?? 'AUTO', method: i.method ?? null, configVersion: cp.version, idempotencyKey: `${i.product}:${i.tenantRef}:${i.idempotencyKey}`, requestHash: i.requestHash, status: 'CREATED', ...(i.sub ? { sub: i.sub } : {}) };
       if (i.subject.period) {
         // W473 (R074): one payment per subject and period. The same subject, organisation, product and period answers the FIRST live payment whatever the Idempotency-Key; the whole check-and-insert runs under one advisory lock of that period, so concurrent renewals create one payment.
+        // No schema change: the payment's own unique key carries the period (`<product>:<org>:period:<type>:<id>:<period>#<payment id>`), the lookup is a prefix match on it. The client key of a period request is not stored: replays resolve through the period.
         const productRef = data.productRef; const period = i.subject.period;
+        const keyPrefix = `${i.product}:${i.tenantRef}:period:${i.subject.type}:${i.subject.id}:${period}#`;
         const r = await this.prisma.$transaction(async (tx) => {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`orch-subject-period:${i.product}:${i.tenantRef}:${productRef}:${period}`}))`;
-          const first = await tx.paymentIntent.findFirst({ where: { product: i.product, clinicId: i.tenantRef, productRef, subjectPeriod: period, status: { in: [...LIVE_PERIOD_STATUSES] } } as never, orderBy: { createdAt: 'asc' } });
+          const first = await tx.paymentIntent.findFirst({ where: { product: i.product, clinicId: i.tenantRef, productRef, idempotencyKey: { startsWith: keyPrefix }, status: { in: [...LIVE_PERIOD_STATUSES] } }, orderBy: { createdAt: 'asc' } });
           if (first) {
             if (first.amountMinor !== i.amountMinor || first.currency !== i.currency) throw conflict('SUBJECT_PERIOD_CONFLICT', 'A payment for this subject and period already exists with another amount or currency');
             return { p: first, created: false };
           }
-          return { p: await tx.paymentIntent.create({ data: { ...data, subjectPeriod: period } as never }), created: true };
+          return { p: await tx.paymentIntent.create({ data: { ...data, idempotencyKey: `${keyPrefix}${id}` } }), created: true };
         });
         return r.created && i.method ? this.confirm(r.p.id, { method: i.method, brand: i.brand, channel: i.channel, country: i.country, tenantRef: i.tenantRef, product: i.product }) : r.p;
       }
