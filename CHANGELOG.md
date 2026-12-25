@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.17.4 (patch; backport of the W528 vertical booking ownership declaration and owned-store kill switch onto the 0.17 line; mainline 0.27.0)
+- `verticalBooking` is added to `PROVIDER_OWNED_DELEGATES` and `model-databases.json` says `VerticalBooking: PROVIDER` (`ZONE_READ_OWNER.VerticalBooking` already said PROVIDER). Expand step: `verticalBooking` stays in `MARKETPLACE_OWNED_DELEGATES` and in the MARKETPLACE access ops for ONE release so a peer on an older pin keeps answering; the contract release removes them after both services adopt this version and the data move (P3 backfill, P4 provider switch) is proven.
+- The care-hub kill switch `kiorly.care_hub_vertical_read_owner` is NOT repeated here: it landed in the 0.21.0 placeholder entry (W517). New catalogue flag `kiorly.vertical_booking_owned_store` (Module, scopes global and market, default ON, no launch lock, no gate): the provider's P4 switch from the Marketplace-owned access to its own vertical booking table; OFF restores the previous access path.
+- Same changes and specs as mainline 0.27.0 (`ee3a194d`). Why a backport: the Marketplace stays on the 0.17 line (see 0.17.2).
+- Compatibility: no schema, route or flag change; no consumer changes behaviour until it reads the provider delegate list or the model database map. Test: `src/common/ports/vertical-booking-owner.unit.spec.ts`.
+
 ## 0.17.3 (patch; backport of the W517 care-hub kill switch onto the 0.17 line, cut by W526)
 - New catalogue flag `kiorly.care_hub_vertical_read_owner` (product `kiorly`, class Module, scopes global and market, default ON, no launch lock, no gate): the marketplace care-hub calendar reads the provider-owned vertical booking table only through `ZoneReads.of('VerticalBooking')`; OFF = the owner is not called and the calendar says care visits are missing (typed `incomplete`), it never falls back to a local table read.
 - Compatibility: nothing existing changes. No flag value, gate or schema change. Same entry and spec as mainline 0.21.0 (`7232d09f`). Why a backport: the marketplace stays on the 0.17 line (see 0.17.2) because mainline 0.19.0 adds a `provider-availability` module without a `-public` facade.
