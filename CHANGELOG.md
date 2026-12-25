@@ -2,6 +2,11 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.27.0 (minor, additive; D09 wave 6 P2, vertical booking ownership declaration, W528)
+- `verticalBooking` is added to `PROVIDER_OWNED_DELEGATES` and `model-databases.json` says `VerticalBooking: PROVIDER` (`ZONE_READ_OWNER.VerticalBooking` already said PROVIDER). Expand step: `verticalBooking` stays in `MARKETPLACE_OWNED_DELEGATES` and in the MARKETPLACE access ops for ONE release so a peer on an older pin keeps answering; the contract release removes them after both services adopt this version and the data move (P3 backfill, P4 provider switch) is proven.
+- The kill switch `kiorly.care_hub_vertical_read_owner` is NOT repeated here: it landed in the 0.21.0 placeholder entry (W517).
+- Compatibility: no schema, route or flag change; no consumer changes behaviour until it reads the provider delegate list or the model database map. Test: `src/common/ports/vertical-booking-owner.unit.spec.ts`.
+
 ## 0.26.0 (minor, additive; client generator learns the `prisma7` CLI, W503 R1 of the Prisma 8 rollout)
 
 - `tools/gen-prisma-client.mjs` now picks the Prisma 7 CLI the consumer actually has: `prisma7` (package `@prisma/prisma7`, the name a consumer uses once it adopted the Prisma 8 side-by-side path, where the bin `prisma` means Prisma 8) when `node_modules/@prisma/prisma7` is found from the output directory upwards, otherwise `prisma` exactly as before. The throw-away config it writes imports `defineConfig` from `@prisma/prisma7/config` or `prisma/config` accordingly. New helper `tools/prisma-cli.mjs` (`resolvePrismaCli`, `prismaConfigText`) and a `--print-cli` flag (prints the choice as JSON, writes nothing).
