@@ -1,7 +1,7 @@
 import { DynamicModule, Global, Inject, Injectable, Module, OnApplicationBootstrap } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { PayService } from '../pay/pay-public';
-import { HttpPortTransport, peerUrl, portSecrets, type Env } from '../service-ports/service-ports-public';
+import { HttpPortTransport, peerUrl, portSecrets, ServicePortsModule, type Env } from '../service-ports/service-ports-public';
 import { PAY_OWNER_PORT, payOwnerPortMode, type PayOwnerPort } from '../common/ports/pay-owner-port';
 import { LocalPayOwnerPort } from './local-pay-owner-port';
 import { PayOwnerPortHandlers } from './pay-owner-port-handlers';
@@ -51,6 +51,6 @@ export class PayOwnerPortModule {
         exports: [PAY_OWNER_PORT],
       };
     }
-    return { module: PayOwnerPortModule, providers: [{ provide: PAY_OWNER_PORT, useClass: LocalPayOwnerPort }, PayOwnerPortHandlers], exports: [PAY_OWNER_PORT] };
+    return { module: PayOwnerPortModule, imports: [ServicePortsModule], providers: [{ provide: PAY_OWNER_PORT, useClass: LocalPayOwnerPort }, PayOwnerPortHandlers], exports: [PAY_OWNER_PORT] };
   }
 }
