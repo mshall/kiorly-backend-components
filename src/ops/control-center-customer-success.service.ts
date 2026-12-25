@@ -1110,6 +1110,28 @@ export class ControlCenterCustomerSuccessService {
   }
 
   /**
+   * W433: the provider follow-up automation (a MARKETPLACE module outside this package) executes an INTERNAL_TASK rule by creating this task. It goes through
+   * this service so the SHARED control-center table CustomerSuccessTask keeps its single writer module (the three-database placement is inferred from who touches a table).
+   */
+  async createFollowupActivationTask(input: { orgRef: string; market: string; title: string; createdBy: string; dueAt: Date }) {
+    return this.prisma.customerSuccessTask.create({
+      data: {
+        id: newId('kx_cst'),
+        orgRef: input.orgRef,
+        market: input.market,
+        kind: 'TASK',
+        category: 'ACTIVATION',
+        title: input.title,
+        priority: 'NORMAL',
+        escalationLevel: 0,
+        createdBy: input.createdBy,
+        updatedBy: input.createdBy,
+        dueAt: input.dueAt,
+      },
+    });
+  }
+
+  /**
    * R11-08: assignment-preserving classification index for registry filters.
    * Loads DB/index fields needed for activity / health / marketplace / onboarding
    * (including tickets, tasks, inbound events, listing meta). Does not silently truncate.
