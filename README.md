@@ -30,3 +30,5 @@ See CONTRIBUTING.md.
 Since 0.11.0: `@kiorly/platform/share-token`, the secure-sharing token capability (`docs/SHARE_TOKEN.md`).
 
 Since 0.12.0: `@kiorly/platform/sync-contract`, the server half of the offline sync contract (`docs/SYNC_CONTRACT.md`).
+
+Since 0.18.0: `@kiorly/platform/pay/recovery/recovery-public`, the Kiorly Pay recovery and holds posting layer (`docs/PAY_RECOVERY_LEDGER.md`).

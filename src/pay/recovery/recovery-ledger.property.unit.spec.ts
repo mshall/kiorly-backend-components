@@ -138,7 +138,7 @@ describe('A-22 ledger invariants under random operation sequences', () => {
         if (op.t === 'seed' || op.t === 'reverse') continue;
         // a replay is only comparable when the money it depended on is as it was: skip operations whose key is superseded by a later reversal of that key
         if (ctx.ledger.transactions().some((t) => t.key === `reversal:${key}`)) continue;
-        let r: { status?: string };
+        let r: { key?: string; status?: string };
         try { r = await exec(ctx, op); } catch (e) { if (!(e instanceof RecoveryLedgerError)) throw e; continue; }
         if (r.status === 'POSTED' && r.key === key) throw new Error(`${key} was posted twice`);
       }
