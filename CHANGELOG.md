@@ -2,7 +2,7 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
-## 0.14.2 (patch; backport of 0.16.2: outbox relay claims only the types it can handle, W478)
+## 0.14.2 (patch; backport of 0.17.1: outbox relay claims only the types it can handle, W478)
 
 - Defect (measured on TEST by W467): two services on ONE database (marketplace and provider on the shared `platform` database before the AH-C2 split) each ran a relay that polled EVERY `PENDING`/`FAILED` `OutboxEvent` row. A relay with no handler for a row's type threw `no handler registered`, incremented `attempts` and backed the row off; after 8 attempts (about 4 minutes) the row was `DEAD` before its owner's relay won a claim. All three fresh `analytics.event.recorded.v1` rows ended DEAD that way.
 - Fix: `OutboxService` now claims only rows whose `type` has a handler registered in ITS process (`OUTBOX_CLAIM_SCOPE=handled`, the new default), in the legacy `OUTBOX_CLAIM_MODE=off` path and in the lease path (`claimBatch` and `expireExhaustedOutboxLeases` take an optional `types` list). A row of another service's type stays `PENDING`, `attempts` 0, untouched, for its owner. Ordering (`aggregateId`, `createdAt`), backoff, DEAD at `OUTBOX_MAX_ATTEMPTS` and idempotency for handled types are unchanged. Works on one shared database and on split databases (a split relay simply sees no foreign rows).
