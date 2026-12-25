@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.17.2 (patch; backport of W473 onto the 0.17 line, cut by W469: subject-period renewal dedupe R074 and per-mode daily reconciliation R078)
+
+- Pay product API `POST /kiorly-pay/v1/payment-intents`: optional `subject.period` (for example `2027-01`). With it there is ONE live payment per (product, organisation, subject, period) whatever the Idempotency-Key: a second renewal resolves to the first payment. No schema change.
+- Daily PSP reconciliation (`reconcileDaily`) reconciles every payment mode, each payment against the report of its own mode (file mode).
+- Compatibility: nothing existing changes; no ledger, refund, payout or state-machine change. Why a backport: mainline versions from 0.19.0 add a `provider-availability` module without a `-public` facade, which the marketplace module-boundaries guard refuses; the marketplace therefore stays on the 0.17 line that carries the `consentScope` and `recordsMetadata` handles (0.17.0) and the outbox claim-scope fix (0.17.1).
+
 ## 0.17.1 (patch; outbox relay claims only the types it can handle, W478)
 
 - Defect (measured on TEST by W467): two services on ONE database (marketplace and provider on the shared `platform` database before the AH-C2 split) each ran a relay that polled EVERY `PENDING`/`FAILED` `OutboxEvent` row. A relay with no handler for a row's type threw `no handler registered`, incremented `attempts` and backed the row off; after 8 attempts (about 4 minutes) the row was `DEAD` before its owner's relay won a claim. All three fresh `analytics.event.recorded.v1` rows ended DEAD that way.

@@ -68,18 +68,25 @@ export class PayReconcileService {
     const d = day(date); const next = new Date(d.getTime() + DAY);
     const disc: Discrepancy[] = [];
     const mode = (await this.config.settingsFor('paymob')).mode;
-    const captured = await this.prisma.paymentIntent.findMany({ where: { capturedAt: { gte: d, lt: next }, OR: [{ pspMode: null }, { pspMode: mode }] } });
+    // W473 (R078): every payment mode is reconciled, each against the report of its OWN mode (a sandbox payment is never matched with a live report, a live payment is not hidden because the card gateway setting says sandbox).
+    // `simulated` payments (the synthetic provider of the orchestration) have no provider report by definition: they are counted in their own bucket and checked by the internal invariants only. A payment without a mode (legacy) matches a report of any mode.
+    const everyCaptured = await this.prisma.paymentIntent.findMany({ where: { capturedAt: { gte: d, lt: next } } });
+    const byMode: Record<string, number> = {}; for (const p of everyCaptured) byMode[p.pspMode ?? 'unmarked'] = (byMode[p.pspMode ?? 'unmarked'] ?? 0) + 1;
+    const captured = everyCaptured.filter((p) => p.pspMode !== 'simulated');
     let lines = await this.prisma.pspSettlementLine.findMany({ where: { date: d } });
+    const files = new Map((await this.prisma.pspSettlementFile.findMany({ where: { id: { in: [...new Set(lines.map((l) => l.fileId).filter((x): x is string => !!x))] } }, select: { id: true, mode: true } })).map((f) => [f.id, f.mode as string | null]));
+    const lineMode = (l: { fileId: string | null }) => (l.fileId ? files.get(l.fileId) ?? null : null);
+    const compatible = (paymentMode: string | null, l: { fileId: string | null }) => { const lm = lineMode(l); return !paymentMode || !lm || paymentMode === lm; };
     if (!lines.some((l) => l.kind === 'CAPTURE') && cfg().pspMode === 'sandbox-fake') {
       // sandbox: the fake PSP's settlement report mirrors its own captures
-      await this.importSettlementLines(captured.map((p) => ({ psp: p.psp, pspRef: p.pspRef ?? p.id, kind: 'CAPTURE' as const, amountMinor: p.amountMinor, feeMinor: p.feeMinor, date: d.toISOString() })));
+      await this.importSettlementLines(captured.filter((p) => !p.pspMode || p.pspMode === 'sandbox').map((p) => ({ psp: p.psp, pspRef: p.pspRef ?? p.id, kind: 'CAPTURE' as const, amountMinor: p.amountMinor, feeMinor: p.feeMinor, date: d.toISOString() })));
       lines = await this.prisma.pspSettlementLine.findMany({ where: { date: d } });
     }
     const capLines = lines.filter((l) => l.kind === 'CAPTURE');
-    const byRef = new Map(capLines.map((l) => [`${l.psp}|${baseRef(l.pspRef)}`, l]));
+    const byRef = new Map<string, typeof capLines>(); for (const l of capLines) { const k = `${l.psp}|${baseRef(l.pspRef)}`; byRef.set(k, [...(byRef.get(k) ?? []), l]); }
     const matched = new Set<string>();
     for (const p of captured) {
-      const l = byRef.get(`${p.psp}|${p.pspRef ?? p.id}`);
+      const l = (byRef.get(`${p.psp}|${p.pspRef ?? p.id}`) ?? []).find((x) => compatible(p.pspMode, x));
       if (!l) { disc.push({ type: 'MISSING_AT_PSP', ref: p.id, psp: p.psp }); continue; }
       matched.add(l.id);
       if (l.amountMinor !== p.amountMinor) disc.push({ type: 'AMOUNT_MISMATCH', ref: p.id, psp: p.psp, detail: { ours: p.amountMinor, psp: l.amountMinor } });
@@ -89,11 +96,11 @@ export class PayReconcileService {
     for (const l of capLines) if (!matched.has(l.id)) disc.push({ type: 'UNKNOWN_AT_PSP', ref: baseRef(l.pspRef), psp: l.psp, detail: { amountMinor: l.amountMinor } });
 
     // refunds settled that day vs REFUND lines
-    const refunds = await this.prisma.refund.findMany({ where: { status: 'SETTLED', settledAt: { gte: d, lt: next }, reason: { not: { startsWith: 'CHARGEBACK' } } }, include: { payment: { select: { psp: true, pspRef: true, id: true } } } });
+    const refunds = (await this.prisma.refund.findMany({ where: { status: 'SETTLED', settledAt: { gte: d, lt: next }, reason: { not: { startsWith: 'CHARGEBACK' } } }, include: { payment: { select: { psp: true, pspRef: true, id: true, pspMode: true } } } })).filter((r) => r.payment.pspMode !== 'simulated');
     const refLines = lines.filter((l) => l.kind === 'REFUND'); const usedRef = new Set<string>();
     if (refLines.length || refunds.some((r) => r.payment.psp)) for (const r of refunds) {
       if (cfg().pspMode === 'sandbox-fake') break; // the fake PSP has no refund report
-      const l = refLines.find((x) => !usedRef.has(x.id) && x.psp === r.payment.psp && baseRef(x.pspRef) === (r.payment.pspRef ?? r.payment.id) && x.amountMinor === r.amountMinor);
+      const l = refLines.find((x) => !usedRef.has(x.id) && x.psp === r.payment.psp && compatible(r.payment.pspMode, x) && baseRef(x.pspRef) === (r.payment.pspRef ?? r.payment.id) && x.amountMinor === r.amountMinor);
       if (!l) { disc.push({ type: 'REFUND_MISSING_AT_PSP', ref: r.id, psp: r.payment.psp, detail: { amountMinor: r.amountMinor } }); continue; }
       usedRef.add(l.id); await this.prisma.pspSettlementLine.update({ where: { id: l.id }, data: { matched: true } });
     }
@@ -111,7 +118,7 @@ export class PayReconcileService {
     for (const [k, b] of batches) if (b.payout !== null && b.items.length && b.payout !== expectedNet(b.items)) disc.push({ type: 'PAYOUT_MISMATCH', ref: k.split('|')[1], psp: b.psp, detail: { payoutMinor: b.payout, expectedMinor: expectedNet(b.items) } });
 
     await this.invariantChecks(disc);
-    const run = await this.providerAccess.reconciliationRun().create({ data: { kind: 'PSP_DAILY', status: disc.length ? 'DISCREPANCIES' : 'OK', discrepancies: disc as never, stats: { captured: captured.length, lines: lines.length, refunds: refunds.length, date: d.toISOString().slice(0, 10), mode } } });
+    const run = await this.providerAccess.reconciliationRun().create({ data: { kind: 'PSP_DAILY', status: disc.length ? 'DISCREPANCIES' : 'OK', discrepancies: disc as never, stats: { captured: everyCaptured.length, lines: lines.length, refunds: refunds.length, date: d.toISOString().slice(0, 10), mode, byMode } } });
     return run;
   }
 

@@ -48,8 +48,10 @@ export function payEnvironmentProblem(env: NodeJS.ProcessEnv = process.env): str
 /** At most this many provider accounts are tried for one confirmation, and only after failures that prove nothing happened (failover-safe classes). */
 export const MAX_ATTEMPTS_PER_CONFIRM = 3;
 
+/** Payment states that still hold a subject-period: a failed, voided or fully refunded payment lets the renewal be tried again. */
+const LIVE_PERIOD_STATUSES = ['CREATED', 'PROCESSING', 'UNKNOWN', 'AUTHORIZED', 'CAPTURED', 'PARTIALLY_REFUNDED'] as const;
 export interface CreatePaymentInput {
-  product: string; tenantRef: string; merchantId?: string; subject: { type: string; id: string }; amountMinor: number; currency: string; country?: string;
+  product: string; tenantRef: string; merchantId?: string; subject: { type: string; id: string; period?: string }; amountMinor: number; currency: string; country?: string;
   captureMode?: 'AUTO' | 'MANUAL'; method?: MethodFamily; brand?: WalletBrand; returnUrl?: string; channel?: PaymentContext['channel']; idempotencyKey: string; requestHash: string;
   /** The payer (Passport subject) the payment belongs to from the start; written in the same insert, never overwritten. */
   sub?: string;
@@ -148,7 +150,24 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
     const m = this.merchantOf(cp.doc, i);
     const id = newId('pay');
     try {
-      const p = await this.prisma.paymentIntent.create({ data: { id, clinicId: i.tenantRef, merchantId: m.id, operatingModel: m.operatingModel, product: i.product, productRef: `${i.subject.type}:${i.subject.id}`.slice(0, 200), amountMinor: i.amountMinor, currency: i.currency, psp: 'unrouted', purpose: 'ORCHESTRATED', orderRef: `${i.subject.type}:${i.subject.id}`.slice(0, 200), captureMode: i.captureMode ?? 'AUTO', method: i.method ?? null, configVersion: cp.version, idempotencyKey: `${i.product}:${i.tenantRef}:${i.idempotencyKey}`, requestHash: i.requestHash, status: 'CREATED', ...(i.sub ? { sub: i.sub } : {}) } });
+      const data = { id, clinicId: i.tenantRef, merchantId: m.id, operatingModel: m.operatingModel, product: i.product, productRef: `${i.subject.type}:${i.subject.id}`.slice(0, 200), amountMinor: i.amountMinor, currency: i.currency, psp: 'unrouted', purpose: 'ORCHESTRATED', orderRef: `${i.subject.type}:${i.subject.id}`.slice(0, 200), captureMode: i.captureMode ?? 'AUTO', method: i.method ?? null, configVersion: cp.version, idempotencyKey: `${i.product}:${i.tenantRef}:${i.idempotencyKey}`, requestHash: i.requestHash, status: 'CREATED', ...(i.sub ? { sub: i.sub } : {}) };
+      if (i.subject.period) {
+        // W473 (R074): one payment per subject and period. The same subject, organisation, product and period answers the FIRST live payment whatever the Idempotency-Key; the whole check-and-insert runs under one advisory lock of that period, so concurrent renewals create one payment.
+        // No schema change: the payment's own unique key carries the period (`<product>:<org>:period:<type>:<id>:<period>#<payment id>`), the lookup is a prefix match on it. The client key of a period request is not stored: replays resolve through the period.
+        const productRef = data.productRef; const period = i.subject.period;
+        const keyPrefix = `${i.product}:${i.tenantRef}:period:${i.subject.type}:${i.subject.id}:${period}#`;
+        const r = await this.prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`orch-subject-period:${i.product}:${i.tenantRef}:${productRef}:${period}`}))`;
+          const first = await tx.paymentIntent.findFirst({ where: { product: i.product, clinicId: i.tenantRef, productRef, idempotencyKey: { startsWith: keyPrefix }, status: { in: [...LIVE_PERIOD_STATUSES] } }, orderBy: { createdAt: 'asc' } });
+          if (first) {
+            if (first.amountMinor !== i.amountMinor || first.currency !== i.currency) throw conflict('SUBJECT_PERIOD_CONFLICT', 'A payment for this subject and period already exists with another amount or currency');
+            return { p: first, created: false };
+          }
+          return { p: await tx.paymentIntent.create({ data: { ...data, idempotencyKey: `${keyPrefix}${id}` } }), created: true };
+        });
+        return r.created && i.method ? this.confirm(r.p.id, { method: i.method, brand: i.brand, channel: i.channel, country: i.country, tenantRef: i.tenantRef, product: i.product }) : r.p;
+      }
+      const p = await this.prisma.paymentIntent.create({ data });
       return i.method ? this.confirm(p.id, { method: i.method, brand: i.brand, channel: i.channel, country: i.country, tenantRef: i.tenantRef, product: i.product }) : p;
     } catch (e) {
       if ((e as { code?: string }).code === 'P2002') return this.create(i); // a concurrent request with the same key won the race: answer with its payment
