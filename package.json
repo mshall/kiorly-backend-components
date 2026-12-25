@@ -1,6 +1,6 @@
 {
   "name": "@kiorly/platform",
-  "version": "0.17.1",
+  "version": "0.21.0",
   "description": "Kiorly shared platform layer for the Nest services (marketplace, provider, platform): common kernel, Prisma service, auth, control plane, outbox, markets, service ports, Pay, commissions, messaging, identity. Built and consumed by pinned commit; one copy per service.",
   "license": "UNLICENSED",
   "private": true,
@@ -47,6 +47,10 @@
       "types": "./dist/entry/sync-contract.d.ts",
       "default": "./dist/entry/sync-contract.js"
     },
+    "./accounting-period": {
+      "types": "./dist/entry/accounting-period.d.ts",
+      "default": "./dist/entry/accounting-period.js"
+    },
     "./package.json": "./package.json",
     "./tools/*": "./tools/*",
     "./*.json": "./dist/*.json",
@@ -87,6 +91,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects unit",
     "test:s3-server": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects s3-server --runInBand",
+    "test:period-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects period-db --runInBand",
     "test:outbox-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects outbox-db --runInBand",
     "pack:vendor": "node tools/pack-vendor.mjs",
     "pack:slim": "node tools/pack-slim.mjs",

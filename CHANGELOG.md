@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.21.0
+
+Additive. Rebase note: other open PRs hold 0.17.2 to 0.20.0; take the next free minor on rebase.
+
+- New entry `@kiorly/platform/accounting-period` (`src/accounting-period/**`), unit U9 of the Accounting Period Engine (design `ACCOUNTING_PERIOD_ENGINE_DESIGN.md`, decision D-FIN-PERIOD-CLOSE-1): the Pay and Marketplace adapter over the pure rules of `@kiorly/engines` 1.1.0 (pin moved to `e3b57704`). Period lifecycle (seven states, maker-checker, `expectedVersion`, idempotent replay), readiness facts computed from stored Pay ledger data (fail closed), frozen closed figures with a fingerprint, reopen workflow (request, approval with fresh MFA, scoped window, forced review, RECLOSED), correction planning, consolidation read model, a hash-chained audit row per decision, per-ledger advisory lock that can join the caller's transaction, and the closed-period guard (`PayPeriodGuard`, modes OFF, SHADOW, ENFORCE; SHADOW is the default and no tenant is set to ENFORCE here). Ports: `PayPeriodStore` (in-memory and PostgreSQL implementations), `PayLedgerReader` (read-only SQL), `SettlementReader`. Tables are a PROPOSAL (`docs/accounting-period/pay-period-tables.proposal.sql`) for the Pay schema owner; this package changes no Pay schema, no `pay-ledger.ts`, no `pay-reconcile.ts`, no recovery or holds code. Country values stay empty and unvalidated; nothing here is a statutory function (internal management report). New jest project `period-db` (`npm run test:period-db`, `PERIOD_TEST_ADMIN_URL`).
+
 ## 0.17.1 (patch; outbox relay claims only the types it can handle, W478)
 
 - Defect (measured on TEST by W467): two services on ONE database (marketplace and provider on the shared `platform` database before the AH-C2 split) each ran a relay that polled EVERY `PENDING`/`FAILED` `OutboxEvent` row. A relay with no handler for a row's type threw `no handler registered`, incremented `attempts` and backed the row off; after 8 attempts (about 4 minutes) the row was `DEAD` before its owner's relay won a claim. All three fresh `analytics.event.recorded.v1` rows ended DEAD that way.
