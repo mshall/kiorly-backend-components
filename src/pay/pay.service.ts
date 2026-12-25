@@ -796,9 +796,11 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
   // ───────────── payouts (KXM-PAY-04) ─────────────
 
   /** Weekly, idempotent. Each released, unpaid deposit is claimed exactly once; Kiorly is told via outbox with payoutRef. */
-  async runPayouts(now = new Date()) {
+  async runPayouts(input: { clinicId?: string; now?: Date } | Date = {}) {
+    const now = input instanceof Date ? input : (input.now ?? new Date());
+    const clinicId = input instanceof Date ? undefined : input.clinicId;
     const period = isoWeek(now);
-    const released = await this.prisma.paymentIntent.findMany({ where: { purpose: 'DEPOSIT', status: { in: ['CAPTURED', 'PARTIALLY_REFUNDED'] }, releasedAt: { not: null }, payoutId: null, OR: [{ disputeState: null }, { disputeState: 'WON' }] } }); // PAY-READY: a deposit under dispute (or lost) is never paid out // vertical partner payouts are NEEDS_HUMAN (merchant-of-record decision)
+    const released = await this.prisma.paymentIntent.findMany({ where: { ...(clinicId ? { clinicId } : {}), purpose: 'DEPOSIT', status: { in: ['CAPTURED', 'PARTIALLY_REFUNDED'] }, releasedAt: { not: null }, payoutId: null, OR: [{ disputeState: null }, { disputeState: 'WON' }] } }); // PAY-READY: a deposit under dispute (or lost) is never paid out // vertical partner payouts are NEEDS_HUMAN (merchant-of-record decision)
     // GRW-P2-S payout gate: a deposit whose sponsored part sits in the Pay ledger is paid out only after the Clinic has written the DEBIT (the sponsored amount is funded from the clinic's wallet). Until then the whole deposit waits for the next run.
     const due: PaymentIntent[] = []; const heldBack: { paymentId: string; holdMinor: number; reason?: string }[] = [];
     const gateMemo = new Map<string, string | null>();
