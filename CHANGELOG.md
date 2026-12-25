@@ -2,6 +2,10 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.14.1 (patch; backport of 0.16.1: three Pay defects found by the G01 S14 scenario replay, W439)
+
+Same changes as 0.16.1 on main (see its entry there), cut from 0.14.0 so a consumer pinned there takes the fixes without 0.15 and 0.16: outbox `enqueue` with a dedupeKey is ON CONFLICT DO NOTHING; a capture event for an UNKNOWN payment is booked; card secrets are scrubbed before a PSP event is stored (`pay/card-secret-scrub`).
+
 ## 0.14.0 (minor, additive; analytics event recorder, write half of analytics.event.v1, W418)
 - New marketplace-served keyed command handle `analyticsRecorder` (`SVC.analyticsRecorder`, `SERVICE_HANDLE_EXPOSURE.analyticsRecorder`, type `AnalyticsRecorderPort` in `common/ports/analytics-recorder.port`): `record` stores one analytics event idempotently by `eventKey` and answers `RECORDED`, `DUPLICATE` or `DISABLED`. The provider outbox relay is the only caller. Strict (no soft default): an unreachable marketplace is a typed 503 and the provider outbox retries.
 - New catalogue flag `kiorly.analytics_event_delivery` (product `kiorly`, class Module, scopes global and market, default ON, no launch lock, no gate): the marketplace recorder's kill switch. OFF = events are acknowledged and not stored.
