@@ -16,8 +16,8 @@ export interface AuditSubscriber {
  */
 export async function applyAuditEvent(tx: any, event: XdbEvent, profile?: AuditProfileName): Promise<{ inserted: number }> {
   const row = parseAuditEvent(event.data, profile);
-  // actor profile (generated Prisma client): a JS null on a Json? column is stored as the JSON value null, not SQL NULL. Map it to Prisma.DbNull so the owner row equals what the producer wrote. The tenant path is unchanged.
-  const data = profile === 'actor' && (row as { metadata: unknown }).metadata === null ? { ...row, metadata: Prisma.DbNull } : row;
+  // both profiles (generated Prisma clients; measured on the real Clinic client too, W856): a JS null on a Json? column is stored as the JSON value null, not SQL NULL. Map it to Prisma.DbNull so the owner row equals what the producer wrote.
+  const data = (row as { metadata: unknown }).metadata === null ? { ...row, metadata: Prisma.DbNull } : row;
   const r = await tx.auditLog.createMany({ data: [data], skipDuplicates: true });
   return { inserted: Number(r?.count ?? 0) };
 }
