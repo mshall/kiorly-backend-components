@@ -41,6 +41,20 @@ describe('per-op serve flags (default OFF = 501)', () => {
   });
 });
 
+describe('start-up', () => {
+  it('flags OFF: boots with no hub, no database and no limiter (an owner graph without messaging is untouched)', () => {
+    expect(() => new NotifyDirectHandlers(new PortRegistry(), undefined, undefined, undefined, {}).onModuleInit()).not.toThrow();
+  });
+  it('a served budgeted op without a database limiter refuses to start (never a silent in-memory limiter)', () => {
+    expect(() => new NotifyDirectHandlers(new PortRegistry(), undefined, undefined, undefined, { SEPARATION_PORT_NOTIFY_SENDSECURE_SERVE: 'true' }).onModuleInit()).toThrow(/limiter/);
+  });
+  it('no hub reachable at call time: 503, no detail', async () => {
+    const registry = new PortRegistry();
+    new NotifyDirectHandlers(registry, undefined, undefined, new SlidingWindowLimiter(), { SEPARATION_PORT_NOTIFY_RECEIVEINBOUND_SERVE: 'true' }).onModuleInit();
+    await expect(registry.get('notify' as never, 'receiveInbound')({ channel: 'WHATSAPP', from: PHONE, text: 'hi' } as never, { port: 'notify', op: 'receiveInbound', remote: true } as never)).rejects.toMatchObject({ status: 503, code: DIRECT_SEND_ERROR.UNAVAILABLE });
+  });
+});
+
 describe('sendDirect handler', () => {
   it('sends through the hub and answers allow-listed fields only', async () => {
     const s = setup();

@@ -2,10 +2,8 @@ import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { PgRateLimiter, SlidingWindowLimiter, type RateLimiter } from '../common/rate-limit';
 import { addressHash } from '../common/privacy-hash';
 import { PrismaService } from '../prisma/prisma.service';
-import { MessagingHub } from '../messaging/messaging.hub';
-import { failoverOrderFor, type FailoverClass } from '../messaging/messaging-config';
-import type { MsgChannel, OutboundMessage } from '../messaging/messaging.types';
-import { isStopKeyword } from '../messaging/messaging.hub';
+import { ModuleRef } from '@nestjs/core';
+import { MessagingHub, failoverOrderFor, isStopKeyword, type FailoverClass, type MsgChannel, type OutboundMessage } from '../messaging/messaging-public';
 import {
   DIRECT_SEND_ERROR, DIRECT_SEND_PURPOSE_CLASS, DirectSendInputError, assertReceiveInboundInput, assertSendDirectInput, assertSendSecureInput, maskSecurityBody,
   toReceiveInboundAnswer, toSendDirectAnswer, toSendSecureAnswer, type DirectSendOp, type SendDirectInput, type SendSecureInput,
@@ -50,20 +48,29 @@ export class NotifyDirectHandlers implements OnModuleInit {
     @Optional() prisma?: PrismaService,
     @Optional() @Inject(DIRECT_SEND_LIMITER) limiter?: RateLimiter,
     @Optional() @Inject(DIRECT_SEND_ENV) env?: Env,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {
     this.env = env ?? process.env;
-    this.limiter = limiter ?? (this.env.RATE_LIMIT_STORE === 'memory' || !prisma ? new SlidingWindowLimiter() : new PgRateLimiter(prisma as never));
+    // never a silent in-memory limiter in a served owner: without a database (and without an explicit RATE_LIMIT_STORE=memory) a served op refuses to start
+    this.limiter = limiter ?? (this.env.RATE_LIMIT_STORE === 'memory' ? new SlidingWindowLimiter() : prisma ? new PgRateLimiter(prisma as never) : undefined as never);
   }
 
   onModuleInit() {
+    const served = (['sendDirect', 'sendSecure', 'receiveInbound'] as const).filter((op) => isOpServed('notify', op, this.env));
+    if (served.includes('sendDirect') || served.includes('sendSecure')) {
+      if (!this.limiter) throw new Error('notify direct-send ops are served but no database limiter is available (PrismaService missing); refusing to start with an in-memory limiter');
+    }
     if (isOpServed('notify', 'sendDirect', this.env)) this.registry.register('notify', 'sendDirect', (i, ctx) => this.sendDirect(i, ctx));
     if (isOpServed('notify', 'sendSecure', this.env)) this.registry.register('notify', 'sendSecure', (i, ctx) => this.sendSecure(i, ctx));
     if (isOpServed('notify', 'receiveInbound', this.env)) this.registry.register('notify', 'receiveInbound', (i) => this.receiveInbound(i));
   }
 
+  /** The hub is resolved lazily from the application (strict:false): this module never imports MessagingModule, so an owner graph without a database still boots with every op OFF. */
   private hubOrThrow(): MessagingHub {
-    if (!this.hub) throw new PortError(503, DIRECT_SEND_ERROR.UNAVAILABLE, 'messaging unavailable');
-    return this.hub;
+    let hub = this.hub;
+    if (!hub) { try { hub = this.moduleRef?.get(MessagingHub, { strict: false }); } catch { hub = undefined; } }
+    if (!hub) throw new PortError(503, DIRECT_SEND_ERROR.UNAVAILABLE, 'messaging unavailable');
+    return hub;
   }
 
   private classOf(purpose: string, requested?: string): FailoverClass {
