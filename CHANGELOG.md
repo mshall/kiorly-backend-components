@@ -2,6 +2,15 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.35.0 (minor, CONTRACT step of the vertical booking move: the MARKETPLACE lists drop `verticalBooking`, P5 of D09 wave 6, W566)
+
+- BREAKING for a consumer that still binds the table through the MARKETPLACE tokens: `verticalBooking` is removed from `MARKETPLACE_OWNED_DELEGATES` and from `MARKETPLACE_OWNED_ACCESS_OPS` (`src/common/ports/owner-reads.port.ts`). The PROVIDER entry in `PROVIDER_OWNED_DELEGATES` and `ZONE_READ_OWNER.VerticalBooking = 'PROVIDER'` stay. `PROVIDER_OWNED_ACCESS_OPS` is NOT extended (no new remote write surface).
+- Migration note: release order is provider first (its OFF path and mirror removed), then THIS release, then the Marketplace pin with the model, registers, seeds and the reviewed rename migration (P5a); the permanent drop (P5b) follows the intensive validation gate. A Marketplace on an older pin keeps serving the table until it moves: expand was 0.27.0, so the lists were the only thing keeping the Marketplace a second owner.
+- Why it is safe to read the lists as late-bound (CODE-READ): `readViews` and `buildAccess` resolve the delegate at CALL time (`readOnlyView`), so a list entry for a delegate a client no longer has does not fail at boot; it fails only when an operation is called. Removing the entry first is still the right order.
+- Needs a hand release on the 0.17 line for a Marketplace that stays on it (W526/W528 method); this entry is mainline only.
+- Test: `src/common/ports/vertical-booking-owner.unit.spec.ts` (the transition assertion became the contract assertion). Draft until the P5 intensive validation gate passes; never merged by the author.
+- Version note (W579, W628): first drafted as 0.33.0 (taken by PR 179, W577), then 0.34.0 (taken by W607 `canonicalJson`); this contract step takes 0.35.0 and carries those releases too.
+
 ## 0.34.0 (minor, additive; one shared `canonicalJson`, W607)
 
 - New `@kiorly/platform/canonical-json` (`src/canonical-json/**`): `canonicalJson(value, options?)`, the stable key-sorted JSON text used for hashes, signatures and idempotency fingerprints, and `CANONICAL_JSON_TOO_DEEP`. The audit of 27 Dec 2026 found 14 hand-written copies (Clinic 5, Marketplace 2, Provider 1, this package 6). On JSON data (null, booleans, finite numbers, strings, arrays, plain objects) the output is byte-identical to 13 of them; the Provider copy differs for integer-like keys (it sorts through a JS object, so `{"2":..,"10":..}`).
