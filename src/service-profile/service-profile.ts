@@ -4,15 +4,16 @@ import { ModulesContainer } from '@nestjs/core';
 import { ROOT_MODULE_ZONES, DEPENDENCY_ROOTS, type Zone } from '../common/consumer-inputs';
 
 /**
- * Service roles (Docs/SERVICE_SEPARATION_DESIGN.md stage 4): the SAME apps/api code, composed three ways.
+ * Service roles (Docs/SERVICE_SEPARATION_DESIGN.md stage 4): the SAME apps/api code, composed four ways.
  *   all          the monolith (main.ts, the default; AppModule unchanged)
  *   marketplace  MARKETPLACE zone modules + SHARED platform modules (main-marketplace.ts)
  *   provider     PROVIDER zone modules + SHARED platform modules (main-provider.ts)
+ *   admin        ADMIN zone modules + SHARED platform modules (Admin Control Center separation, step E1; no consumer composes it before E2)
  * A zone module of the OTHER side that a kept module still imports through Nest (a measured R1/R3 coupling) is loaded as a DEPENDENCY ONLY: its
  * providers exist so the kept module can start, its controllers answer 404 ROUTE_NOT_SERVED_HERE. Nothing here edits AppModule.
  */
-export type ServiceRole = 'all' | 'marketplace' | 'provider';
-export const SERVICE_ROLES: readonly ServiceRole[] = ['all', 'marketplace', 'provider'];
+export type ServiceRole = 'all' | 'marketplace' | 'provider' | 'admin';
+export const SERVICE_ROLES: readonly ServiceRole[] = ['all', 'marketplace', 'provider', 'admin'];
 
 export function resolveServiceRole(env: Record<string, string | undefined> = process.env): ServiceRole {
   const v = (env.KIORLY_SERVICE_ROLE ?? 'all').trim().toLowerCase();
@@ -20,7 +21,13 @@ export function resolveServiceRole(env: Record<string, string | undefined> = pro
   return v as ServiceRole;
 }
 
-const ZONE_OF_ROLE: Record<Exclude<ServiceRole, 'all'>, Zone> = { marketplace: 'MARKETPLACE', provider: 'PROVIDER' };
+type SplitRole = Exclude<ServiceRole, 'all'>;
+/** One entry per non-monolith role in each of the three tables below: the Record type makes a role added without one a compile error, the parity spec makes it a test failure. */
+export const ZONE_OF_ROLE: Readonly<Record<SplitRole, Zone>> = { marketplace: 'MARKETPLACE', provider: 'PROVIDER', admin: 'ADMIN' };
+/** Nest module class name of the composed root (one distinct name per role). */
+export const SERVICE_MODULE_NAME: Readonly<Record<SplitRole, string>> = { marketplace: 'MarketplaceServiceModule', provider: 'ProviderServiceModule', admin: 'AdminServiceModule' };
+/** Peer services named in `/health/service` detail. Informational only: readiness never consults a peer. */
+export const PEERS_OF_ROLE: Readonly<Record<SplitRole, readonly Exclude<SplitRole, 'admin'>[]>> = { marketplace: ['provider'], provider: ['marketplace'], admin: ['marketplace', 'provider'] };
 const nestClass = (m: unknown): Function => ((m as { module?: Function })?.module ?? m) as Function;
 /** A module class missing from the generated table is treated as SHARED (always loaded, never silently dropped); the unit suite fails when the table is stale. */
 export const zoneOfRoot = (m: unknown): Zone => ROOT_MODULE_ZONES[nestClass(m).name]?.zone ?? 'SHARED';
@@ -45,9 +52,9 @@ export function appRoots(): unknown[] {
  * Fail closed: an entry that does not name an active root of this role, a duplicate, an empty reason, any exclusion under role `all`, or an excluded
  * root that a mounted module still imports through Nest, throws while the module is being composed. Nothing is ignored silently.
  */
-export type ExclusionOwner = 'platform' | 'marketplace' | 'provider';
+export type ExclusionOwner = 'platform' | 'marketplace' | 'provider' | 'admin';
 export interface RootExclusion { module: string; reason: string; servedBy: ExclusionOwner }
-export const EXCLUSION_OWNERS: readonly ExclusionOwner[] = ['platform', 'marketplace', 'provider'];
+export const EXCLUSION_OWNERS: readonly ExclusionOwner[] = ['platform', 'marketplace', 'provider', 'admin'];
 
 export interface RootSelection { active: unknown[]; dependencyRoots: unknown[]; otherZone: unknown[]; excluded: unknown[]; shared: number; own: number }
 /**
@@ -55,7 +62,7 @@ export interface RootSelection { active: unknown[]; dependencyRoots: unknown[]; 
  * (generated list, see scripts/gen-service-dependencies.ts: each entry is a measured hidden coupling, "KeptService needs OtherZoneService").
  * otherZone = left out because of its zone. excluded = left out because the service asked for it (RootExclusion).
  */
-export function selectRoots(role: ServiceRole, roots: unknown[] = appRoots(), deps: readonly string[] = role === 'all' ? [] : DEPENDENCY_ROOTS[role].map((d) => d.module), exclusions: readonly RootExclusion[] = []): RootSelection {
+export function selectRoots(role: ServiceRole, roots: unknown[] = appRoots(), deps: readonly string[] = role === 'all' ? [] : (DEPENDENCY_ROOTS[role] ?? []).map((d) => d.module), exclusions: readonly RootExclusion[] = []): RootSelection {
   if (role === 'all') {
     if (exclusions.length) throw new Error('root exclusions are not allowed for role "all" (the monolith mounts every root; exclusions would be ignored silently)');
     return { active: roots, dependencyRoots: [], otherZone: [], excluded: [], shared: roots.filter((r) => zoneOfRoot(r) === 'SHARED').length, own: roots.length };
@@ -138,7 +145,7 @@ export function createServiceModule(role: ServiceRole, extra: unknown[] = [], de
   Module({ imports: [...(extra as never[]), ...(appRoots().filter((r) => loaded.has(r)) as never[])] })(ServiceRootModule); // AppModule order kept: APP_GUARD order matters
   (ServiceRootModule as unknown as Record<symbol, unknown>)[SERVICE_ROOT] = role;
   (ServiceRootModule as unknown as Record<symbol, unknown>)[SERVICE_EXCLUSIONS] = Object.freeze(exclusions.map((e) => Object.freeze({ ...e })));
-  Object.defineProperty(ServiceRootModule, 'name', { value: `${role === 'marketplace' ? 'Marketplace' : 'Provider'}ServiceModule` });
+  Object.defineProperty(ServiceRootModule, 'name', { value: SERVICE_MODULE_NAME[role] });
   return ServiceRootModule;
 }
 
