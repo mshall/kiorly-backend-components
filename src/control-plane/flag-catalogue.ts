@@ -438,6 +438,16 @@ export const PRODUCTS: Exclude<FlagProduct, 'all'>[] = ['kiorly-clinic', 'kiorly
 /** Flags Kiorly itself enforces: its own product plus `dental.marketplace` (a `kiorly-dental` key in the contracts whose category switch lives in Kiorly search). */
 export const KIORLY_OWN_FLAGS = FLAG_CATALOGUE.filter((f) => f.product === 'kiorly' || f.key === 'dental.marketplace' || f.key === 'dental.patient_app').map((f) => f.key);
 
+/**
+ * Keys a product's signed snapshot carries IN ADDITION to the keys of its own product (and `all`, and their dependencies). The Marketplace reads these keys of other products
+ * (audit W688, 27 Dec 2026); without them the snapshot consumer answers the code default, so an owner OFF on an ordinary key (`clinic.kiorly_listing`,
+ * `clinic.record_share_patient_app`) was invisible and a recorded gate on a locked key (`nurse.care_plans`, `dental.marketplace`, `dental.patient_app`) never opened it.
+ * Pure addition to the snapshot content: no definition changes its product, default, class or gate, no other product's snapshot changes.
+ */
+export const SNAPSHOT_EXTRA_KEYS: Readonly<Record<string, readonly string[]>> = {
+  kiorly: ['clinic.kiorly_listing', 'clinic.record_share_patient_app', 'nurse.care_plans', 'dental.marketplace', 'dental.patient_app'],
+};
+
 /** Flag keys are Kiorly keys only (`kiorly.<name>`; `clinic.kiorly_listing`, `lab.kiorly_bookings`, `pharmacy.kiorly_orders`, `nurse.individual_kiorly_listing`), the same spelling @kiorly/contracts 2.0.0 publishes. */
 export const flagKeyNames = (key: string): string[] => [key];
 
