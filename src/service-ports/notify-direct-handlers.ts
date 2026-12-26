@@ -85,7 +85,8 @@ export class NotifyDirectHandlers implements OnModuleInit {
     // cost alert was dropped). A purpose-level order (DIRECT_SEND_PURPOSE_ORDER) is policy and is never widened, and MARKETING keeps its own order.
     const purposeOrdered = DIRECT_SEND_PURPOSE_ORDER[i.purpose] !== undefined;
     const sole = addrs.length === 1 && !purposeOrdered && cls !== 'MARKETING' ? [addrs[0]!.channel] : [];
-    const order = [...(byChannel.has('PUSH') && !configured.includes('PUSH') ? ['PUSH' as MsgChannel] : []), ...configured, ...sole.filter((c) => !configured.includes(c))].filter((c) => byChannel.has(c));
+    // each channel is attempted at most once: a sole PUSH target is both the PUSH prefix and the sole target, and a failed or suppressed send must never be repeated on the same address (Kimi B-1); Set keeps first-seen order
+    const order = [...new Set([...(byChannel.has('PUSH') && !configured.includes('PUSH') ? ['PUSH' as MsgChannel] : []), ...configured, ...sole].filter((c) => byChannel.has(c)))];
     let last: Walk = { outcome: 'FAILED', channel: null, messageLogId: null, retryable: false, invalidToken: false };
     let suppressed = 0, tried = 0;
     for (const channel of order) {

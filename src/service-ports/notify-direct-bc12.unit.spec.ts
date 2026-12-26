@@ -67,6 +67,44 @@ describe('BC-1 (F-7): the public barrel exports the contract and isOpRemote', ()
   it.each(['isOpRemote', 'isOpServed', 'assertSendDirectInput', 'DIRECT_SEND_PURPOSE_CLASS', 'DIRECT_SEND_ERROR', 'DIRECT_SEND_LIMITS', 'sendDirectHashBody'])('%s', (n) => { expect(typeof (pub as any)[n]).not.toBe('undefined'); });
 });
 
+describe('BC-1 delta (Kimi B-1): a sole PUSH target is attempted exactly ONCE, whatever the first answer', () => {
+  const push = { channel: 'PUSH', kind: 'DEVICE_TOKEN', value: 'tok_synthetic_abcdefghij' };
+  const run = async (first: Record<string, unknown>) => {
+    const hub = { config: async () => MESSAGING_CHANNELS_DEFAULT(), send: jest.fn(async () => first) };
+    const registry = new PortRegistry();
+    new NotifyDirectHandlers(registry, hub as never, undefined, new SlidingWindowLimiter(), ON).onModuleInit();
+    const call = () => registry.get('notify' as never, 'sendDirect')(base({ purpose: 'AVAILABILITY_NOTICE', targets: [push] }) as never, { port: 'notify', op: 'sendDirect', remote: true, caller: 'marketplace' } as never);
+    return { hub, call };
+  };
+  it('a terminal failure: one hub.send, FAILED with the message log id', async () => {
+    const { hub, call } = await run({ ok: false, retryable: false, id: 'm1' });
+    await expect(call()).resolves.toMatchObject({ outcome: 'FAILED', channel: 'PUSH', messageLogId: 'm1', retryable: false });
+    expect(hub.send).toHaveBeenCalledTimes(1);
+  });
+  it('ADDRESS_SUPPRESSED: one hub.send, SUPPRESSED', async () => {
+    const { hub, call } = await run({ ok: false, error: 'ADDRESS_SUPPRESSED', retryable: false });
+    await expect(call()).resolves.toMatchObject({ outcome: 'SUPPRESSED', channel: 'PUSH' });
+    expect(hub.send).toHaveBeenCalledTimes(1);
+  });
+  it('a retryable failure: one hub.send, then the 502 RETRYABLE_FAILURE (key released), never a second push', async () => {
+    const { hub, call } = await run({ ok: false, retryable: true, id: 'm2' });
+    await expect(call()).rejects.toMatchObject({ status: 502, code: DIRECT_SEND_ERROR.RETRYABLE_FAILURE });
+    expect(hub.send).toHaveBeenCalledTimes(1);
+  });
+  it('a success is still one hub.send (unchanged)', async () => {
+    const { hub, call } = await run({ ok: true, id: 'm3' });
+    await expect(call()).resolves.toMatchObject({ outcome: 'SENT', channel: 'PUSH' });
+    expect(hub.send).toHaveBeenCalledTimes(1);
+  });
+  it('the intended order is kept: PUSH first, then the class order, each channel once (PUSH + SMS, both failing, SMS then none twice)', async () => {
+    const hub = { config: async () => MESSAGING_CHANNELS_DEFAULT(), send: jest.fn(async () => ({ ok: false, retryable: false })) };
+    const registry = new PortRegistry();
+    new NotifyDirectHandlers(registry, hub as never, undefined, new SlidingWindowLimiter(), ON).onModuleInit();
+    await registry.get('notify' as never, 'sendDirect')(base({ targets: [{ channel: 'SMS', kind: 'PHONE_E164', value: '+201000000001' }, push] }) as never, { port: 'notify', op: 'sendDirect', remote: true, caller: 'marketplace' } as never);
+    expect((hub.send.mock.calls as any[]).map((c) => c[0].channel)).toEqual(['PUSH', 'SMS']);
+  });
+});
+
 describe('BC-2 (F-3): sendDirect idempotency hash excludes issuedAt', () => {
   const ctx = { idempotencyKey: 'launch-notice:r1' };
   it('same logical message, new issuedAt: same hash (a re-run is a replay, not a 409)', () => {
@@ -78,7 +116,7 @@ describe('BC-2 (F-3): sendDirect idempotency hash excludes issuedAt', () => {
     const x = base({ recipient: email }); const y = Object.fromEntries(Object.entries(x).reverse());
     expect(sendDirectHashBody(x, ctx)).toBe(sendDirectHashBody(y, ctx));
   });
-  it.each([['body', { body: 'Other' }], ['recipient', { recipient: { kind: 'EMAIL', value: 'b@example.test' } }], ['purpose', { purpose: 'OPS_LEAD_ALERT' }], ['templateId', { templateId: 'x' }], ['market', { market: 'AE' }], ['subject', { subject: 'S' }]])('a different %s is a different hash (a key reused for another message is still a 409)', (_n, o) => {
+  it.each([['body', { body: 'Other' }], ['recipient', { recipient: { kind: 'EMAIL', value: 'b@example.test' } }], ['purpose', { purpose: 'OPS_LEAD_ALERT' }], ['templateId', { templateId: 'x' }], ['market', { market: 'AE' }], ['subject', { subject: 'S' }], ['targets value', { recipient: undefined, targets: [{ channel: 'EMAIL', kind: 'EMAIL', value: 'c@example.test' }] }]])('a different %s is a different hash (a key reused for another message is still a 409)', (_n, o) => {
     expect(sendDirectHashBody(base({ recipient: email, ...o }), ctx)).not.toBe(sendDirectHashBody(base({ recipient: email }), ctx));
   });
   it('is wired into the sendDirect op definition; the other ops are unchanged', () => {
