@@ -14,3 +14,7 @@ export { SnapshotFlagsModule } from './snapshot-flags.module';
 export type { SnapshotFlagsModuleOptions } from './snapshot-flags.module';
 export { SnapshotMarketState } from './snapshot-flags.market-state';
 export type { SnapshotMarketRow } from './snapshot-flags.market-state';
+export { MARKET_KEYS_SOURCE } from './market-keys-source';
+export type { MarketKeysSource } from './market-keys-source';
+export { effectiveFlags } from './effective-flags';
+export type { EffectiveFlagsSource } from './effective-flags';
