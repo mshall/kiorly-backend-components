@@ -3,7 +3,7 @@ import { toAuditRow } from './audit-row';
 import { applyAuditEvent } from './audit-owner-apply';
 import { auditModelOverrides, withAuditOutbox } from './with-audit-outbox';
 import { OwnerDb, ProducerDb } from './audit-fakes.testutil';
-import { consumeOnce } from '../outbox/data-split/cross-db-events';
+import { consumeOnce } from '../outbox/outbox-public';
 
 const row = (over: Partial<ActorAuditRow> = {}): ActorAuditRow => ({ id: 'a1', actor: 'user:7', action: 'growth.erase', resource: 'Subject', resourceId: 's1', metadata: { k: 1 }, createdAt: new Date('2026-12-27T10:00:00.123Z'), ...over });
 const wire = (r: ActorAuditRow) => JSON.parse(JSON.stringify(toEventData(r, 'actor')));

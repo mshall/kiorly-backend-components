@@ -1,8 +1,7 @@
 import { Prisma } from '@kiorly/prisma-client';
 import type { DatabaseName } from '../common/consumer-inputs';
-import { encodeTargets } from '../outbox/data-split/cross-db-events';
-import { OutboxService } from '../outbox/outbox.service';
-import type { EnqueueInput } from '../outbox/outbox.service';
+import { encodeTargets, OutboxService } from '../outbox/outbox-public';
+import type { EnqueueInput } from '../outbox/outbox-public';
 import { AUDIT_AGGREGATE_TYPE, AUDIT_RECORDED_EVENT, AnyAuditRow, AuditProfileName, DEFAULT_AUDIT_PROFILE, auditAggregateId, auditDedupeKey, resolveAuditProfile, toEventData } from './audit-event.contract';
 import { ToAuditRowOptions, toAuditRow } from './audit-row';
 

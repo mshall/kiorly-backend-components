@@ -1,6 +1,6 @@
 import { AuditProfileName, AUDIT_OWNER_CONSUMER, AUDIT_RECORDED_EVENT, parseAuditEvent } from './audit-event.contract';
 import type { DatabaseName } from '../common/consumer-inputs';
-import type { XdbEvent } from '../outbox/data-split/cross-db-events';
+import type { XdbEvent } from '../outbox/outbox-public';
 
 /** Structural view of the subscribe seam of CrossDbEvents (so the owner side needs no Nest instance in tests). */
 export interface AuditSubscriber {

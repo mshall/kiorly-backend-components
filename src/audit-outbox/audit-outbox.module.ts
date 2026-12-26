@@ -1,8 +1,7 @@
 import { Injectable, Module, OnModuleInit, Inject } from '@nestjs/common';
 import type { DynamicModule } from '@nestjs/common';
 import type { DatabaseName } from '../common/consumer-inputs';
-import { CrossDbEvents } from '../outbox/data-split/cross-db-events';
-import { DataSplitModule } from '../outbox/data-split/data-split.module';
+import { CrossDbEvents, DataSplitModule } from '../outbox/outbox-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditDrainState, auditPendingBefore } from './audit-drain-watermark';
 import { registerAuditOwner } from './audit-owner-apply';

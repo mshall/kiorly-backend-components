@@ -12,7 +12,7 @@ import { Test } from '@nestjs/testing';
 import { DataClients } from '../prisma/data-split/data-clients';
 import { PRISMA_RAW, PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
-import { OutboxService } from '../outbox/outbox.service';
+import { OutboxService } from '../outbox/outbox-public';
 import { AUDIT_RECORDED_EVENT, parseAuditEvent } from './audit-event.contract';
 import { auditPendingBefore, drainVerdict } from './audit-drain-watermark';
 import { withAuditOutbox } from './with-audit-outbox';

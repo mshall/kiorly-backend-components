@@ -1,7 +1,7 @@
 import { AUDIT_OWNER_CONSUMER, AUDIT_RECORDED_EVENT, AuditEventInvalidError, AuditRow, toEventData } from './audit-event.contract';
 import { applyAuditEvent, registerAuditOwner } from './audit-owner-apply';
 import { auditModelOverrides } from './with-audit-outbox';
-import { consumeOnce } from '../outbox/data-split/cross-db-events';
+import { consumeOnce } from '../outbox/outbox-public';
 import { OwnerDb, ProducerDb, chainHeads, rng, shuffle } from './audit-fakes.testutil';
 
 const TENANTS = ['t0', 't1', 't2', 't3', 't4'];
