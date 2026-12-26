@@ -2,6 +2,14 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.39.0 (minor, additive; `minorExponent` and `majorToMinor` move out of the policy module, AH-C2 task P12-04, W779)
+
+- New `common/minor-units.ts` holds the ISO 4217 exponent table, `minorExponent` and `majorToMinor`, moved verbatim (same 13 currencies, default 2, same `Math.round`). No imports, no database.
+- `policy/policy.calc.ts` re-exports both names, so `policy-public`, the `core` entry and every existing consumer (Provider `catalog.service.ts`) resolve the same functions; `finance-documents.ts` imports `common/minor-units` instead of the policy barrel, so a money-formatting consumer no longer pulls `PolicyService` and `PolicyModule`.
+- No export removed or renamed, no schema, no flag. A consumer needs no code change. This is what lets the Marketplace unmount `PolicyModule` (separate PR, after its owner route exists).
+- Tests (FIXTURE_TESTED): `minor-units.unit.spec.ts`, 18 currencies and edge inputs x 5 amounts against frozen results of the old implementation (0 differences), same-binding check on the policy barrel, `formatMinor` for 2, 3 and 0 digit currencies, no-import check.
+- Version note: PR 186 is 0.38.0 (coordinator order); this takes 0.39.0.
+
 ## 0.37.2 (patch; two fail-closed hardening fixes in `decideConsentFailClosed`, reviewer W739 nits N1 and N2 on 0.37.0, W750)
 
 - N1, `opts` is read inside the guard: a throwing `timeoutMs` getter, a Proxy whose `get` throws and a revoked Proxy as the options argument made `decideConsentFailClosed` reject, against its "never throws" contract. Now each is a deny `INVALID_INPUT` with code `CONSENT_INPUT_INVALID` (an unusable call is not retried with a default), and the port is not called. `null`, `undefined` and ordinary options behave as before.
