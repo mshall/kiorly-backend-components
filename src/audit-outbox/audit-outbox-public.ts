@@ -5,3 +5,8 @@ export { withAuditOutbox, auditModelOverrides, resolveAuditOutboxMode, AuditOutb
 export type { AuditOutboxMode, AuditOutboxOptions, AuditEnqueue } from './with-audit-outbox';
 export { applyAuditEvent, registerAuditOwner } from './audit-owner-apply';
 export type { AuditSubscriber } from './audit-owner-apply';
+export { auditPendingBefore, drainVerdict } from './audit-drain-watermark';
+export type { AuditDrainState, AuditDrainClient } from './audit-drain-watermark';
+export { scanAuditGuard, scanAuditGuardDir, stripComments } from './audit-guard';
+export type { AuditGuardViolation, AuditGuardRule, AuditGuardFile, AuditGuardOptions } from './audit-guard';
+export { AuditDrain, AuditOutboxProducerModule, AuditOutboxOwnerModule, AuditOwnerRegistrar, AUDIT_OWNER_DB } from './audit-outbox.module';

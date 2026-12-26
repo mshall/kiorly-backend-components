@@ -8,3 +8,10 @@ Owner: `registerAuditOwner(crossDb, { ownerDb })`; the handler validates with `p
 
 Rollback: set mode `off` (the default) or revert; events already enqueued are still delivered and applied idempotently. No row is ever deleted by this module.
 Not here: DI seam, drain watermark, CI guard, Marketplace wiring (PR B and later).
+
+## PR B additions (W826)
+
+- `PrismaModule.register({ extend })`: real `PrismaService` under `PRISMA_RAW`, public token maps to `extend(raw)`, hooks hidden on the public object (measured double `$connect` otherwise). See the CHANGELOG entry for the measured results.
+- `auditPendingBefore` and `drainVerdict` (day seal), `scanAuditGuard` and `scanAuditGuardDir` (CI guard for consumers), `AuditOutboxProducerModule` and `AuditOutboxOwnerModule.forRoot`.
+- Real-database proof: `npm run test:outbox-db -- audit-extends` (private database per run on `AUDIT_TEST_ADMIN_URL`, else `OUTBOX_TEST_ADMIN_URL`, else the local cluster on 5433).
+- Still not decided here: the `DEAD` rule, retention, deletion, demo-reset (class F or G).
