@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.44.1 (patch, additive; W915: `ReplicaService`, `ReplicaChange` and `REPLICA_EVENT` on the `outbox-public` facade; must merge BEFORE 0.45.0)
+
+- `outbox-public` now exports `ReplicaService`, `REPLICA_EVENT` and the type `ReplicaChange` from `outbox/data-split/replica`. The Marketplace counsel publisher (P12-16 PR-3) needs `ReplicaService` and was importing the deep path `@kiorly/platform/outbox/data-split/replica`, which fails the Marketplace `module-boundaries.unit.spec.ts` facade rule. `REPLICA_CONSUMER` and `ReplicaPayload` stay internal. Same class and value as before (re-export only); no schema, no behaviour change.
+- Version order: two other local branches already use 0.45.0 (`claude/w906-c-a` runPayouts guard and `claude/w912-p12-10` identity read ops). This patch is 0.44.1 and merges first; those rebase on top and keep 0.45.0.
+- Tests (FIXTURE_TESTED): `src/outbox/outbox-public-replica.unit.spec.ts`.
+
 ## 0.44.0 (minor, additive; AH-C2 P12-22 PR-2b W877: the counsel snapshot BUILDER next to the parser; stacked on 0.43.0 / PR 192)
 
 - New pure `buildCounselSnapshot({ market, asOf, rows })` (`commissions/counsel-snapshot-builder.ts`, exported by `commission-policy-public`), the publisher half of the allow-list that `parseCounselSnapshot` enforces on the owner (design P12-22 section 8, PR-2: "snapshot builder with allow-list and cap"). Written once so the Marketplace publisher (PR-3) and the owner reader cannot drift.
