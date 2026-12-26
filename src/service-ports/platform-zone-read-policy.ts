@@ -161,6 +161,7 @@ const SCOPE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const LOGICAL_MAX_ITEMS = 10;
 const LOGICAL_MAX_DEPTH = 4;
 const WHERE_MAX_LEAVES = 50;
+const WHERE_MAX_NODES = 200; // every where object counts, empty logical nodes included
 const VALUE_MAX = 200;
 const LIST_VALUE_MAX = 128;
 
@@ -184,10 +185,19 @@ const str = (v: unknown, max: number, what: string): string => {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw deny('INVALID_INPUT', `${what} must be a non-empty string of at most ${max} characters`);
   return v;
 };
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2})))?$/;
 const dateValue = (v: unknown): Date => {
-  const d = v instanceof Date ? v : typeof v === 'string' && v.length <= 40 ? new Date(v) : undefined;
-  if (!d || Number.isNaN(d.getTime())) throw deny('INVALID_INPUT', 'a date value must be a valid ISO date');
-  return d;
+  if (v instanceof Date) { if (Number.isNaN(v.getTime())) throw deny('INVALID_INPUT', 'a date value must be a valid ISO date'); return v; }
+  const m = typeof v === 'string' && v.length <= 40 ? ISO_DATE.exec(v) : null;
+  if (m) {
+    const [y, mo, d, h, mi, se, oh, om] = [m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]].map((n) => (n === undefined ? 0 : Number(n)));
+    const dim = new Date(Date.UTC(y, mo, 0)).getUTCDate(); // days in month `mo` (1 to 12)
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= dim && h < 24 && mi < 60 && se < 60 && oh < 24 && om < 60) {
+      const out = new Date(v as string);
+      if (!Number.isNaN(out.getTime())) return out;
+    }
+  }
+  throw deny('INVALID_INPUT', 'a date value must be a valid ISO date');
 };
 
 const STRING_OPS = ['equals', 'in', 'notIn'];
@@ -221,8 +231,9 @@ function parseField(name: string, spec: ScopedFieldType, v: unknown, maxIn: numb
   return out;
 }
 
-function parseWhere(policy: PlatformModelReadPolicy & { scoped: ScopedReadConfig }, node: unknown, depth: number, leaves: { n: number }): Record<string, unknown> {
+function parseWhere(policy: PlatformModelReadPolicy & { scoped: ScopedReadConfig }, node: unknown, depth: number, leaves: { n: number; nodes: number }): Record<string, unknown> {
   if (!plain(node)) throw deny('INVALID_INPUT', 'where must be a plain object');
+  if (++leaves.nodes > WHERE_MAX_NODES) throw deny('INVALID_INPUT', `where holds more than ${WHERE_MAX_NODES} nodes`);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(node)) {
     if (k === 'OR' || k === 'AND') {
@@ -255,7 +266,7 @@ export function sanitizeScopedPlatformZoneRead(model: string, op: string, raw: u
   if (!plain(raw)) throw deny('INVALID_INPUT', 'args must be a plain object');
   for (const k of Object.keys(raw)) if (!['where', 'select', 'take'].includes(k)) throw deny('OP_NOT_ALLOWED', 'args key is not allowed');
   if (!has(raw, 'where')) throw deny('INVALID_INPUT', 'where is required');
-  const where = parseWhere(policy, raw.where, 0, { n: 0 });
+  const where = parseWhere(policy, raw.where, 0, { n: 0, nodes: 0 });
 
   let select: Record<string, true>;
   if (raw.select === undefined) select = Object.fromEntries(policy.defaultSelect.map((f) => [f, true as const]));

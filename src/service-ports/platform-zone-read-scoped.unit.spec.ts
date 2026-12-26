@@ -49,6 +49,26 @@ describe('IdentityRelationship policy: the 14-column subset', () => {
   });
 });
 
+describe('review W990 (08f216fb): guard, node count, strict dates', () => {
+  it('T1: the unscoped sanitiser refuses a scoped model even for a VALID where (kills the deleted-guard mutant)', () => {
+    for (const op of ['findMany', 'findFirst', 'findUnique', 'count']) {
+      refused(() => sanitizePlatformZoneRead(M, op, { where: { id: 'r1' } }), 403, 'OP_NOT_ALLOWED');
+      refused(() => sanitizePlatformZoneRead(M, op, { where: { sourceId: 'o-synth-1' }, select: { id: true } }), 403, 'OP_NOT_ALLOWED');
+    }
+  });
+  it('N1: empty logical nodes count: 4 levels of OR x 10 of {} is refused, a small empty tree is accepted', () => {
+    const lvl = (inner: unknown) => ({ OR: Array.from({ length: 10 }, () => inner) });
+    refused(() => ok({ where: lvl(lvl(lvl(lvl({})))) }), 400, 'INVALID_INPUT');
+    expect(ok({ where: { OR: [{}, {}] } }).args.where).toEqual({ OR: [{}, {}] });
+  });
+  it('N2: dates are strict ISO 8601; rolled-over, partial and free-form strings are refused', () => {
+    for (const d of ['12', 'Dec 1', '2026-02-31', '2026-13-01', '2026-12-27 10:00', '2026-12-27T25:00:00Z', '2026-12-27T10:61:00Z', '2026-12-27T10:00:00', '1e3', ' 2026-12-27']) refused(() => ok({ where: { validFrom: { gt: d } } }), 400, 'INVALID_INPUT');
+    for (const d of ['2026-12-27', '2026-12-27T10:00Z', '2026-12-27T10:00:00Z', '2026-12-27T10:00:00.123+04:00', '2028-02-29']) expect(ok({ where: { validFrom: { gt: d } } }).args.where).toEqual({ validFrom: { gt: new Date(d) } });
+    expect(ok({ where: { validFrom: new Date('2026-12-27T10:00:00Z') } }).args.where).toEqual({ validFrom: new Date('2026-12-27T10:00:00Z') });
+    refused(() => ok({ where: { validFrom: new Date('x') } }), 400, 'INVALID_INPUT');
+  });
+});
+
 describe('scope validation', () => {
   it('accepts ENTITY_SET with 1 to 50 ids that match the id pattern, deduplicated', () => {
     expect(ok({ where: { sourceId: 'o-synth-1' } }, { kind: 'ENTITY_SET', ids: ['o-synth-1', 'o-synth-1', 'a-synth:2'] }).scope).toEqual({ kind: 'ENTITY_SET', ids: ['o-synth-1', 'a-synth:2'] });
