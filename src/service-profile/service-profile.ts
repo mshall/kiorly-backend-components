@@ -34,34 +34,117 @@ export function appRoots(): unknown[] {
   return Reflect.getMetadata('imports', appModule) ?? [];
 }
 
-export interface RootSelection { active: unknown[]; dependencyRoots: unknown[]; otherZone: unknown[]; shared: number; own: number }
 /**
- * active = the zone's own roots plus SHARED. dependencyRoots = other-zone roots that kept modules still need for Nest DI (generated list, see
- * scripts/gen-service-dependencies.ts: each entry is a measured hidden coupling, "KeptService needs OtherZoneService"). otherZone = left out entirely.
+ * Opt-in root exclusion (AH-C2 Phase B, S5): a service names AppModule roots that it must NOT mount at all, so that module's controllers, providers,
+ * start-up work, schedulers and APP_GUARDs do not exist in this process. Nothing is excluded unless the composition root passes a non-empty list; with
+ * no list every existing consumer composes exactly what it composed before. The list is data, not a role: `KIORLY_SERVICE_ROLE` keeps its three values
+ * (a fourth value would be mapped by an unaware entrypoint to the monolith, which is fail-open).
+ *   module    the AppModule root class name, as keyed in module-zones.json
+ *   reason    why this service does not mount it (audit text, never empty)
+ *   servedBy  which process serves those routes instead; informational, the edge routing is configured elsewhere
+ * Fail closed: an entry that does not name an active root of this role, a duplicate, an empty reason, any exclusion under role `all`, or an excluded
+ * root that a mounted module still imports through Nest, throws while the module is being composed. Nothing is ignored silently.
  */
-export function selectRoots(role: ServiceRole, roots: unknown[] = appRoots(), deps: readonly string[] = role === 'all' ? [] : DEPENDENCY_ROOTS[role].map((d) => d.module)): RootSelection {
-  if (role === 'all') return { active: roots, dependencyRoots: [], otherZone: [], shared: roots.filter((r) => zoneOfRoot(r) === 'SHARED').length, own: roots.length };
+export type ExclusionOwner = 'platform' | 'marketplace' | 'provider';
+export interface RootExclusion { module: string; reason: string; servedBy: ExclusionOwner }
+export const EXCLUSION_OWNERS: readonly ExclusionOwner[] = ['platform', 'marketplace', 'provider'];
+
+export interface RootSelection { active: unknown[]; dependencyRoots: unknown[]; otherZone: unknown[]; excluded: unknown[]; shared: number; own: number }
+/**
+ * active = the zone's own roots plus SHARED, minus the opt-in exclusions. dependencyRoots = other-zone roots that kept modules still need for Nest DI
+ * (generated list, see scripts/gen-service-dependencies.ts: each entry is a measured hidden coupling, "KeptService needs OtherZoneService").
+ * otherZone = left out because of its zone. excluded = left out because the service asked for it (RootExclusion).
+ */
+export function selectRoots(role: ServiceRole, roots: unknown[] = appRoots(), deps: readonly string[] = role === 'all' ? [] : DEPENDENCY_ROOTS[role].map((d) => d.module), exclusions: readonly RootExclusion[] = []): RootSelection {
+  if (role === 'all') {
+    if (exclusions.length) throw new Error('root exclusions are not allowed for role "all" (the monolith mounts every root; exclusions would be ignored silently)');
+    return { active: roots, dependencyRoots: [], otherZone: [], excluded: [], shared: roots.filter((r) => zoneOfRoot(r) === 'SHARED').length, own: roots.length };
+  }
   const own = ZONE_OF_ROLE[role];
   const keep = (r: unknown) => { const z = zoneOfRoot(r); return z === own || z === 'SHARED' || z === 'UNCLASSIFIED'; };
-  const active = roots.filter(keep);
+  const zoneActive = roots.filter(keep);
+  const names = validateExclusions(exclusions, zoneActive.map((r) => nestClass(r).name), roots.map((r) => nestClass(r).name), role);
+  const excluded = zoneActive.filter((r) => names.has(nestClass(r).name));
+  const active = zoneActive.filter((r) => !excluded.includes(r));
   const dependencyRoots = roots.filter((r) => !keep(r) && deps.includes(nestClass(r).name));
-  return { active, dependencyRoots, otherZone: roots.filter((r) => !keep(r) && !dependencyRoots.includes(r)), shared: active.filter((r) => zoneOfRoot(r) === 'SHARED').length, own: active.filter((r) => zoneOfRoot(r) === own).length };
+  return { active, dependencyRoots, otherZone: roots.filter((r) => !keep(r) && !dependencyRoots.includes(r)), excluded, shared: active.filter((r) => zoneOfRoot(r) === 'SHARED').length, own: active.filter((r) => zoneOfRoot(r) === own).length };
+}
+
+function validateExclusions(exclusions: readonly RootExclusion[], activeNames: readonly string[], allNames: readonly string[], role: ServiceRole): Set<string> {
+  const seen = new Set<string>();
+  for (const e of exclusions) {
+    const where = `root exclusion ${JSON.stringify(e?.module)} for role ${role}`;
+    if (typeof e?.module !== 'string' || !e.module.trim()) throw new Error('root exclusion needs a module class name');
+    if (typeof e.reason !== 'string' || !e.reason.trim()) throw new Error(`${where} needs a reason`);
+    if (!EXCLUSION_OWNERS.includes(e.servedBy)) throw new Error(`${where} needs servedBy, one of ${EXCLUSION_OWNERS.join(', ')}`);
+    if (seen.has(e.module)) throw new Error(`${where} is listed twice`);
+    seen.add(e.module);
+    if (!allNames.includes(e.module)) throw new Error(`${where} names no AppModule root (typo or stale list)`);
+    if (!activeNames.includes(e.module)) throw new Error(`${where} names a root this role does not mount anyway (other zone); remove the entry`);
+  }
+  return seen;
+}
+
+/** Module classes a module imports through Nest metadata, resolving dynamic modules and forwardRef. A promise import cannot be read statically and is skipped. */
+function importedClasses(m: unknown): Function[] {
+  const meta = m as { module?: Function; imports?: unknown[] };
+  const cls = nestClass(m);
+  const raw = [...((Reflect.getMetadata('imports', cls) as unknown[] | undefined) ?? []), ...(meta.module && Array.isArray(meta.imports) ? meta.imports : [])];
+  const out: Function[] = [];
+  for (const i of raw) {
+    const r = (i as { forwardRef?: () => unknown })?.forwardRef ? (i as { forwardRef: () => unknown }).forwardRef() : i;
+    if (r && typeof (r as Promise<unknown>).then !== 'function') out.push(r as Function);
+  }
+  return out;
+}
+
+/** For each excluded root, the mounted module (by class name) that still imports it, found by walking Nest import metadata from the modules that stay. */
+export function excludedRootReferences(mounted: unknown[], excluded: unknown[]): Array<{ excluded: string; importedBy: string }> {
+  const target = new Set(excluded.map((r) => nestClass(r).name));
+  const found: Array<{ excluded: string; importedBy: string }> = [];
+  const visited = new Set<Function>();
+  const stack: unknown[] = [...mounted];
+  while (stack.length) {
+    const m = stack.pop();
+    const cls = nestClass(m);
+    if (visited.has(cls)) continue;
+    visited.add(cls);
+    for (const child of importedClasses(m)) {
+      const c = nestClass(child);
+      if (target.has(c.name)) found.push({ excluded: c.name, importedBy: cls.name });
+      else stack.push(child);
+    }
+  }
+  return found;
 }
 
 /** The Nest root module of a service: the selected AppModule roots, plus the service-health module (new routes, never in the monolith). */
-export function createServiceModule(role: ServiceRole, extra: unknown[] = [], deps?: readonly string[]): Type<unknown> {
-  if (role === 'all') { if (!appModule) throw new Error('useAppModule(AppModule) must be called first'); return appModule; }
-  const sel = selectRoots(role, appRoots(), deps);
+export function createServiceModule(role: ServiceRole, extra: unknown[] = [], deps?: readonly string[], exclusions: readonly RootExclusion[] = []): Type<unknown> {
+  if (role === 'all') {
+    if (!appModule) throw new Error('useAppModule(AppModule) must be called first');
+    if (exclusions.length) throw new Error('root exclusions are not allowed for role "all" (the monolith mounts every root; exclusions would be ignored silently)');
+    return appModule;
+  }
+  const sel = selectRoots(role, appRoots(), deps, exclusions);
+  const stillImported = excludedRootReferences([...(extra as unknown[]), ...sel.active, ...sel.dependencyRoots], sel.excluded);
+  if (stillImported.length) throw new Error(`root exclusion refused: ${stillImported.map((r) => `${r.excluded} is still imported by ${r.importedBy}`).join('; ')} (an imported module loads whole, with its controllers, providers and guards; exclude the importer too or break the import)`);
   const loaded = new Set([...sel.active, ...sel.dependencyRoots]);
   class ServiceRootModule {}
   Module({ imports: [...(extra as never[]), ...(appRoots().filter((r) => loaded.has(r)) as never[])] })(ServiceRootModule); // AppModule order kept: APP_GUARD order matters
   (ServiceRootModule as unknown as Record<symbol, unknown>)[SERVICE_ROOT] = role;
+  (ServiceRootModule as unknown as Record<symbol, unknown>)[SERVICE_EXCLUSIONS] = Object.freeze(exclusions.map((e) => Object.freeze({ ...e })));
   Object.defineProperty(ServiceRootModule, 'name', { value: `${role === 'marketplace' ? 'Marketplace' : 'Provider'}ServiceModule` });
   return ServiceRootModule;
 }
 
 interface NestModuleNode { metatype?: Function; imports: Set<NestModuleNode>; controllers: Map<unknown, { metatype?: Function }> }
 export const SERVICE_ROOT = Symbol('kiorly.service.root');
+export const SERVICE_EXCLUSIONS = Symbol('kiorly.service.exclusions');
+/** The root exclusions this Nest container was composed with (empty for every service that passed none). */
+export function exclusionsOfContainer(container: ModulesContainer): readonly RootExclusion[] {
+  for (const n of container.values() as Iterable<NestModuleNode>) { const r = n.metatype && (n.metatype as unknown as Record<symbol, unknown>)[SERVICE_EXCLUSIONS]; if (Array.isArray(r)) return r as RootExclusion[]; }
+  return [];
+}
 /** The role this Nest container was composed for (two services can live in one process, as in tests, so never read it from the environment per request). */
 export function roleOfContainer(container: ModulesContainer): ServiceRole {
   for (const n of container.values() as Iterable<NestModuleNode>) { const r = n.metatype && (n.metatype as unknown as Record<symbol, unknown>)[SERVICE_ROOT]; if (typeof r === 'string') return r as ServiceRole; }
@@ -75,8 +158,9 @@ export function roleOfContainer(container: ModulesContainer): ServiceRole {
 export function dependencyOnlyControllers(container: ModulesContainer, role: ServiceRole): Set<Function> {
   if (role === 'all') return new Set();
   const nodes = [...container.values()] as unknown as NestModuleNode[];
-  const { dependencyRoots, otherZone } = selectRoots(role);
-  const foreignRoots = new Set([...dependencyRoots, ...otherZone].map(nestClass));
+  const { dependencyRoots, otherZone, excluded } = selectRoots(role, appRoots(), undefined, exclusionsOfContainer(container));
+  // an excluded root that is loaded anyway (an import the static check could not see) is treated as foreign: its controllers answer 404, never serve
+  const foreignRoots = new Set([...dependencyRoots, ...otherZone, ...excluded].map(nestClass));
   const keep = new Set<NestModuleNode>();
   const stack = nodes.filter((n) => n.metatype && (n.metatype as unknown as Record<symbol, unknown>)[SERVICE_ROOT]);
   while (stack.length) {
