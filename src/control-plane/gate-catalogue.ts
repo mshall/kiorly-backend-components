@@ -117,7 +117,7 @@ const ASSIGNMENT: Array<[string, string]> = [
   ...A('LAB-DEVICE-GO-LIVE', 'lab.device_gateway'),
   ...A('DENTAL-PILOT', 'dental.messaging', 'dental.patient_app', 'dental.marketplace'),
   ...A('FOUNDER-CLINIC-MOD', 'clinic.branch_hours_v2', 'clinic.patient_profile_v2', 'clinic.insurance_v2', 'clinic.enterprise_org', 'clinic.invoice_lifecycle', 'clinic.accountant_export', 'clinic.credential_expiry_v2', 'clinic.data_retention_v2', 'clinic.onboarding_provider_policy', 'clinic.onboarding_engine', 'clinic.credential_events', 'clinic.org_import_receiver'),
-  ...A('PROVIDER-ONBOARDING', 'lab.credential_register', 'lab.credential_events', 'pharmacy.credential_events', 'kiorly.provider_applicant_portal', 'kiorly.onboarding_document_intelligence', 'kiorly.provider_ops_center', 'kiorly.provider_provisioning', 'kiorly.enterprise_onboarding'),
+  ...A('PROVIDER-ONBOARDING', 'lab.credential_register', 'lab.credential_events', 'pharmacy.credential_events', 'kiorly.provider_ops_center', 'kiorly.provider_provisioning', 'kiorly.enterprise_onboarding'),
   ...A('PATIENT-ACQUISITION', 'patients.marketplace_acquisition', 'kiorly.patient_acquisition_activation'),
   ...A('SURGICAL-CARE', 'kiorly.surgical_care', 'kiorly.surgical_travel'),
   ...A('INSURANCE-PROGRAMME', 'kiorly.patient_insurance', 'kiorly.insurance_control_center'),
