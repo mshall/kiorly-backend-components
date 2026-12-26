@@ -60,6 +60,50 @@ afterAll(async () => {
 });
 beforeEach(reset);
 
+describe('real $extends, actor profile (W833): the 7-column Marketplace shape', () => {
+  const ACTOR = { ...OPTS, profile: 'actor' } as const;
+  const adata = (i: number, extra: Record<string, unknown> = {}) => ({ actor: `u${i}`, action: 'growth.erase', resource: 'Subject', resourceId: `s${i}`, metadata: { i }, ...extra });
+
+  it('commit and rollback: same atomicity as the tenant profile; payload carries profile actor; aggregateId is the single-log constant; owner parse accepts it', async () => {
+    const ext = withAuditOutbox(newPrisma(), ACTOR);
+    const at = new Date('2026-01-02T03:04:05.678Z');
+    const out: any = await ext.$transaction(async (tx: any) => { await tx.$executeRawUnsafe(`INSERT INTO w826_biz (id) VALUES ('a1')`); return tx.auditLog.create({ data: adata(1, { id: 'actor-id-1', createdAt: at }) }); });
+    expect(await counts()).toEqual({ biz: 1, outbox: 1, local: 0 });
+    expect(out).toEqual({ id: 'actor-id-1', actor: 'u1', action: 'growth.erase', resource: 'Subject', resourceId: 's1', metadata: { i: 1 }, createdAt: at });
+    const ev = (await q.query('SELECT * FROM "OutboxEvent"')).rows[0];
+    expect(ev.aggregateId).toBe('kiorly'); expect(ev.dedupeKey).toBe('audit:actor-id-1'); expect(ev.payload.data.profile).toBe('actor');
+    const row = parseAuditEvent(ev.payload.data, 'actor');
+    expect(row).toEqual(out);
+    expect(() => parseAuditEvent(ev.payload.data)).toThrow(/does not match/);
+    await reset();
+    await expect(ext.$transaction(async (tx: any) => { await tx.$executeRawUnsafe(`INSERT INTO w826_biz (id) VALUES ('a2')`); await tx.auditLog.create({ data: adata(2) }); throw new Error('boom'); })).rejects.toThrow('boom');
+    expect(await counts()).toEqual({ biz: 0, outbox: 0, local: 0 });
+  });
+
+  it('500 transactions on 8 workers, every 7th rolled back: events = committed audit rows, orphans 0, local 0', async () => {
+    const ext = withAuditOutbox(newPrisma(), ACTOR);
+    const N = 500; let expectedBiz = 0; let next = 0;
+    const worker = async () => {
+      for (;;) {
+        const i = next++; if (i >= N) return;
+        try {
+          await ext.$transaction(async (tx: any) => { await tx.$executeRawUnsafe(`INSERT INTO w826_biz (id) VALUES ('p${i}')`); await tx.auditLog.create({ data: adata(i, { id: `p${i}` }) }); if (i % 7 === 0) throw new Error('rollback'); });
+          expectedBiz++;
+        } catch (e) { if ((e as Error).message !== 'rollback') throw e; }
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, worker));
+    expect(await counts()).toEqual({ biz: expectedBiz, outbox: expectedBiz, local: 0 });
+    expect(await scalar(`SELECT COUNT(*)::int n FROM "OutboxEvent" e WHERE NOT EXISTS (SELECT 1 FROM w826_biz b WHERE 'audit:' || b.id = e."dedupeKey")`)).toBe(0);
+  }, 120000);
+
+  it('a Clinic-shaped write on an actor-profile client is refused (unknown field) and writes nothing', async () => {
+    const ext = withAuditOutbox(newPrisma(), ACTOR);
+    await expect(ext.$transaction(async (tx: any) => { await tx.auditLog.create({ data: dataFor(1) }); })).rejects.toThrow(/unknown field/);
+    expect(await counts()).toEqual({ biz: 0, outbox: 0, local: 0 });
+  });
+});
+
 describe('real $extends: the outbox row is in the CALLER transaction', () => {
   it('commit: business row, one outbox event, 0 local audit rows; caller id and createdAt reach the event unchanged; parseAuditEvent accepts the stored payload', async () => {
     const ext = withAuditOutbox(newPrisma(), OPTS);

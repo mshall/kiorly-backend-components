@@ -1,12 +1,14 @@
-import { AUDIT_ROW_COLUMNS } from './audit-event.contract';
+import { AUDIT_PROFILES, AuditProfileName, DEFAULT_AUDIT_PROFILE } from './audit-event.contract';
 
 /**
  * Schema parity check for a consumer of the audit outbox (P12-19 PR C, plan T1: "a test fails if a column is added to AuditLog and not to the contract").
- * The contract (`AUDIT_ROW_COLUMNS`) follows the Clinic `AuditLog` model. A consumer passes the text of its own `schema.prisma` from a test of its own,
+ * The contract has two profiles: `tenant` (`AUDIT_ROW_COLUMNS`, the Clinic `AuditLog` model, default) and `actor` (the standalone Marketplace model). A consumer passes the text of its own `schema.prisma` from a test of its own,
  * so a column added or renamed on either side fails the build instead of failing at apply time on the owner. Pure, no file or database access, shared so it is not copied.
  */
 export interface AuditSchemaParity {
   ok: boolean;
+  /** The profile the model was compared with. */
+  profile: AuditProfileName;
   /** Present in the schema model, absent from the contract (the owner would reject the event as an unknown column, or lose the value). */
   extraInSchema: string[];
   /** Present in the contract, absent from the schema model. */
@@ -45,11 +47,12 @@ export function auditLogColumnsFromSchema(schema: string, model = 'AuditLog'): s
   return cols;
 }
 
-/** Compare the scalar columns of the model with `AUDIT_ROW_COLUMNS`. An enum-typed column is not a scalar here and would show as missingInSchema (fail closed). */
-export function checkAuditSchemaParity(schema: string, model = 'AuditLog'): AuditSchemaParity {
+/** Compare the scalar columns of the model with the columns of the profile (default `tenant` = `AUDIT_ROW_COLUMNS`; `actor` = `AUDIT_ACTOR_ROW_COLUMNS`). An enum-typed column is not a scalar here and would show as missingInSchema (fail closed). */
+export function checkAuditSchemaParity(schema: string, model = 'AuditLog', profile: AuditProfileName = DEFAULT_AUDIT_PROFILE): AuditSchemaParity {
+  if (!AUDIT_PROFILES[profile]) throw new Error(`audit schema parity: unknown profile ${String(profile)}`);
   const columns = auditLogColumnsFromSchema(schema, model);
-  const contract = AUDIT_ROW_COLUMNS as readonly string[];
+  const contract = AUDIT_PROFILES[profile].columns;
   const extraInSchema = columns.filter((c) => !contract.includes(c));
   const missingInSchema = contract.filter((c) => !columns.includes(c));
-  return { ok: extraInSchema.length === 0 && missingInSchema.length === 0, extraInSchema, missingInSchema: [...missingInSchema], columns };
+  return { profile, ok: extraInSchema.length === 0 && missingInSchema.length === 0, extraInSchema, missingInSchema: [...missingInSchema], columns };
 }

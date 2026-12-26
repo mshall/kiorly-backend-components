@@ -1,4 +1,4 @@
-import { AUDIT_ROW_COLUMNS } from './audit-event.contract';
+import { AUDIT_ACTOR_ROW_COLUMNS, AUDIT_ROW_COLUMNS } from './audit-event.contract';
 import { auditLogColumnsFromSchema, checkAuditSchemaParity } from './audit-schema-parity';
 
 // Shape of the Clinic AuditLog model (Clinic apps/api/prisma/schema.prisma, read 27 Dec 2026), reproduced as a fixture.
@@ -45,12 +45,23 @@ describe('audit schema parity (T1, consumer side)', () => {
     expect(renamed.extraInSchema).toEqual(['targetId']);
     expect(renamed.missingInSchema).toEqual(['resourceId']);
   });
-  it('an actor-shaped model (the backend-components .dev schema, the Marketplace schema) does not pass', () => {
+  it('an actor-shaped model does not pass the DEFAULT (tenant) profile, and passes the actor profile (W833)', () => {
     const actorShaped = 'model AuditLog {\n  id String @id\n  actor String\n  action String\n  resource String\n  resourceId String?\n  metadata Json?\n  createdAt DateTime @default(now())\n  @@index([createdAt])\n}';
     const r = checkAuditSchemaParity(actorShaped);
     expect(r.ok).toBe(false);
     expect(r.extraInSchema).toEqual(['actor']);
     expect(r.missingInSchema).toEqual(expect.arrayContaining(['tenantId', 'actorId', 'clinicId', 'patientId', 'patientMrn']));
+    expect(r.profile).toBe('tenant');
+    expect(checkAuditSchemaParity(actorShaped, 'AuditLog', 'actor')).toMatchObject({ ok: true, profile: 'actor', extraInSchema: [], missingInSchema: [] });
+    expect(new Set(checkAuditSchemaParity(actorShaped, 'AuditLog', 'actor').columns)).toEqual(new Set(AUDIT_ACTOR_ROW_COLUMNS));
+  });
+  it('actor profile: the Clinic model fails it, and a drifted actor model names the column', () => {
+    const c = checkAuditSchemaParity(CLINIC, 'AuditLog', 'actor');
+    expect(c.ok).toBe(false); expect(c.extraInSchema).toEqual(expect.arrayContaining(['tenantId', 'actorId', 'clinicId', 'patientId', 'patientMrn']));
+    const actorShaped = 'model AuditLog {\n  id String @id\n  actor String\n  action String\n  resource String\n  resourceId String?\n  metadata Json?\n  createdAt DateTime @default(now())\n  tenantId String?\n}';
+    const d = checkAuditSchemaParity(actorShaped, 'AuditLog', 'actor');
+    expect(d.ok).toBe(false); expect(d.extraInSchema).toEqual(['tenantId']);
+    expect(() => checkAuditSchemaParity(CLINIC, 'AuditLog', 'bogus' as never)).toThrow(/unknown profile/);
   });
   it('an enum-typed or list column cannot hide: it is missing from the scalar set (fail closed)', () => {
     const r = checkAuditSchemaParity(CLINIC.replace('action     String', 'action     AuditAction'));

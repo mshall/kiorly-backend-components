@@ -3,7 +3,7 @@ import type { DatabaseName } from '../common/consumer-inputs';
 import { encodeTargets } from '../outbox/data-split/cross-db-events';
 import { OutboxService } from '../outbox/outbox.service';
 import type { EnqueueInput } from '../outbox/outbox.service';
-import { AUDIT_AGGREGATE_TYPE, AUDIT_RECORDED_EVENT, AuditRow, auditDedupeKey, toEventData } from './audit-event.contract';
+import { AUDIT_AGGREGATE_TYPE, AUDIT_RECORDED_EVENT, AnyAuditRow, AuditProfileName, DEFAULT_AUDIT_PROFILE, auditAggregateId, auditDedupeKey, resolveAuditProfile, toEventData } from './audit-event.contract';
 import { ToAuditRowOptions, toAuditRow } from './audit-row';
 
 /**
@@ -18,6 +18,8 @@ import { ToAuditRowOptions, toAuditRow } from './audit-row';
 
 export type AuditOutboxMode = 'off' | 'outbox';
 export const AUDIT_OUTBOX_MODE_ENV = 'AUDIT_OUTBOX_MODE';
+/** Row-shape profile of the audit table: "tenant" (default, Clinic 11 columns) or "actor" (standalone Marketplace 7 columns). Read when `profile` is undefined. */
+export const AUDIT_OUTBOX_PROFILE_ENV = 'AUDIT_OUTBOX_PROFILE';
 
 /** undefined or empty means "off". Anything other than "off" or "outbox" throws: a typo must not silently leave audit writes on the old path. */
 export function resolveAuditOutboxMode(raw: string | undefined | null): AuditOutboxMode {
@@ -36,6 +38,8 @@ export interface AuditOutboxOptions {
   ownerDb?: DatabaseName;
   /** Database of the writing service (envelope sourceDb). Required in mode "outbox"; must differ from ownerDb. */
   sourceDb?: DatabaseName;
+  /** "tenant" (default; also read from AUDIT_OUTBOX_PROFILE when this is undefined) or "actor". Has no effect in mode "off". */
+  profile?: string;
   /** Test seams. */
   enqueue?: AuditEnqueue;
   rowOptions?: ToAuditRowOptions;
@@ -56,21 +60,22 @@ export class AuditOutboxDuplicateError extends Error {
 }
 
 /** The two model overrides. Exported so tests (and later the composition root) can drive them on any client without a real Prisma `$extends`. */
-export function auditModelOverrides(opts: Required<Pick<AuditOutboxOptions, 'ownerDb' | 'sourceDb'>> & Pick<AuditOutboxOptions, 'enqueue' | 'rowOptions' | 'parentOf'>) {
+export function auditModelOverrides(opts: Required<Pick<AuditOutboxOptions, 'ownerDb' | 'sourceDb'>> & Pick<AuditOutboxOptions, 'enqueue' | 'rowOptions' | 'parentOf'> & { profile?: AuditProfileName }) {
+  const profile = opts.profile ?? DEFAULT_AUDIT_PROFILE;
   const enqueue = opts.enqueue ?? defaultEnqueue;
   const parentOf = opts.parentOf ?? defaultParentOf;
   const target = encodeTargets([opts.ownerDb]);
-  const publish = async (client: unknown, row: AuditRow): Promise<boolean> => {
+  const publish = async (client: unknown, row: AnyAuditRow): Promise<boolean> => {
     const made = await enqueue(client, {
-      type: AUDIT_RECORDED_EVENT, aggregateType: AUDIT_AGGREGATE_TYPE, aggregateId: row.tenantId, target, dedupeKey: auditDedupeKey(row.id),
-      payload: { sourceDb: opts.sourceDb, targets: [opts.ownerDb], data: toEventData(row) } as unknown as Record<string, unknown>,
+      type: AUDIT_RECORDED_EVENT, aggregateType: AUDIT_AGGREGATE_TYPE, aggregateId: auditAggregateId(row, profile), target, dedupeKey: auditDedupeKey(row.id),
+      payload: { sourceDb: opts.sourceDb, targets: [opts.ownerDb], data: toEventData(row as never, profile as never) } as unknown as Record<string, unknown>,
     });
     return made !== null && made !== undefined; // null: the same audit id was already enqueued
   };
   return {
     async create(this: unknown, args: CreateArgs): Promise<unknown> {
       if (args.include !== undefined) throw new Error('audit outbox: auditLog.create with include is not supported');
-      const row = toAuditRow(args.data, opts.rowOptions);
+      const row = toAuditRow(args.data, { ...opts.rowOptions, profile });
       if (!(await publish(parentOf(this), row))) throw new AuditOutboxDuplicateError(row.id);
       if (!args.select) return row;
       const out: Record<string, unknown> = {};
@@ -82,7 +87,7 @@ export function auditModelOverrides(opts: Required<Pick<AuditOutboxOptions, 'own
       const client = parentOf(this);
       let count = 0;
       for (const d of list) {
-        const row = toAuditRow(d, opts.rowOptions);
+        const row = toAuditRow(d, { ...opts.rowOptions, profile });
         if (await publish(client, row)) count++;
         else if (!args.skipDuplicates) throw new AuditOutboxDuplicateError(row.id);
       }
@@ -103,6 +108,7 @@ export function withAuditOutbox<T extends Extendable>(base: T, opts: AuditOutbox
   if (mode === 'off') return base;
   if (!opts.ownerDb || !opts.sourceDb) throw new Error('audit outbox mode "outbox" needs ownerDb and sourceDb');
   if (opts.ownerDb === opts.sourceDb) throw new Error('audit outbox: ownerDb and sourceDb must differ (an event that targets its own database is not a cross-database event)');
-  const overrides = auditModelOverrides({ ownerDb: opts.ownerDb, sourceDb: opts.sourceDb, enqueue: opts.enqueue, rowOptions: { nullSentinels: [Prisma.DbNull, Prisma.JsonNull, Prisma.AnyNull], ...opts.rowOptions }, parentOf: opts.parentOf });
+  const profile = resolveAuditProfile(opts.profile !== undefined ? opts.profile : process.env[AUDIT_OUTBOX_PROFILE_ENV]);
+  const overrides = auditModelOverrides({ profile, ownerDb: opts.ownerDb, sourceDb: opts.sourceDb, enqueue: opts.enqueue, rowOptions: { nullSentinels: [Prisma.DbNull, Prisma.JsonNull, Prisma.AnyNull], ...opts.rowOptions }, parentOf: opts.parentOf });
   return base.$extends({ name: 'audit-outbox', model: { auditLog: overrides } }) as T;
 }
