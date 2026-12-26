@@ -33,6 +33,25 @@ export const isPortRemote = (port: PortName, env: Env = process.env) => {
   if ((env.KIORLY_PORT_TRANSPORT ?? '').trim().toLowerCase() !== 'http') return false;
   return PORT_DEFS[port].callee !== ownZone(env) && !isPortServed(port, env);
 };
+/**
+ * P12-02-4a: per-OP remote flags of the three new notify ops (design section 8.2). Each is unset = LOCAL by default and a start-up error on any value but `true` or `false`, so rolling back the
+ * one-time-code op does not touch the others. They are independent of the port-level `SEPARATION_PORT_NOTIFY_REMOTE`, which keeps meaning `notify.send` only.
+ */
+export const OP_REMOTE_FLAGS: Record<string, string> = {
+  'notify.sendDirect': 'SEPARATION_PORT_NOTIFY_SENDDIRECT_REMOTE', 'notify.sendSecure': 'SEPARATION_PORT_NOTIFY_SENDSECURE_REMOTE', 'notify.receiveInbound': 'SEPARATION_PORT_NOTIFY_RECEIVEINBOUND_REMOTE',
+};
+function opFlag(name: string, env: Env): boolean {
+  const v = (env[name] ?? '').trim().toLowerCase();
+  if (v === '') return false;
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  throw new Error(`${name} must be true or false`); // the value is never echoed
+}
+/** Per-op decision: the three new notify ops follow their own flag only; every other op keeps the port-level rule (`isPortRemote`). */
+export const isOpRemote = (port: PortName, op: string, env: Env = process.env): boolean => {
+  const flag = OP_REMOTE_FLAGS[`${port}.${op}`];
+  return flag ? opFlag(flag, env) : isPortRemote(port, env);
+};
 export const isPortServed = (port: PortName, env: Env = process.env) => on(env[`SEPARATION_PORT_${envName(port)}_SERVE`]);
 export const peerUrl = (zone: string, env: Env = process.env) => (env[`SEPARATION_PEER_${zone}_URL`] ?? '').trim().replace(/\/$/, '') || undefined;
 export const portSecrets = (env: Env = process.env) => [env.SEPARATION_PORT_SECRET, env.SEPARATION_PORT_SECRET_PREVIOUS].map((s) => (s ?? '').trim()).filter((s) => s.length >= 32);
@@ -48,7 +67,8 @@ export const callerName = (env: Env = process.env) => (env.SEPARATION_PORT_CALLE
 export function assertPortTransportConfig(env: Env = process.env): PortName[] {
   const mode = portTransportMode(env);
   const names = Object.keys(PORT_DEFS) as PortName[];
-  const remote = names.filter((p) => isPortRemote(p, env));
+  const remoteOps = Object.entries(OP_REMOTE_FLAGS).filter(([k, flag]) => opFlag(flag, env) && (k.split('.')[0] as string)); // also validates every op flag (a typo is a start-up error)
+  const remote = names.filter((p) => isPortRemote(p, env) || remoteOps.some(([k]) => k.startsWith(`${p}.`)));
   if (mode === 'http' && !ownZone(env)) throw new Error('KIORLY_PORT_TRANSPORT=http needs KIORLY_SERVICE_ROLE=marketplace|provider: the monolith has no peer service');
   if (!remote.length) return [];
   const missing: string[] = [];

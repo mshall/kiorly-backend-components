@@ -4,14 +4,14 @@ import { OutboxService } from '../outbox/outbox-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { PortError, PortUnavailableError, portDeadlineAt, wire, type PortName } from './port-contract';
 import { PORT_DEFS } from './port-definitions';
-import { isPortRemote, portSecrets, type Env } from './port-config';
+import { isOpRemote, portSecrets, type Env } from './port-config';
 import { HttpPortTransport } from './http-port-transport';
 import { execIdempotent } from './idempotent-exec';
 import { PortRegistry } from './port-registry';
 import { PortStateStore } from './port-state-store';
 import { bodyHash } from './port-signing';
 
-export interface CallOptions { idempotencyKey?: string }
+export interface CallOptions { idempotencyKey?: string; /** `false`: a durable op is NOT queued when the peer is unavailable (the caller owns its retry); `true` never makes a non-durable op durable */ queue?: boolean }
 export type PortClient = Record<string, (input?: any, opts?: CallOptions) => Promise<any>>;
 export const QUEUED = Symbol.for('kiorly.port.queued');
 
@@ -50,7 +50,7 @@ export class PortClients implements OnModuleInit {
     const def = PORT_DEFS[port], opDef = def.ops[op];
     if (!opDef) throw new PortError(404, 'PORT_UNKNOWN_OP', `${port}.${op}`);
     if (opDef.mutating && !opts.idempotencyKey) throw new PortError(400, 'IDEMPOTENCY_KEY_REQUIRED', `${port}.${op} is state-changing`);
-    if (!isPortRemote(port, this.env)) {
+    if (!isOpRemote(port, op, this.env)) {
       const body = JSON.stringify(wire(input ?? {}));
       const hash = opDef.hashBody ? opDef.hashBody(JSON.parse(body), body, { secret: portSecrets(this.env)[0], idempotencyKey: opts.idempotencyKey }) : bodyHash(body);
       const receivedAtMs = Date.now(); // LOCAL has no relative header: the deadline is the default cap
@@ -60,7 +60,7 @@ export class PortClients implements OnModuleInit {
     try {
       return await this.transport.call(def, op, input, opts.idempotencyKey);
     } catch (e) {
-      if (e instanceof PortUnavailableError && opDef.durable && opts.idempotencyKey && this.outbox && this.prisma) {
+      if (e instanceof PortUnavailableError && opDef.durable && opts.queue !== false && opts.idempotencyKey && this.outbox && this.prisma) {
         await this.outbox.enqueue(this.prisma, { type: `svc.port.${port}.${op}`, aggregateType: 'ServicePort', aggregateId: opts.idempotencyKey, dedupeKey: `svc.port:${port}.${op}:${opts.idempotencyKey}`, payload: { input: wire(input ?? {}), key: opts.idempotencyKey } });
         return { queued: true, reason: e.code };
       }
