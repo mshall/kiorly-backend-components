@@ -37,3 +37,9 @@ Consequence for P12-11: callers that read the full row or select `phone`, `email
 ## 4. Not in scope
 
 Owner local reader wiring (`ZoneReads.provide`), turning on `SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE`, `allowedCallers`, Dependant and IdentityRelationship, the four writes of `patient.service.ts`, the raw SQL join in the Marketplace growth fraud job, counsel or legal values.
+
+## 5. Open items before `SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE` may be turned on (review W914; not part of this change)
+
+- C1: owner local reader wiring: an owner-only module, never a global module the Marketplace mounts (a local reader wins over remote in `ZoneReads.of`); see the Clinic design section 4.
+- C2: non-empty per-port `allowedCallers` plus a boot assertion (Clinic design 4.4). Today any caller with a valid signature could read `sub`, `market`, `preferredLocale` of any known `sub` (up to 100 per call); there is no tenant or subject scope (Clinic design 4.3 item 6 is not implemented). Acceptable only while the flag stays OFF.
+- C3: the P12-10 acceptance row (port answer equal to the old direct read on a 100% fixture matrix: exists, unknown subject, no consent, expired guardian) is not met by this change; the matrix belongs to P12-11 or a follow-up. `consentCheck` and `guardianCheck` are unchanged.

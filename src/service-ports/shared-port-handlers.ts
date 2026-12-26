@@ -29,7 +29,9 @@ const optionalString = (v: unknown): string | undefined => (typeof v === 'string
 export class SharedPortHandlers implements OnModuleInit {
   constructor(private readonly registry: PortRegistry, private readonly patients: PatientService, private readonly pay: PayService, private readonly flags: FlagsService, private readonly engagement: EngagementService, @Optional() @Inject(PATIENT_IDENTITY_MARKET_RESOLVER) private readonly marketOf?: PatientIdentityMarketResolver) {}
   /** The one rule of resolveSubject and resolveSubjects: only fields the port contract already names (exists, sub, locale, profileComplete, market). `locale` is the profile's `preferredLocale` (it read a column that does not exist before 0.47.0 and was always null). */
-  private async resolveOne(sub: string | undefined): Promise<Record<string, unknown>> {
+  private async resolveOne(raw: unknown): Promise<Record<string, unknown>> {
+    // ONE input rule for resolveSubject and resolveSubjects (fail closed): only a non-blank string of at most 200 characters is looked up, EXACTLY as sent (no trim, no coercion); anything else is { exists: false } without a read.
+    const sub = typeof raw === 'string' && raw.trim() && raw.length <= 200 ? raw : undefined;
     const p = sub ? await this.patients.profileBySub(sub) : null;
     if (!p) return { exists: false };
     const base = { exists: true, sub: p.sub, locale: (p as { preferredLocale?: string | null }).preferredLocale ?? null, profileComplete: !!(p.phone && p.nameEn) };
@@ -39,14 +41,14 @@ export class SharedPortHandlers implements OnModuleInit {
     return market ? { ...base, market } : base;
   }
   onModuleInit() {
-    this.registry.register('patient-identity', 'resolveSubject', async (i: { sub: string }) => this.resolveOne(i?.sub ? String(i.sub) : undefined));
+    this.registry.register('patient-identity', 'resolveSubject', async (i: { sub?: unknown } = {}) => this.resolveOne(i?.sub));
     // AH-C2 P12-10 (additive): the same answer as resolveSubject for up to RESOLVE_SUBJECTS_MAX subjects in one call (the Marketplace's `where sub in [...]` reads). Same fields, one rule: an unknown subject
     // is { exists: false }, a blank or non-string entry is { exists: false } without a read, duplicates are answered once per position. A bad shape or too many subjects is a 400, never a partial answer.
     this.registry.register('patient-identity', 'resolveSubjects', async (i: { subs?: unknown } = {}) => {
       const subs = i?.subs;
       if (!Array.isArray(subs) || subs.length === 0 || subs.length > RESOLVE_SUBJECTS_MAX) throw badRequest('INVALID_INPUT', `subs must hold 1 to ${RESOLVE_SUBJECTS_MAX} subjects`);
       const items = [];
-      for (const s of subs) items.push(await this.resolveOne(typeof s === 'string' && s.trim() && s.length <= 200 ? s.trim() : undefined));
+      for (const s of subs) items.push(await this.resolveOne(s));
       return { items };
     });
     // consentCheck: the existing PatientService.hasConsent (latest append-only ConsentRecord per purpose). Fail closed: a missing/blank subject, an unknown

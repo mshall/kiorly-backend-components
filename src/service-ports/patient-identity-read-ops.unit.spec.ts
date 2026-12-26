@@ -78,9 +78,9 @@ describe('sanitizePlatformZoneRead', () => {
     for (const m of ['Provider', 'NoSuchModel', 'toString', '__proto__', 'constructor']) refused(() => sanitizePlatformZoneRead(m, 'findMany', { where: { sub: 's' } }), 403, 'OP_NOT_ALLOWED');
   });
   it('never echoes a rejected value in the error', () => {
-    const secret = 'NATIONAL-ID-29001010101010';
+    const secret = 'NOT-A-REAL-ID-ZZZZ';
     for (const a of [{ where: { sub: 's', nameEn: secret } }, { where: { sub: 's' }, select: { [secret]: true } }, { where: { sub: { contains: secret } } }]) {
-      try { sanitizePlatformZoneRead('PatientProfile', 'findMany', a); } catch (e) { expect(String((e as Error).message)).not.toContain(secret.replace('NATIONAL-ID-', '')); }
+      try { sanitizePlatformZoneRead('PatientProfile', 'findMany', a); } catch (e) { expect(String((e as Error).message)).not.toContain('ZZZZ'); }
     }
     try { sanitizePlatformZoneRead('PatientProfile', 'findMany', { where: { sub: 's' }, select: { phone: true } }); } catch (e) { expect(JSON.stringify(e)).not.toContain('+20'); }
   });
@@ -154,11 +154,24 @@ describe('patient-identity.resolveSubjects and the locale field', () => {
     for (const it of r.items) for (const k of Object.keys(it)) expect(['exists', 'sub', 'locale', 'profileComplete', 'market']).toContain(k);
     expect(JSON.stringify(r)).not.toMatch(/Synthetic One|\+0000|enc/);
   });
+  it('the cap is the literal 50 (changing the constant fails this)', () => { expect(RESOLVE_SUBJECTS_MAX).toBe(50); });
+  it('resolveSubject and resolveSubjects apply ONE input rule: exact string, no trim, 200 cap, no coercion; padded is looked up as sent (not found), the rest never reach the read', async () => {
+    const t = setup();
+    const odd = [' s-synth-1', 's-synth-1 ', 'x'.repeat(201), '', '   ', 7, null, {}, ['s-synth-1']];
+    for (const v of odd) {
+      expect(await t.one(v)).toEqual({ exists: false });
+      expect(((await t.many([v])) as { items: unknown[] }).items).toEqual([{ exists: false }]);
+    }
+    // only the padded strings reach the read, EXACTLY as sent (never trimmed into a match); blank, oversized and non-string values never reach it
+    expect(new Set(t.patients.profileBySub.mock.calls.map((c) => c[0]))).toEqual(new Set([' s-synth-1', 's-synth-1 ']));
+    expect((await t.one('s-synth-1') as { exists: boolean }).exists).toBe(true);
+    expect(((await t.many(['s-synth-1'])) as { items: Array<{ exists: boolean }> }).items[0].exists).toBe(true);
+  });
   it('fails closed on a bad shape or too many subjects (400, no partial answer, no read)', async () => {
     const t = setup();
-    for (const subs of [undefined, null, 'a', {}, [], Array.from({ length: RESOLVE_SUBJECTS_MAX + 1 }, (_, i) => `s-synth-${i}`)]) await expect(Promise.resolve(t.many(subs))).rejects.toMatchObject({ status: 400 });
+    for (const subs of [undefined, null, 'a', {}, [], Array.from({ length: 51 }, (_, i) => `s-synth-${i}`)]) await expect(Promise.resolve(t.many(subs))).rejects.toMatchObject({ status: 400 });
     expect(t.patients.profileBySub).not.toHaveBeenCalled();
-    await expect(Promise.resolve(t.many(Array.from({ length: RESOLVE_SUBJECTS_MAX }, (_, i) => `s-synth-${i}`)))).resolves.toBeDefined();
+    await expect(Promise.resolve(t.many(Array.from({ length: 50 }, (_, i) => `s-synth-${i}`)))).resolves.toBeDefined();
   });
   it('an unexpected read failure propagates (never an empty or partial answer)', async () => {
     const registry = new PortRegistry();
