@@ -71,6 +71,11 @@ export class SharedPortHandlers implements OnModuleInit {
         throw e;
       }
     });
+    // AH-C2 P12-12a (additive, read only): G1 to G4. Same owner rule as guardianCheck, one place (patient/guardian-read-ops.ts). Fail closed on missing input; an unexpected failure propagates.
+    this.registry.register('patient-identity', 'guardianFacts', async (i: { sub?: unknown; dependantId?: unknown } = {}) => this.patients.guardianFacts(i));
+    this.registry.register('patient-identity', 'guardianSummary', async (i: { sub?: unknown; since?: unknown } = {}) => this.patients.guardianSummary(i));
+    this.registry.register('patient-identity', 'dependantsLive', async (i: { ids?: unknown } = {}) => this.patients.dependantsLive(i));
+    this.registry.register('patient-identity', 'guardianDependantIds', async (i: { sub?: unknown } = {}) => this.patients.guardianDependantIds(i));
     this.registry.register('pay', 'intentForBooking', async (i: { bookingId: string }) => {
       const p = i?.bookingId ? await this.pay.intentForBooking(String(i.bookingId)) : null;
       return p ? { paymentId: p.id, status: p.status, amountMinor: p.amountMinor, currency: p.currency } : null;
