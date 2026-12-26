@@ -133,6 +133,11 @@
   "pay/pay-counsel-boot.unit.spec.ts",
   "commissions/counsel-snapshot-builder.ts",
   "commissions/counsel-snapshot-builder.unit.spec.ts",
+  "common/config-snapshot-allowlist.ts",
+  "pay/orchestration/pay-control-plane-snapshot.ts",
+  "pay/orchestration/pay-control-plane-snapshot.unit.spec.ts",
+  "market/market-profile-snapshot.ts",
+  "market/market-profile-snapshot.unit.spec.ts",
   "service-ports/platform-zone-read-policy.ts",
   "service-ports/patient-identity-read-ops.unit.spec.ts"
  ],

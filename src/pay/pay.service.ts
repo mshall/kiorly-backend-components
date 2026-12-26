@@ -26,7 +26,7 @@ import { depositLines as composeLines, splitDeposit } from './deposit-allocation
 import { postLedgerTx } from './pay-ledger';
 import { COMMISSION_NETTING_PORT, type CommissionNettingPort } from '../common/commission-netting-port';
 import { PAYOUT_ROUTE_GATE_PORT, type PayoutRouteGatePort } from '../common/payout-route-gate-port';
-import { COUNSEL_RECORD_SOURCE, assertCounselBoot } from '../common/counsel-source-binding';
+import { COUNSEL_RECORD_SOURCE, PAYOUT_GATE_UNBOUND, assertCounselBoot, payoutGateRefusal } from '../common/counsel-source-binding';
 import { PayReconcileService } from './pay-reconcile.service';
 import { unavailable } from '../common/errors';
 import { PSP_EVENT_TYPES } from '../common/providers/vendors/psp-event';
@@ -801,6 +801,9 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
 
   /** Weekly, idempotent. Each released, unpaid deposit is claimed exactly once; Kiorly is told via outbox with payoutRef. */
   async runPayouts(input: { clinicId?: string; now?: Date } | Date = {}) {
+    // P12-23 C-a: fail closed at RUN time too (not only at boot): in real mode an unbound payout gate must never mean "nothing is blocked". Checked before any read or claim; mock mode unchanged.
+    const gateRefusal = payoutGateRefusal({ real: cfg().pspMode === 'real', routeGate: this.routeGate });
+    if (gateRefusal) throw unavailable(PAYOUT_GATE_UNBOUND, gateRefusal);
     const now = input instanceof Date ? input : (input.now ?? new Date());
     const clinicId = input instanceof Date ? undefined : input.clinicId;
     const period = isoWeek(now);
