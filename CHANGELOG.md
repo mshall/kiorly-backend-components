@@ -2,6 +2,11 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.36.1 (patch, additive data; the `kiorly` snapshot carries the other-product keys the Marketplace reads, W688, stacked on 0.36.0)
+
+- New `SNAPSHOT_EXTRA_KEYS` (`flag-catalogue.ts`): `{ kiorly: [clinic.kiorly_listing, clinic.record_share_patient_app, nurse.care_plans, dental.marketplace, dental.patient_app] }`, added to the `kiorly` product snapshot by `FlagsService.snapshot` (with their dependencies). Found by the key audit of the Marketplace wiring: these keys are read there (the last two by `GET flags/effective`) but belong to other products, so the snapshot consumer answered the code default: an owner OFF on the two ordinary keys was invisible, a recorded gate on the three locked keys never opened them (strict, never permissive).
+- No definition changes its product, default, class or gate; no other product's snapshot changes (tested for all 6 other products); the catalogue disagreement on `clinic.migration_hub_v1`, `account.passkeys`, `kiorly.provider_applicant_portal`, `kiorly.onboarding_document_intelligence` is untouched (catalogue owner). The `kiorly` snapshot grows by the 5 keys and their dependencies; consumers read it as before. Test: `snapshot-extra-keys.unit.spec.ts` (FIXTURE_TESTED). Not deployed.
+
 ## 0.36.0 (minor, additive; the snapshot flag read path becomes usable by a whole process, AH-C2 Phase B wave W0 follow-up to 0.35.0, W688)
 
 - Found by booting the Marketplace on an owned-tables-only database: with `SnapshotFlagsModule` alone nothing changed (8 missing relations, `/markets`, `/bootstrap`, `/flags/effective` still 500). Four gaps, all closed here:
