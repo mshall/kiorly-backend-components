@@ -30,6 +30,17 @@ describe('SNAPSHOT_EXTRA_KEYS', () => {
     expect(got).toEqual([...want].sort());
     for (const k of EXTRA) expect(got).toContain(k);
   });
+  it('HARD-CODED: the kiorly snapshot contains exactly these five extra keys (removing one from the constant must fail), and no other extra key appears', async () => {
+    const FIVE = ['clinic.kiorly_listing', 'clinic.record_share_patient_app', 'nurse.care_plans', 'dental.marketplace', 'dental.patient_app'];
+    expect([...EXTRA].sort()).toEqual([...FIVE].sort());
+    const got = await keysOf(state, 'kiorly');
+    for (const k of FIVE) expect(got).toContain(k);
+    const allowed = new Set(oldRuleKeys('kiorly'));
+    const add = (k: string): void => { if (allowed.has(k) || !byKey.has(k)) return; allowed.add(k); byKey.get(k)!.dependsOn.forEach(add); };
+    FIVE.forEach(add);
+    expect(got.filter((k) => !allowed.has(k))).toEqual([]);
+    expect(got.sort()).toEqual([...allowed].sort());
+  });
   it.each(ALL_PRODUCTS.filter((p) => p !== 'kiorly'))('the %s snapshot is unchanged', async (product) => {
     expect(await keysOf(state, product)).toEqual(oldRuleKeys(product).filter((k) => !k.includes('<')));
   });
