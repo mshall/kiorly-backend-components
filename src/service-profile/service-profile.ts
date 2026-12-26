@@ -92,11 +92,14 @@ function importedClasses(m: unknown): Function[] {
   const raw = [...((Reflect.getMetadata('imports', cls) as unknown[] | undefined) ?? []), ...(meta.module && Array.isArray(meta.imports) ? meta.imports : [])];
   const out: Function[] = [];
   for (const i of raw) {
-    const r = (i as { forwardRef?: () => unknown })?.forwardRef ? (i as { forwardRef: () => unknown }).forwardRef() : i;
+    const r = unwrapForwardRef(i);
     if (r && typeof (r as Promise<unknown>).then !== 'function') out.push(r as Function);
   }
   return out;
 }
+
+/** A forwardRef wrapper (also as a start node) resolves to the module it points to; anything else is returned as is. */
+const unwrapForwardRef = (m: unknown): unknown => (m as { forwardRef?: () => unknown })?.forwardRef ? (m as { forwardRef: () => unknown }).forwardRef() : m;
 
 /** For each excluded root, the mounted module (by class name) that still imports it, found by walking Nest import metadata from the modules that stay. */
 export function excludedRootReferences(mounted: unknown[], excluded: unknown[]): Array<{ excluded: string; importedBy: string }> {
@@ -105,10 +108,12 @@ export function excludedRootReferences(mounted: unknown[], excluded: unknown[]):
   const visited = new Set<Function>();
   const stack: unknown[] = [...mounted];
   while (stack.length) {
-    const m = stack.pop();
+    const m = unwrapForwardRef(stack.pop());
     const cls = nestClass(m);
     if (visited.has(cls)) continue;
     visited.add(cls);
+    // a start node (an entry of `extra`, a kept root) that is itself an excluded root is refused too: it would mount whole, with its start-up work and APP_GUARDs
+    if (target.has(cls.name)) { found.push({ excluded: cls.name, importedBy: 'the mounted list (extra)' }); continue; }
     for (const child of importedClasses(m)) {
       const c = nestClass(child);
       if (target.has(c.name)) found.push({ excluded: c.name, importedBy: cls.name });

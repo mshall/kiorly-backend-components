@@ -22,3 +22,7 @@ Semantics and refusals: see the 0.38.0 entry of `CHANGELOG.md`. The static refus
 | static import refusal removed | 1 |
 | runtime backstop removed (excluded roots not foreign in the route guard) | 1 |
 | role `all` silently ignores a list | 1 |
+| start-node check removed (excluded root in `extra` mounts, DeepSeek B1) | 1 |
+| forwardRef start node not unwrapped (excluded root behind a top-level forwardRef mounts, DeepSeek B2) | 2 |
+
+Known limit: an import the static walk cannot read (a Promise-returning dynamic module) is not refused; the leaving root's routes answer 404 through the runtime backstop, but its start-up work and APP_GUARDs may still run. Do not rely on 'never mounted' for such an import.

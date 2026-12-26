@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CanActivate, Controller, Get, Injectable, Module, OnModuleInit, Post } from '@nestjs/common';
+import { CanActivate, Controller, forwardRef, Get, Injectable, Module, OnModuleInit, Post } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -45,6 +45,8 @@ fs.writeFileSync(path.join(dir, 'model-databases.json'), '{}');
 @Module({}) class AsyncHolder {}
 @Module({ imports: [KeptMarketModule, SharedGoneModule, Promise.resolve({ module: AsyncHolder, imports: [SharedGoneModule] }) as never] }) class AppWithAsyncImportModule {}
 @Module({ providers: [{ provide: APP_GUARD, useClass: ServiceRouteGuard }] }) class GuardModule {}
+/** imports the leaving root through a forwardRef; passed to createServiceModule inside a top-level forwardRef wrapper (DeepSeek B2) */
+@Module({ imports: [forwardRef(() => SharedGoneModule)] }) class ForwardImporter {}
 
 const GONE: RootExclusion = { module: 'SharedGoneModule', reason: 'served by the owner process after S5', servedBy: 'platform' };
 const names = (xs: unknown[]) => xs.map((x) => (x as { name: string }).name).sort();
@@ -129,7 +131,20 @@ describe('fail closed: nothing is ignored silently', () => {
   it('an excluded root that a mounted module still imports is refused, naming the importer', () => {
     expect(compose([GONE], AppWithImporterModule)).toThrow(/SharedGoneModule is still imported by ImporterModule/);
     useAppModule(AppWithImporterModule as never);
-    expect(excludedRootReferences(selectRoots('marketplace', appRoots(), undefined, []).active, [SharedGoneModule])).toEqual([{ excluded: 'SharedGoneModule', importedBy: 'ImporterModule' }]);
+    expect(excludedRootReferences(selectRoots('marketplace', appRoots(), undefined, [GONE]).active, [SharedGoneModule])).toEqual([{ excluded: 'SharedGoneModule', importedBy: 'ImporterModule' }]);
+  });
+  it('B1: an excluded root passed as a start node in `extra` is refused, it would mount and run its start-up work and APP_GUARD', () => {
+    useAppModule(AppModule as never);
+    expect(() => createServiceModule('marketplace', [GuardModule, SharedGoneModule], undefined, [GONE])).toThrow(/SharedGoneModule is still imported by the mounted list/);
+    expect(() => createServiceModule('marketplace', [GuardModule, { module: SharedGoneModule } as never], undefined, [GONE])).toThrow(/SharedGoneModule is still imported/);
+    expect(() => createServiceModule('marketplace', [GuardModule, forwardRef(() => SharedGoneModule) as never], undefined, [GONE])).toThrow(/SharedGoneModule is still imported/);
+    expect(excludedRootReferences([GuardModule, SharedGoneModule, KeptMarketModule], [SharedGoneModule])).toEqual([{ excluded: 'SharedGoneModule', importedBy: 'the mounted list (extra)' }]);
+    expect(() => createServiceModule('marketplace', [GuardModule], undefined, [GONE])).not.toThrow();
+  });
+  it('B2: a top-level forwardRef wrapper in `extra` is traversed, an excluded root imported through it is refused naming the importer', () => {
+    useAppModule(AppModule as never);
+    expect(() => createServiceModule('marketplace', [GuardModule, forwardRef(() => ForwardImporter) as never], undefined, [GONE])).toThrow(/SharedGoneModule is still imported by ForwardImporter/);
+    expect(excludedRootReferences([forwardRef(() => ForwardImporter)], [SharedGoneModule])).toEqual([{ excluded: 'SharedGoneModule', importedBy: 'ForwardImporter' }]);
   });
   it('excluding the importer as well composes', () => {
     useAppModule(AppWithImporterModule as never);
