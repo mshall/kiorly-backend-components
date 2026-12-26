@@ -1,6 +1,6 @@
 {
   "name": "@kiorly/platform",
-  "version": "0.37.2",
+  "version": "0.38.0",
   "description": "Kiorly shared platform layer for the Nest services (marketplace, provider, platform): common kernel, Prisma service, auth, control plane, outbox, markets, service ports, Pay, commissions, messaging, identity. Built and consumed by pinned commit; one copy per service.",
   "license": "UNLICENSED",
   "private": true,
