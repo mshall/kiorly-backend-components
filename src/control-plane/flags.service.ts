@@ -9,7 +9,7 @@ import { verifyGateTicket } from './approval-gate';
 import { effectiveGateIds, gateById } from './gate-catalogue';
 import { OutboxService } from '../outbox/outbox-public';
 import { PrismaService } from '../prisma/prisma.service';
-import { FLAG_CATALOGUE, FlagDef, FlagScope, PRODUCTS, flagKeyNames } from './flag-catalogue';
+import { FLAG_CATALOGUE, FlagDef, FlagScope, PRODUCTS, SNAPSHOT_EXTRA_KEYS, flagKeyNames } from './flag-catalogue';
 import { EvalContext, EvalResult, evaluateFlag, SnapshotFlag } from './flag-evaluator';
 import { allowedScopeNames, allowsHierarchyScope, isLocalHierarchyScope, normalizeScopeId, resolveEnvironmentScope } from './flag-hierarchy';
 import { flagGovernanceOf } from './flag-governance';
@@ -402,7 +402,7 @@ export class FlagsService implements OnModuleInit, OnModuleDestroy {
     const reg = await this.prisma.productRegistration.findUnique({ where: { product } });
     if (!reg) throw notFound('UNKNOWN_PRODUCT', `Unknown product ${product}`);
     // Nurse is an edition of Kiorly Clinic (ADR-031): nurse.* keys (product kiorly-nurse) are served in the kiorly-clinic snapshot.
-    const own = [...c.defs.values()].filter((d) => d.product === product || d.product === 'all' || (product === 'kiorly-clinic' && (d.product === 'kiorly-nurse' || d.product === 'kiorly-dental'))).map((d) => d.key);
+    const own = [...c.defs.values()].filter((d) => d.product === product || d.product === 'all' || (product === 'kiorly-clinic' && (d.product === 'kiorly-nurse' || d.product === 'kiorly-dental')) || (SNAPSHOT_EXTRA_KEYS[product] ?? []).includes(d.key)).map((d) => d.key);
     const include = new Set<string>();
     const visit = (k: string) => {
       if (include.has(k) || !c.map.has(k)) return;

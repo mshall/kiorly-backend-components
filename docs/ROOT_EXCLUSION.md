@@ -1,4 +1,4 @@
-# Service-profile root exclusion (0.37.0, W716)
+# Service-profile root exclusion (0.38.0, W716)
 
 Why: AH-C2 Phase B step S5 needs a service process to leave a SHARED module unmounted (for example `comms`, `policy`; 14 of 66 modules, 177 of 1,772 routes in the owner routing read), because routing alone moves traffic but not mounts: start-up and background work of a mounted module still runs.
 
@@ -11,7 +11,7 @@ createServiceModule('marketplace', extras, undefined, [
   { module: 'CommsModule', reason: 'served by the owner process after S5', servedBy: 'platform' },
 ]);
 ```
-Semantics and refusals: see the 0.37.0 entry of `CHANGELOG.md`. The static refusal exists because Nest loads an imported module whole; a module that a mounted module imports cannot be left out, only its importer can.
+Semantics and refusals: see the 0.38.0 entry of `CHANGELOG.md`. The static refusal exists because Nest loads an imported module whole; a module that a mounted module imports cannot be left out, only its importer can.
 
 ## Mutants the spec turns red (`root-exclusion.unit.spec.ts`)
 | Mutant | Red tests |
