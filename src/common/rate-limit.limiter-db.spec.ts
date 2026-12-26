@@ -23,7 +23,7 @@ beforeAll(async () => {
   const u = new URL(ADMIN_URL); u.pathname = `/${name}`;
   await adminQuery(u.toString(), DDL);
   pool = new Pool({ connectionString: u.toString(), max: 12 });
-  db = { $queryRawUnsafe: async <T,>(q: string, ...v: any[]) => (await pool.query(q.replace(/\$(\d+)/g, '$$$1'), v)).rows as T, $executeRawUnsafe: async (q: string, ...v: any[]) => (await pool.query(q, v)).rowCount ?? 0 };
+  db = { $queryRawUnsafe: async <T,>(q: string, ...v: any[]) => (await pool.query(q, v)).rows as T, $executeRawUnsafe: async (q: string, ...v: any[]) => (await pool.query(q, v)).rowCount ?? 0 };
   limiter = new PgRateLimiter(db);
 });
 afterAll(async () => { await pool?.end().catch(() => undefined); if (name) await adminQuery(ADMIN_URL, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`); });
