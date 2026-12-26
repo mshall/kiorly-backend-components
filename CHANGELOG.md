@@ -2,6 +2,17 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.40.0 (minor, additive; AH-C2 P12-09 W776: PLATFORM owner zone for ZoneReads, read only, default OFF)
+
+- `OwnerZone` gains `PLATFORM`; `ZONE_READ_OWNER.PatientProfile` is `PLATFORM` and `ZoneReadCatalogue` gains `PatientProfile` so `ZoneReads.of('PatientProfile')` can be served remotely. `OWNED_DELEGATES.PLATFORM` is `[]` and `ACCESS_OPS.PLATFORM` is `{}` (no owned tables, no access ops).
+- New per-model read allow-list `PLATFORM_ZONE_READ_ALLOW` (`PatientProfile`: `findUnique`, `findFirst`, `findMany`, `count`) and `isZoneReadOpAllowed(model, op)`: never a wildcard, own keys only, a PLATFORM model without an entry allows nothing. PROVIDER and MARKETPLACE models keep the whole read set, unchanged.
+- New port `owner-read-platform` (op `zoneRead`, callee `SHARED`); flags `SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE` and `_SERVE`, default OFF. No write and no handle port for PLATFORM. The owner handler registers `zoneRead` only for it.
+- Fail closed: a refused op is a 403 `OP_NOT_ALLOWED` (client side before any wire call, owner side again); a model with no owner makes `ZoneReads.of` answer the typed 503 `ZONE_READ_UNAVAILABLE` (the resolver used to throw a `TypeError`); an owner without a local reader answers 503, never an empty read.
+- Consumers need no code change. The owner adapter that registers a `PatientProfile` reader and the field subset are P12-10, the Marketplace wiring is P12-11.
+- Tests (FIXTURE_TESTED): `src/service-ports/platform-zone-read.unit.spec.ts`. Not merged, deployed or registered by this entry. Version re-bumped from provisional 0.39.0 to 0.40.0 after PR 186 (0.38.0) and PR 188 (0.39.0) merged (W824).
+
+- SERVE GATE (reviewer W787 condition C1, known gap F1): the owner handler forwards `args` verbatim to the local reader (`include`, any `select`, unbounded `take`, arbitrary `where` reach `findMany` unchanged; no owner-side tenant scoping; `allowedCallers` optional). `SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE` MUST stay OFF in every environment until P12-10 adds a `select` allow-list, no `include`, a `take` cap, a `where` allow-list, owner-verified tenant scoping and a non-empty `allowedCallers`. Pinned by a known-gap test (`platform-zone-read.unit.spec.ts`).
+
 ## 0.39.0 (minor, additive; `minorExponent` and `majorToMinor` move out of the policy module, AH-C2 task P12-04, W779)
 
 - New `common/minor-units.ts` holds the ISO 4217 exponent table, `minorExponent` and `majorToMinor`, moved verbatim (same 13 currencies, default 2, same `Math.round`). No imports, no database.

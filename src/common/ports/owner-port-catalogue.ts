@@ -9,8 +9,9 @@ import type { ZoneReadModel } from '../../prisma/zone-reads';
 import type { OwnerTokenPortName } from '../../service-ports/service-ports-public';
 import type { IdempotencyOptions } from '../../service-ports/service-ports-public';
 
-export type OwnerZone = 'PROVIDER' | 'MARKETPLACE';
-export const zoneSlug = (z: OwnerZone) => z.toLowerCase() as 'provider' | 'marketplace';
+/** PLATFORM (AH-C2 P12-09, additive): the identity tables the shared platform owns (PatientProfile and, later, Dependant and IdentityRelationship). It is a READ-ONLY owner zone here: it has `owner-read-platform` (callee SHARED) and no owned delegates, no access ops, no write or handle port. */
+export type OwnerZone = 'PROVIDER' | 'MARKETPLACE' | 'PLATFORM';
+export const zoneSlug = (z: OwnerZone) => z.toLowerCase() as 'provider' | 'marketplace' | 'platform';
 
 /** Every operation a ZoneReads reader exposes (ZoneReader<D> is Pick<delegate, ReadOp>). */
 export const ZONE_READ_OPS = ['findMany', 'findFirst', 'findFirstOrThrow', 'findUnique', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy'] as const;
@@ -33,10 +34,26 @@ export const ZONE_READ_OWNER: Record<ZoneReadModel, OwnerZone> = {
   TravelAgency: 'MARKETPLACE', TravelAgencyMember: 'MARKETPLACE', Lead: 'MARKETPLACE', OpsStaffContact: 'MARKETPLACE', PartnerLead: 'MARKETPLACE', PartnerFunnelMark: 'MARKETPLACE',
   SurgicalCase: 'MARKETPLACE', SurgicalActorScope: 'MARKETPLACE', FollowUpReminder: 'MARKETPLACE', SharedRecord: 'MARKETPLACE', PatientInsuranceMembership: 'MARKETPLACE',
   PartnerRegistration: 'PROVIDER', // F-01 / D10 (W260): the provider owns the partner registry
+  PatientProfile: 'PLATFORM', // AH-C2 P12-09: the shared platform owns the identity profile; a remote read is allow-listed below
 };
 
-export const OWNED_DELEGATES: Record<OwnerZone, readonly string[]> = { PROVIDER: PROVIDER_OWNED_DELEGATES, MARKETPLACE: MARKETPLACE_OWNED_DELEGATES };
-export const ACCESS_OPS: Record<OwnerZone, Record<string, readonly string[]>> = { PROVIDER: PROVIDER_OWNED_ACCESS_OPS, MARKETPLACE: MARKETPLACE_OWNED_ACCESS_OPS };
+/**
+ * Per-model allow-list of read operations for a model owned by the PLATFORM zone (never a wildcard). A PLATFORM model with no entry here allows NO operation (fail closed).
+ * The PROVIDER and MARKETPLACE models are not listed: they keep the full ZONE_READ_OPS set exactly as before. Narrowing the returned FIELDS is the owner handler's job (P12-10).
+ */
+export const PLATFORM_ZONE_READ_ALLOW: Partial<Record<ZoneReadModel, readonly (typeof ZONE_READ_OPS)[number][]>> = {
+  PatientProfile: ['findUnique', 'findFirst', 'findMany', 'count'],
+};
+/** True when `op` may be called remotely on `model`: the whole read set for a PROVIDER/MARKETPLACE model (unchanged), only the listed operations for a PLATFORM model. Unknown model or operation: false. */
+export function isZoneReadOpAllowed(model: string, op: string): boolean {
+  if (!Object.prototype.hasOwnProperty.call(ZONE_READ_OWNER, model)) return false; // own keys only: 'toString' or '__proto__' is not a model
+  const owner = (ZONE_READ_OWNER as Record<string, OwnerZone>)[model];
+  if (owner === 'PLATFORM') return Object.prototype.hasOwnProperty.call(PLATFORM_ZONE_READ_ALLOW, model) && ((PLATFORM_ZONE_READ_ALLOW as Record<string, readonly string[]>)[model]).includes(op);
+  return (ZONE_READ_OPS as readonly string[]).includes(op);
+}
+
+export const OWNED_DELEGATES: Record<OwnerZone, readonly string[]> = { PROVIDER: PROVIDER_OWNED_DELEGATES, MARKETPLACE: MARKETPLACE_OWNED_DELEGATES, PLATFORM: [] };
+export const ACCESS_OPS: Record<OwnerZone, Record<string, readonly string[]>> = { PROVIDER: PROVIDER_OWNED_ACCESS_OPS, MARKETPLACE: MARKETPLACE_OWNED_ACCESS_OPS, PLATFORM: {} };
 
 /**
  * Service handles (SVC tokens) another zone may call over HTTP, and which methods. Nothing else is reachable: a handle method is exposed on purpose, by
