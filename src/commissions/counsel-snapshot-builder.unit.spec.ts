@@ -252,6 +252,25 @@ describe('W881 R3 asOf and market validation', () => {
   it('a two-letter uppercase code is accepted', () => { expect(causeOf(() => build([row(1)], 'SA'))).toBe('NO_THROW'); });
 });
 
+describe('W881 delta gaps G1 and G2', () => {
+  it('G1: an asOf Date subclass whose toISOString disagrees with its time is refused (the round-trip check is load-bearing)', () => {
+    class LyingDate extends Date { toISOString(): string { return '2020-01-01T00:00:00.000Z'; } }
+    const liar = new LyingDate('2026-06-01T00:00:00.000Z');
+    expect(liar instanceof Date && !Number.isNaN(liar.getTime())).toBe(true);
+    expect(causeOf(() => buildCounselSnapshot({ market: 'EG', asOf: liar, rows: [row(1)] }))).toBe('BAD_AS_OF');
+  });
+  it('G2: unsorted arrays inside record keep their order at every level (only object keys are sorted; sorting an array would change a class F value)', () => {
+    const record = { z: ['Z', 'A', 'M'], a: { list: [3, 1, 2], pairs: [{ b: 2, a: 1 }, { d: 4, c: 3 }, { b: 0 }] }, m: [['y', 'x'], ['b', 'a']] };
+    const out = build([row(1, { record })]).rows[0].record as typeof record;
+    expect(out.z).toEqual(['Z', 'A', 'M']);
+    expect(out.a.list).toEqual([3, 1, 2]);
+    expect(out.a.pairs.map((p) => Object.keys(p))).toEqual([['a', 'b'], ['c', 'd'], ['b']]);
+    expect(out.a.pairs[0]).toEqual({ a: 1, b: 2 });
+    expect(out.m).toEqual([['y', 'x'], ['b', 'a']]);
+    expect(Object.keys(out)).toEqual(['a', 'm', 'z']);
+  });
+});
+
 describe('public entry point', () => {
   it('commission-policy-public exports the builder next to the parser', () => {
     expect(publicEntry.buildCounselSnapshot).toBe(buildCounselSnapshot);

@@ -15,7 +15,7 @@ import { MAX_SNAPSHOT_ROWS, SNAPSHOT_STATUSES, parseCounselSnapshot, type Counse
  * a committed approval. Guarantee (property-tested): every snapshot this returns passes `parseCounselSnapshot(JSON.parse(JSON.stringify(snapshot)), market)`.
  *
  * CALLER CONTRACT (for the Marketplace publisher, PR-3; the builder cannot enforce these):
- *  - `record` nesting is bounded (`COUNSEL_SNAPSHOT_MAX_RECORD_DEPTH`, 32) and key order is canonical (sorted at every level), but there is NO byte bound on `record`: the caller bounds its size.
+ *  - `record` nesting is bounded (`COUNSEL_SNAPSHOT_MAX_RECORD_DEPTH`, 32) and key order is canonical (object keys sorted by UTF-16 code unit order at every level, integer-like keys first as the engine orders them; arrays keep their order), but there is NO byte bound on `record`: the caller bounds its size.
  *  - Superseded rows must get an `effectiveTo` when they are superseded; a published row with `effectiveTo` null stays in every snapshot, so without it the 20-row cap stalls and the publish fails loud.
  *  - Pass a FIXED `asOf` for an idempotent republish of the same state (the same rows and the same `asOf` give a byte-identical snapshot); a new `asOf` is a new snapshot and moves the age bound.
  *  - One market and one kind per call; the rows must already be filtered to that market and kind.
@@ -70,7 +70,7 @@ const exceedsDepth = (root: unknown, limit: number): boolean => {
   }
   return false;
 };
-/** Sorted keys at every level (arrays keep their order). `Object.fromEntries` defines own data properties, so a `__proto__` key stays data. Only called on values already bounded by `exceedsDepth`. */
+/** Object keys sorted by UTF-16 code unit order at every level, integer-like keys first (engine property order); arrays keep their order. `Object.fromEntries` defines own data properties, so a `__proto__` key stays data. Only called on values already bounded by `exceedsDepth`. */
 const canonical = (v: unknown): unknown => {
   if (Array.isArray(v)) return v.map(canonical);
   if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])]));
