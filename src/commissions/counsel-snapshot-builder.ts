@@ -13,10 +13,19 @@ import { MAX_SNAPSHOT_ROWS, SNAPSHOT_STATUSES, parseCounselSnapshot, type Counse
  *
  * Fails LOUD, never truncates and never repairs: any deviation throws `CounselSnapshotBuildError`, so the publisher's transaction rolls back and the owner is never silently ahead of or behind
  * a committed approval. Guarantee (property-tested): every snapshot this returns passes `parseCounselSnapshot(JSON.parse(JSON.stringify(snapshot)), market)`.
+ *
+ * CALLER CONTRACT (for the Marketplace publisher, PR-3; the builder cannot enforce these):
+ *  - `record` nesting is bounded (`COUNSEL_SNAPSHOT_MAX_RECORD_DEPTH`, 32) and key order is canonical (sorted at every level), but there is NO byte bound on `record`: the caller bounds its size.
+ *  - Superseded rows must get an `effectiveTo` when they are superseded; a published row with `effectiveTo` null stays in every snapshot, so without it the 20-row cap stalls and the publish fails loud.
+ *  - Pass a FIXED `asOf` for an idempotent republish of the same state (the same rows and the same `asOf` give a byte-identical snapshot); a new `asOf` is a new snapshot and moves the age bound.
+ *  - One market and one kind per call; the rows must already be filtered to that market and kind.
  */
 
 /** Names that must never travel in a snapshot, even inside `record` at any depth (design P12-22 section 3.1: excluded fields). */
 export const COUNSEL_SNAPSHOT_FORBIDDEN_RECORD_KEYS: readonly string[] = ['createdBy', 'approvedBy', 'reason', 'ticket', 'history', 'checksum', 'audit'];
+
+/** Deepest nesting of `record` (objects and arrays; the record itself is depth 1). Real records are 2 to 3 deep; deeper is refused with `BAD_ROW`. */
+export const COUNSEL_SNAPSHOT_MAX_RECORD_DEPTH = 32;
 
 export type CounselSnapshotBuildCause = 'BAD_INPUT' | 'BAD_MARKET' | 'BAD_AS_OF' | 'BAD_ROW' | 'DUPLICATE_VERSION' | 'FORBIDDEN_RECORD_KEY' | 'TOO_MANY_ROWS';
 
@@ -50,11 +59,36 @@ const jsonSafe = (v: unknown): unknown => {
   if (text === undefined) throw new CounselSnapshotBuildError('BAD_ROW', 'record serialises to nothing');
   return JSON.parse(text);
 };
+/** Iterative depth of a parsed JSON value (an explicit stack, so a 200000-deep input cannot overflow the call stack); stops as soon as `limit` is exceeded. */
+const exceedsDepth = (root: unknown, limit: number): boolean => {
+  const stack: [unknown, number][] = [[root, 1]];
+  while (stack.length) {
+    const [v, d] = stack.pop()!;
+    if (!v || typeof v !== 'object') continue;
+    if (d > limit) return true;
+    for (const x of Object.values(v)) stack.push([x, d + 1]);
+  }
+  return false;
+};
+/** Sorted keys at every level (arrays keep their order). `Object.fromEntries` defines own data properties, so a `__proto__` key stays data. Only called on values already bounded by `exceedsDepth`. */
+const canonical = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(canonical);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])]));
+  return v;
+};
+/** One record: JSON copy (once), depth bound, canonical key order. Every failure is a typed `BAD_ROW`. */
+const recordCopy = (record: unknown): unknown => {
+  const parsed = jsonSafe(record);
+  if (exceedsDepth(parsed, COUNSEL_SNAPSHOT_MAX_RECORD_DEPTH)) throw new CounselSnapshotBuildError('BAD_ROW', `record nesting deeper than ${COUNSEL_SNAPSHOT_MAX_RECORD_DEPTH}`);
+  return canonical(parsed);
+};
 const deepFreeze = <T,>(v: T): T => {
   if (v && typeof v === 'object' && !Object.isFrozen(v)) { Object.freeze(v); for (const x of Object.values(v)) deepFreeze(x); }
   return v;
 };
 
+/** Two-letter uppercase market code, the same pattern `CommissionPolicyService` uses for its market argument. No whitespace, no lowercase. */
+const MARKET_RE = /^[A-Z]{2}$/;
 const validDate = (v: unknown): v is Date => v instanceof Date && !Number.isNaN(v.getTime());
 const dateOrNull = (v: unknown): Date | null => {
   if (v === null) return null;
@@ -64,8 +98,8 @@ const dateOrNull = (v: unknown): Date | null => {
 
 export function buildCounselSnapshot(input: CounselSnapshotInput): CounselSnapshot {
   if (!input || !Array.isArray(input.rows)) throw new CounselSnapshotBuildError('BAD_INPUT', 'rows must be an array');
-  if (typeof input.market !== 'string' || input.market.length === 0) throw new CounselSnapshotBuildError('BAD_MARKET');
-  if (!validDate(input.asOf)) throw new CounselSnapshotBuildError('BAD_AS_OF');
+  if (typeof input.market !== 'string' || !MARKET_RE.test(input.market)) throw new CounselSnapshotBuildError('BAD_MARKET');
+  if (!validDate(input.asOf) || input.asOf.getUTCFullYear() < 1 || input.asOf.getUTCFullYear() > 9999 || new Date(input.asOf.toISOString()).getTime() !== input.asOf.getTime()) throw new CounselSnapshotBuildError('BAD_AS_OF');
   const asOfMs = input.asOf.getTime();
 
   const kept: { version: number; status: string; from: Date | null; to: Date | null; record: unknown }[] = [];
@@ -79,7 +113,7 @@ export function buildCounselSnapshot(input: CounselSnapshotInput): CounselSnapsh
     const to = dateOrNull(r.effectiveTo);
     if (to && to.getTime() <= asOfMs) continue; // ended at or before the publish time: not in the snapshot (design 3.1)
     if (r.record === undefined) throw new CounselSnapshotBuildError('BAD_ROW', 'record is required');
-    const record = jsonSafe(r.record);
+    const record = recordCopy(r.record);
     const bad = forbiddenKeyIn(record);
     if (bad) throw new CounselSnapshotBuildError('FORBIDDEN_RECORD_KEY', bad);
     if (seen.has(r.version)) throw new CounselSnapshotBuildError('DUPLICATE_VERSION', String(r.version));
