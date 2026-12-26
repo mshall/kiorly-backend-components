@@ -53,7 +53,7 @@ describe('caller-rendered body and subject, sub, as every site passes them', () 
     ['WA_BOOKING_REPLY', { purpose: 'WA_BOOKING_REPLY', sub: 'sub-1', recipient: { kind: 'PHONE_E164', value: '+201000000001' }, body: 'Booked.' }],
   ])('%s is accepted with its body, subject and sub', (_p, over) => { expect(() => assertSendDirectInput(d(over), NOW)).not.toThrow(); });
   it('AVAILABILITY_NOTICE accepts TRANSACTIONAL and REMINDER; MARKETING (which the site code can pass) is refused here and is a class F question for -5a', () => {
-    const mk = (messageClass: string) => d({ purpose: 'AVAILABILITY_NOTICE', recipient: { kind: 'EMAIL', value: 'a@example.invalid' }, messageClass });
+    const mk = (messageClass: string) => d({ purpose: 'AVAILABILITY_NOTICE', recipient: { kind: 'EMAIL', value: 'a@example.invalid' }, body: 'Launch notice', messageClass });
     expect(() => assertSendDirectInput(mk('TRANSACTIONAL'), NOW)).not.toThrow(); expect(() => assertSendDirectInput(mk('REMINDER'), NOW)).not.toThrow();
     expect(() => assertSendDirectInput(mk('MARKETING'), NOW)).toThrow(DirectSendInputError);
   });

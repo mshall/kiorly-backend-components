@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ModuleRef } from '@nestjs/core';
 import { MessagingHub, failoverOrderFor, isStopKeyword, type FailoverClass, type MsgChannel, type OutboundMessage } from '../messaging/messaging-public';
 import {
-  DIRECT_SEND_CONVERSATIONAL, DIRECT_SEND_ERROR, DIRECT_SEND_PURPOSE_CLASS, DirectSendInputError, assertReceiveInboundInput, assertSendDirectInput, assertSendSecureInput, maskSecurityBody,
+  DIRECT_SEND_CONVERSATIONAL, DIRECT_SEND_ERROR, DIRECT_SEND_PURPOSE_ORDER, DIRECT_SEND_PURPOSE_CLASS, DirectSendInputError, assertReceiveInboundInput, assertSendDirectInput, assertSendSecureInput, maskSecurityBody,
   toReceiveInboundAnswer, toSendDirectAnswer, toSendSecureAnswer, type DirectSendOp, type SendDirectInput, type SendSecureInput,
 } from '../common/ports/direct-send-port';
 import { isOpServed, type Env } from '../common/ports/port-config';
@@ -79,7 +79,7 @@ export class NotifyDirectHandlers implements OnModuleInit {
   private async walk(i: SendDirectInput | SendSecureInput, addrs: Addr[], cls: FailoverClass, deadlineAtMs: number | undefined, logBody: string | undefined): Promise<Walk> {
     const hub = this.hubOrThrow();
     const byChannel = new Map(addrs.map((a) => [a.channel, a.value] as const));
-    const configured = failoverOrderFor(await hub.config(i.market), cls);
+    const configured = (DIRECT_SEND_PURPOSE_ORDER[i.purpose] as MsgChannel[] | undefined) ?? failoverOrderFor(await hub.config(i.market), cls);
     // PUSH is addressed by a device token, not by a person's phone or e-mail: it is not part of the person-channel failover order, so an explicit PUSH target is always tried (first, as the caller named it).
     const order = [...(byChannel.has('PUSH') && !configured.includes('PUSH') ? ['PUSH' as MsgChannel] : []), ...configured].filter((c) => byChannel.has(c));
     let last: Walk = { outcome: 'FAILED', channel: null, messageLogId: null, retryable: false, invalidToken: false };
@@ -101,8 +101,10 @@ export class NotifyDirectHandlers implements OnModuleInit {
     return tried > 0 && suppressed === tried ? { ...last, outcome: 'SUPPRESSED', retryable: false } : last;
   }
 
+  /** Every DISTINCT recipient of the request is budgeted (peek all, then spend all): extra targets are never sent unbudgeted. */
   private async spend(op: DirectSendOp, purpose: string, caller: string | undefined, addrs: Addr[]) {
-    await spendDirectSendBudget(this.limiter, { op, purpose, caller: caller ?? 'all', recipientHash: addressHash(addrs[0]!.value) });
+    const [first, ...rest] = [...new Set(addrs.map((a) => addressHash(a.value)))];
+    await spendDirectSendBudget(this.limiter, { op, purpose, caller: caller ?? 'all', recipientHash: first!, recipientHashes: rest });
   }
 
   async sendDirect(raw: unknown, ctx?: PortCallContext) {
@@ -110,7 +112,9 @@ export class NotifyDirectHandlers implements OnModuleInit {
     const addrs = addressesOf(input);
     await this.spend('sendDirect', input.purpose, ctx?.caller, addrs);
     const w = await this.walk(input, addrs, this.classOf(input.purpose, input.messageClass), undefined, undefined);
-    return toSendDirectAnswer({ ...w, retryable: w.retryable });
+    // a retryable failure must stay retryable: a thrown 502 releases the idempotency key, so the durable retry reaches this handler again (an answer would be stored as final for 24 h). Terminal failures, suppression and a dead token stay answers.
+    if (w.outcome === 'FAILED' && w.retryable && !w.invalidToken) throw new PortError(502, DIRECT_SEND_ERROR.RETRYABLE_FAILURE, 'send failed, retry later');
+    return toSendDirectAnswer(w);
   }
 
   async sendSecure(raw: unknown, ctx?: PortCallContext) {
@@ -130,6 +134,7 @@ export class NotifyDirectHandlers implements OnModuleInit {
       ...(input.providerRef !== undefined ? { providerRef: input.providerRef } : {}), ...(input.kind !== undefined ? { kind: input.kind } : {}),
       ...(input.contextRef !== undefined ? { contextRef: input.contextRef } : {}), ...(input.market !== undefined ? { market: input.market } : {}),
     }) as { id: string; duplicate?: boolean };
+    // `stopHandled` is informational: derived from the keyword alone, not from the hub's suppression outcome
     return toReceiveInboundAnswer({ logId: row.id, duplicate: row.duplicate === true, stopHandled: isStopKeyword(input.text) });
   }
 }

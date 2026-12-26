@@ -77,6 +77,8 @@ const PURPOSE_RULES: Record<string, { data?: DataKind }> = {
  */
 /** Purposes that are replies inside an open WhatsApp session: the OWNER sets `conversational: true` for these and false elsewhere (never a request field; the Meta adapter's 24 h window decision depends on it). */
 export const DIRECT_SEND_CONVERSATIONAL: readonly string[] = ['WA_BOOKING_REPLY', 'AI_ASSISTANT_REPLY'];
+/** Explicit channel order of the two secret sends, as the sites pass it today to `sendWithFailover` (parity): the one-time code goes WhatsApp first, the reveal link prefers e-mail. Filtered to the targets given; every other purpose uses the configured order for its class. Never a request field. */
+export const DIRECT_SEND_PURPOSE_ORDER: Record<string, readonly string[]> = { LEAD_REVEAL_LINK: ['EMAIL', 'WHATSAPP', 'SMS'], LEAD_REVEAL_OTP: ['WHATSAPP', 'SMS'] };
 export const DIRECT_SEND_PURPOSE_CLASS: Record<SendDirectPurpose | SendSecurePurpose, string | readonly string[]> = {
   WA_BOOKING_REPLY: 'TRANSACTIONAL', AI_ASSISTANT_REPLY: 'TRANSACTIONAL', AI_COST_ALERT: 'SECURITY', LEAD_ACK_AND_TEAM_NOTICE: 'TRANSACTIONAL', OPS_LEAD_ALERT: 'TRANSACTIONAL',
   PUSH_PASSPORT_LINK: ['TRANSACTIONAL', 'REMINDER'], AVAILABILITY_NOTICE: ['TRANSACTIONAL', 'REMINDER'], LEAD_REVEAL_LINK: 'TRANSACTIONAL', LEAD_REVEAL_OTP: 'SECURITY',
@@ -156,7 +158,9 @@ function common(i: Record<string, unknown>, purposes: readonly string[], kinds: 
   const locale = oneOf(i.locale, LOCALES, 'locale');
   const market = i.market; if (typeof market !== 'string' || !/^[A-Z]{2}$/.test(market)) throw bad('market');
   const c: Common = { purpose, templateId, locale, market, ...recipientsOf(i, kinds, channels), variables: i.variables === undefined ? {} : stringMap(i.variables, 'variables', DIRECT_SEND_LIMITS.variablesMax, DIRECT_SEND_LIMITS.variableValueMax) };
-  if (i.body !== undefined) { if (typeof i.body !== 'string' || !i.body.length || i.body.length > DIRECT_SEND_LIMITS.bodyMax) throw bad('body'); c.body = i.body; }
+  // `body` is REQUIRED: every real site sends a caller-rendered body, and the owner never sends an empty message
+  if (typeof i.body !== 'string' || !i.body.length || i.body.length > DIRECT_SEND_LIMITS.bodyMax) throw bad('body');
+  c.body = i.body;
   if (i.subject !== undefined) { if (typeof i.subject !== 'string' || !i.subject.length || i.subject.length > 200) throw bad('subject'); c.subject = i.subject; }
   if (i.sub !== undefined) { if (typeof i.sub !== 'string' || !SAFE_ID.test(i.sub)) throw bad('sub'); c.sub = i.sub; }
   if (i.messageClass !== undefined) { const allowed = DIRECT_SEND_PURPOSE_CLASS[purpose as SendDirectPurpose]; if (typeof allowed === 'string' || typeof i.messageClass !== 'string' || !(allowed as readonly string[]).includes(i.messageClass)) throw bad('messageClass'); c.messageClass = i.messageClass; }

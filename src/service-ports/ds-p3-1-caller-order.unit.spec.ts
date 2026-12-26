@@ -6,10 +6,10 @@ import { SlidingWindowLimiter } from '../common/rate-limit';
 const order = { failoverOrder: { TRANSACTIONAL: ['WHATSAPP', 'SMS', 'EMAIL'], SECURITY: ['SMS', 'WHATSAPP'] } };
 const run = async (purpose: string, targets: unknown[], results: Array<Record<string, unknown>>) => {
   const channels: string[] = []; const q = [...results];
-  const hub = { config: async () => order, send: async (m: any) => { channels.push(m.channel); return q.length > 1 ? q.shift()! : q[0]!; } };
+  const hub = { config: async () => order, send: async (m: any) => { channels.push(m.channel); return (q.length > 1 ? q.shift() : q[0]) as any; } };
   const registry = new PortRegistry();
   new NotifyDirectHandlers(registry, hub as never, undefined, new SlidingWindowLimiter(), { SEPARATION_PORT_NOTIFY_SENDSECURE_SERVE: 'true' }).onModuleInit();
-  await registry.get('notify' as never, 'sendSecure')({ purpose, templateId: 't', locale: 'en', market: 'EG', targets, variables: {}, body: 'x' } as never, { port: 'notify', op: 'sendSecure', remote: true, caller: 'marketplace', deadlineAtMs: Date.now() + 6000 } as never).catch(() => undefined);
+  await (registry.get('notify' as never, 'sendSecure')({ purpose, templateId: 't', locale: 'en', market: 'EG', targets, variables: {}, body: 'x' } as never, { port: 'notify', op: 'sendSecure', remote: true, caller: 'marketplace', deadlineAtMs: Date.now() + 6000 } as never) as Promise<unknown>).catch(() => undefined);
   return channels;
 };
 const P = { kind: 'PHONE_E164', value: '+201000000001' }, E = { kind: 'EMAIL', value: 'a@example.invalid' };

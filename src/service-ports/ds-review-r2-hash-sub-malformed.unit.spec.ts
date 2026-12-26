@@ -5,7 +5,7 @@ import { MemoryPortStateStore } from './port-state-store';
 import { sendSecureHashBody } from '../common/ports/direct-send-port';
 
 const SECRET = 'unit-test-pair-secret-0123456789abcdef-xyz';
-const ok = (o: Record<string, unknown> = {}) => ({ purpose: 'LEAD_REVEAL_OTP', templateId: 't', locale: 'en', market: 'EG', recipient: { kind: 'PHONE_E164', value: '+201000000001' }, variables: { code: '482913' }, ...o });
+const ok = (o: Record<string, unknown> = {}) => ({ purpose: 'LEAD_REVEAL_OTP', templateId: 't', locale: 'en', market: 'EG', recipient: { kind: 'PHONE_E164', value: '+201000000001' }, variables: { code: '482913' }, body: 'code 482913', ...o });
 const h = (i: unknown) => sendSecureHashBody(i, { secret: SECRET, idempotencyKey: 'k1' });
 
 describe('R2', () => {

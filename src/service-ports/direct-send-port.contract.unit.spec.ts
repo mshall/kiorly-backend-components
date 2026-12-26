@@ -37,7 +37,7 @@ const secureInput = (over: Record<string, unknown> = {}) => ({
 });
 const directInput = (over: Record<string, unknown> = {}) => ({
   purpose: 'AVAILABILITY_NOTICE', templateId: 'availability_notice', locale: 'en', market: 'EG', issuedAt: new Date(NOW - 1000).toISOString(),
-  recipient: { kind: 'EMAIL', value: 'person@example.invalid' }, variables: { slot: 'tomorrow' }, ...over,
+  recipient: { kind: 'EMAIL', value: 'person@example.invalid' }, variables: { slot: 'tomorrow' }, body: 'rendered', ...over,
 });
 
 describe('contract: the two ops are bound to disjoint purposes (a SECURITY purpose can never be durable)', () => {

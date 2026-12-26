@@ -5,7 +5,7 @@ module.exports = {
     { displayName: 'unit', preset: 'ts-jest', testEnvironment: 'node', transform: { '^.+\\.ts$': ['ts-jest', { diagnostics: false }] }, moduleFileExtensions: ['ts', 'js', 'json'], rootDir: '.', testMatch: ['<rootDir>/src/**/*.unit.spec.ts'] },
     // Real PostgreSQL suites (claim/lease, FOR UPDATE SKIP LOCKED, fencing, heartbeat, JobLeader): `npm run test:outbox-db` with a reachable Postgres.
     // Each suite creates and drops its own private database on the admin URL (OUTBOX_TEST_ADMIN_URL, default: the shared local dev cluster on 5433).
-    // P12-02-4a PgRateLimiter and the sendDirect/sendSecure budget order on a REAL PostgreSQL: `npm run test:limiter-db` (private database per run on LIMITER_TEST_ADMIN_URL, default the local cluster on 5433; dropped afterwards).
+    // P12-02-4a PgRateLimiter and the sendDirect/sendSecure budget order on a REAL PostgreSQL: `npm run test:limiter-db` (private database per run on LIMITER_TEST_ADMIN_URL, required, unset = skipped; dropped afterwards).
     { displayName: 'limiter-db', preset: 'ts-jest', testEnvironment: 'node', transform: { '^.+\\.ts$': ['ts-jest', { diagnostics: false }] }, moduleFileExtensions: ['ts', 'js', 'json'], rootDir: '.', testMatch: ['<rootDir>/src/**/*.limiter-db.spec.ts'], testTimeout: 120000 },
     { displayName: 'outbox-db', preset: 'ts-jest', testEnvironment: 'node', transform: { '^.+\\.ts$': ['ts-jest', { diagnostics: false }] }, moduleFileExtensions: ['ts', 'js', 'json'], rootDir: '.', testMatch: ['<rootDir>/src/**/*.outbox-db.spec.ts'], testTimeout: 120000 },
     // Accounting Period Engine, Pay adapter (U9) against a REAL PostgreSQL database: `npx jest --selectProjects period-db` with PERIOD_TEST_ADMIN_URL set; each suite creates and drops its own database.

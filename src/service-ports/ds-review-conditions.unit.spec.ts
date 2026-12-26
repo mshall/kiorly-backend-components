@@ -27,7 +27,7 @@ describe('C-1 conversational is derived from the purpose by the owner', () => {
   });
 });
 describe('C-2 recipient kind and channel are checked together', () => {
-  const t = (channel: string, kind: string, value: string) => ({ purpose: 'LEAD_ACK_AND_TEAM_NOTICE', templateId: 't', locale: 'en', market: 'EG', targets: [{ channel, kind, value }], variables: {}, issuedAt: new Date().toISOString() });
+  const t = (channel: string, kind: string, value: string) => ({ purpose: 'LEAD_ACK_AND_TEAM_NOTICE', templateId: 't', locale: 'en', market: 'EG', targets: [{ channel, kind, value }], variables: {}, body: 'x', issuedAt: new Date().toISOString() });
   it('refuses mismatches on sendDirect', () => {
     expect(() => assertSendDirectInput(t('EMAIL', 'PHONE_E164', PHONE))).toThrow(expect.objectContaining({ status: 400 }));
     expect(() => assertSendDirectInput(t('WHATSAPP', 'EMAIL', 'a@example.invalid'))).toThrow(expect.objectContaining({ status: 400 }));
@@ -40,7 +40,7 @@ describe('C-2 recipient kind and channel are checked together', () => {
     expect(() => assertSendDirectInput(t('EMAIL', 'EMAIL', 'a@example.invalid'))).not.toThrow();
   });
   it('refuses mismatches on sendSecure', () => {
-    expect(() => assertSendSecureInput({ purpose: 'LEAD_REVEAL_OTP', templateId: 't', locale: 'en', market: 'EG', targets: [{ channel: 'SMS', kind: 'EMAIL', value: 'a@example.invalid' }], variables: {} })).toThrow(expect.objectContaining({ status: 400 }));
+    expect(() => assertSendSecureInput({ purpose: 'LEAD_REVEAL_OTP', templateId: 't', locale: 'en', market: 'EG', targets: [{ channel: 'SMS', kind: 'EMAIL', value: 'a@example.invalid' }], variables: {}, body: 'x' })).toThrow(expect.objectContaining({ status: 400 }));
   });
 });
 describe('C-3 receiveInbound providerRef parity with the route it replaces', () => {

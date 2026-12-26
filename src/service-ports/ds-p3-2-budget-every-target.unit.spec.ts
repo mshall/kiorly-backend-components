@@ -21,7 +21,7 @@ describe('P3-2', () => {
     const s = setup();
     for (let n = 0; n < 20; n++) await s.call([ph(2)]);
     const before = (s.limiter as any).count?.('ds:sendDirect:cp:marketplace:LEAD_ACK_AND_TEAM_NOTICE:m', 60_000);
-    await s.call([ph(1), { ...ph(2), channel: 'SMS' }]).catch(() => undefined);
+    await (s.call([ph(1), { ...ph(2), channel: 'SMS' }]) as Promise<unknown>).catch(() => undefined);
     expect((s.limiter as any).count('ds:sendDirect:cp:marketplace:LEAD_ACK_AND_TEAM_NOTICE:m', 60_000)).toBe(before);
   });
   it('the budget function takes several recipient hashes; the caller scope is spent once per request', async () => {

@@ -82,9 +82,9 @@ describe('sendDirect handler', () => {
     const a: any = await s.call('sendDirect', direct({ purpose: 'PUSH_PASSPORT_LINK', recipient: { kind: 'DEVICE_TOKEN', value: 'tok_synthetic_abcdefghij' }, data: { i: 'li_' + 'a'.repeat(22), v: 1, collapseId: 'kx:' + '0'.repeat(16) } }));
     expect(a).toMatchObject({ outcome: 'FAILED', invalidToken: true, retryable: false });
   });
-  it('a retryable provider failure is an answer with retryable:true (the durable outbox decides, -4b)', async () => {
+  it('a retryable provider failure is a 502 (the key is released, the durable retry reaches the handler again)', async () => {
     const s = setup(ON, fakeHub([{ ok: false, id: 'log_3', retryable: true, error: 'THROTTLED' }]));
-    expect(await s.call('sendDirect', direct({ targets: undefined, recipient: { kind: 'PHONE_E164', value: PHONE } }))).toMatchObject({ outcome: 'FAILED', retryable: true });
+    await expect(s.call('sendDirect', direct())).rejects.toMatchObject({ status: 502, code: DIRECT_SEND_ERROR.RETRYABLE_FAILURE });
   });
   it('a suppressed address answers SUPPRESSED, not FAILED', async () => {
     const s = setup(ON, fakeHub([{ ok: false, id: 'log_4', retryable: false, error: 'ADDRESS_SUPPRESSED' }]));
