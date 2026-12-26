@@ -159,12 +159,47 @@ export function toSendSecureAnswer(raw: unknown): SendSecureAnswer {
   return { outcome: p.outcome as SendSecureAnswer['outcome'], channel: p.channel, messageLogId: p.messageLogId };
 }
 
+/* ---------------------------------------------------------------- receiveInbound (the Marketplace WhatsApp route records the IN row at the owner) */
+
+export interface ReceiveInboundInput { channel: 'WHATSAPP'; from: string; text?: string; buttonPayload?: string; providerRef?: string; kind?: 'media' | 'location' | 'contacts'; contextRef?: string; market?: string }
+const PROVIDER_REF = /^[A-Za-z0-9._=\-]{1,200}$/;
+/**
+ * Validates a `notify.receiveInbound` request. There is NO caller time: the owner stamps the receive time itself and uses it for the 24 h window (a caller could otherwise open a window
+ * for a number that never wrote). The fields are exactly what the Marketplace route hands to `hub.receive` today (from, text, buttonPayload, providerRef).
+ */
+export function assertReceiveInboundInput(input: unknown): ReceiveInboundInput {
+  if (!isObj(input)) throw bad('request');
+  noUnknown(input, ['channel', 'from', 'text', 'buttonPayload', 'providerRef', 'kind', 'contextRef', 'market']);
+  const out: ReceiveInboundInput = { channel: oneOf(input.channel, ['WHATSAPP'] as const, 'channel'), from: recipientOf({ kind: 'PHONE_E164', value: input.from }, ['PHONE_E164'], 'from').value };
+  const str = (f: 'text' | 'buttonPayload' | 'providerRef' | 'contextRef', max: number, re?: RegExp) => {
+    const v = input[f]; if (v === undefined) return;
+    if (typeof v !== 'string' || !v.length || v.length > max || (re && !re.test(v))) throw bad(f);
+    out[f] = v;
+  };
+  str('text', DIRECT_SEND_LIMITS.bodyMax); str('buttonPayload', 256); str('providerRef', 200, PROVIDER_REF); str('contextRef', 200, PROVIDER_REF);
+  if (input.kind !== undefined) out.kind = oneOf(input.kind, ['media', 'location', 'contacts'] as const, 'kind');
+  if (input.market !== undefined) { if (typeof input.market !== 'string' || !/^[A-Z]{2}$/.test(input.market)) throw bad('market'); out.market = input.market; }
+  return out;
+}
+/** Idempotency key of the op: derived from the provider message id; without one the caller builds a per-request key (no dedupe is possible, as today). */
+export const receiveInboundKey = (i: { providerRef?: string }): string | undefined => (i.providerRef ? `wa-in:${i.providerRef}` : undefined);
+export interface ReceiveInboundAnswer { logId: string; duplicate: boolean; stopHandled: boolean }
+export function toReceiveInboundAnswer(raw: unknown): ReceiveInboundAnswer {
+  if (!isObj(raw) || typeof raw.logId !== 'string' || !SAFE_ID.test(raw.logId)) throw new Error('DIRECT_SEND_BAD_ANSWER');
+  return { logId: raw.logId, duplicate: raw.duplicate === true, stopHandled: raw.stopHandled === true };
+}
+/** Keyed hash of the NON-text fields, so the stored idempotency record never holds a patient's message text (a plain sha256 of a short text is guessable). Label `notify.receiveInbound.bodyhash`. */
+export function receiveInboundHashBody(input: unknown, ctx: { secret?: string; idempotencyKey?: string }): string {
+  const i = isObj(input) ? input : {};
+  const canonical = JSON.stringify(['notify.receiveInbound.v1', String(i.channel ?? ''), String(i.from ?? ''), String(i.providerRef ?? ''), String(i.kind ?? ''), String(i.contextRef ?? ''), String(i.market ?? ''), ctx.idempotencyKey ?? '']);
+  return createHmac('sha256', ctx.secret ? hkdfKey(ctx.secret, 'notify.receiveInbound.bodyhash') : ephemeralKey()).update(canonical).digest('hex');
+}
+
 /* ---------------------------------------------------------------- idempotency of the SECURITY op (F1) */
 
 /** HKDF-SHA256 of the secret that verified the request, label `notify.sendSecure.bodyhash`: a per-op key, never the transport secret itself. */
-export function deriveSendSecureHashKey(secret: string): Buffer {
-  return Buffer.from(hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.alloc(0), 'notify.sendSecure.bodyhash', 32));
-}
+const hkdfKey = (secret: string, label: string): Buffer => Buffer.from(hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.alloc(0), label, 32));
+export function deriveSendSecureHashKey(secret: string): Buffer { return hkdfKey(secret, 'notify.sendSecure.bodyhash'); }
 let ephemeral: Buffer | undefined;
 /** Without a configured secret (LOCAL development) a random per-process key is used: stable inside the process, never guessable, never shared. */
 const ephemeralKey = () => (ephemeral ??= randomBytes(32));
