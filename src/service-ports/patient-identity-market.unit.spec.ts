@@ -1,6 +1,6 @@
 import { PortRegistry } from './port-registry';
 import { SharedPortHandlers } from './shared-port-handlers';
-import { PATIENT_MARKET_SIGNAL_VAR, asMarketCode, defaultPatientIdentityMarket, type PatientIdentityMarketResolver } from './patient-identity-market';
+import { PATIENT_MARKET_SIGNAL_VAR, asMarketCode, defaultPatientIdentityMarket, isPatientMarketSignalOff, type PatientIdentityMarketResolver } from './patient-identity-market';
 
 /** W577: the owner answer of patient-identity.resolveSubject states the profile market (moved from the Marketplace wrapper of W573; same behaviour, one copy). */
 const setup = (profile: unknown, marketOf?: PatientIdentityMarketResolver) => {
@@ -50,5 +50,6 @@ describe('patient-identity.resolveSubject states the owner market (W577)', () =>
     expect(asMarketCode('EGY')).toBeUndefined();
     expect(defaultPatientIdentityMarket({ sub: 's', market: 'ae' }, {})).toBe('AE');
     expect(defaultPatientIdentityMarket({ sub: 's', market: 'ae' }, { [PATIENT_MARKET_SIGNAL_VAR]: 'false' })).toBeUndefined();
+    expect([isPatientMarketSignalOff({}), isPatientMarketSignalOff({ [PATIENT_MARKET_SIGNAL_VAR]: ' OFF ' }), isPatientMarketSignalOff({ [PATIENT_MARKET_SIGNAL_VAR]: 'garbage' })]).toEqual([false, true, false]);
   });
 });

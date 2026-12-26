@@ -21,8 +21,11 @@ export const asMarketCode = (v: unknown): string | undefined => {
   return /^[A-Z]{2}$/.test(c) ? c : undefined;
 };
 
+/** True when the rollback switch `KIORLY_BOOKING_SEND_PATIENT_MARKET` is false, 0, off or no (any other value, or unset, is ON). A caller that reads a database first checks this to skip the read. */
+export const isPatientMarketSignalOff = (env: Record<string, string | undefined> = process.env): boolean => OFF.has((env[PATIENT_MARKET_SIGNAL_VAR] ?? '').trim().toLowerCase());
+
 /** The default resolver: the profile market when valid, nothing when the switch is off. */
 export const defaultPatientIdentityMarket: PatientIdentityMarketResolver = (profile, env = process.env) => {
-  if (OFF.has((env[PATIENT_MARKET_SIGNAL_VAR] ?? '').trim().toLowerCase())) return undefined;
+  if (isPatientMarketSignalOff(env)) return undefined;
   return asMarketCode(profile.market);
 };
