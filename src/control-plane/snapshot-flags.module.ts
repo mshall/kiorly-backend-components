@@ -1,7 +1,11 @@
 import { DynamicModule, Module, Provider } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { FlagSnapshotConsumer, FileFlagSnapshotStore, flagSnapshotCacheFile, flagSnapshotConfigFromEnv } from '../flag-snapshot/flag-snapshot-public';
 import type { FlagSnapshotConsumerConfig, FlagSnapshotRuntime, FlagSnapshotStore } from '../flag-snapshot/flag-snapshot-public';
+import { FlagGuard } from './flag.guard';
+import { MARKET_KEYS_SOURCE } from './market-keys-source';
 import { FlagsService } from './flags.service';
+import { SnapshotEffectiveFlagsController } from './snapshot-flags.effective.controller';
 import { snapshotFlagsCodeDefaults, SNAPSHOT_FLAGS_CONSUMER, SnapshotFlagsService } from './snapshot-flags.service';
 
 export interface SnapshotFlagsModuleOptions {
@@ -16,6 +20,10 @@ export interface SnapshotFlagsModuleOptions {
   runtime?: FlagSnapshotRuntime;
   /** Also answer the `FlagsService` token with this read path, so `FlagGuard`, `MarketService` and `BootstrapService` need no change. Default true. */
   provideFlagsService?: boolean;
+  /** Register the global `FlagGuard` (`@RequiresFlag` enforcement), as `ControlPlaneModule` does. Default true: without it every `@RequiresFlag` route is unguarded. */
+  provideFlagGuard?: boolean;
+  /** Serve `GET flags/effective` from the snapshot (the owner controller is not mounted here). Default true. */
+  serveEffectiveFlags?: boolean;
 }
 
 /**
@@ -37,12 +45,13 @@ export class SnapshotFlagsModule {
           codeDefaults: snapshotFlagsCodeDefaults(),
         }),
     };
-    const providers: Provider[] = [consumer, SnapshotFlagsService];
-    const exports: Array<string | typeof SnapshotFlagsService | typeof FlagsService> = [SNAPSHOT_FLAGS_CONSUMER, SnapshotFlagsService];
+    const providers: Provider[] = [consumer, SnapshotFlagsService, { provide: MARKET_KEYS_SOURCE, useExisting: SnapshotFlagsService }];
+    const exports: Array<string | typeof SnapshotFlagsService | typeof FlagsService> = [SNAPSHOT_FLAGS_CONSUMER, SnapshotFlagsService, MARKET_KEYS_SOURCE];
     if (o.provideFlagsService !== false) {
       providers.push({ provide: FlagsService, useExisting: SnapshotFlagsService });
       exports.push(FlagsService);
     }
-    return { module: SnapshotFlagsModule, global: true, providers, exports };
+    if (o.provideFlagGuard !== false) providers.push({ provide: APP_GUARD, useClass: FlagGuard });
+    return { module: SnapshotFlagsModule, global: true, providers, exports, controllers: o.serveEffectiveFlags === false ? [] : [SnapshotEffectiveFlagsController] };
   }
 }

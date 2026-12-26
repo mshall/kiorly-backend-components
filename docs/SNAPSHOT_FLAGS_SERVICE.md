@@ -19,7 +19,10 @@ controlPlane.SnapshotFlagsModule.forRoot({ product: 'kiorly' })   // INSTEAD of 
 | a write, a definition sync, gate evidence, approvals, snapshot serving | throws `FLAGS_OWNER_ONLY` (405). `OWNER_ONLY_METHODS` lists them; a test fails if `FlagsService` gains a method nobody classified |
 | `currentVersion()` | the verified snapshot version, 0 while COLD |
 
-## Migration note (for the Marketplace wiring PR, not done here)
+## 0.36.0 additions (W688)
+`SnapshotFlagsModule.forRoot` also registers the global `FlagGuard` (`provideFlagGuard: false` opts out), serves `GET flags/effective` (`serveEffectiveFlags: false` opts out) and binds `MARKET_KEYS_SOURCE` so `MarketService.known()` reads the snapshot keys, not `FlagDefinition`. `RelationshipsModule` and `EnterpriseOpsModule` rely on the global `FlagsService` (mount `ControlPlaneModule` or `SnapshotFlagsModule` at the root). Owner-only routes (flag admin, approvals, snapshot serving, definition sync) are not mounted on the snapshot path: route them to the owner.
+
+## Migration note
 1. Pin this version (`libs.lock.json`), replace `ControlPlaneModule` in the Marketplace business process module graph by `SnapshotFlagsModule.forRoot({ product })`, and keep `ControlPlaneModule` on the owner process. Do not import both.
 2. `MarketService.known()` reads `FlagDefinition` rows directly (finding N4). On the Marketplace process bind `SnapshotMarketState` as the market state (`SVC.marketState`) or read `SnapshotFlagsService.knownKeys('market.')`; the matrix test pins equal answers.
 3. Set `KIORLY_FLAGS_URL` (or `KIORLY_CONTROL_PLANE_URL`), `KIORLY_FLAGS_PRODUCT_KEY`, `KIORLY_FLAGS_SECRET` for the process (names only here; values live in the environment's secret store). Without a URL the process is UNMANAGED and answers the cold defaults.
