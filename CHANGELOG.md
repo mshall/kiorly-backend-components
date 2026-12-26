@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.49.0 (minor, additive; AH-C2 P12-13a W987: `IdentityRelationship` owner read policy and the scoped read sanitiser; numbered after 0.48.0 P12-12a PR 199; the P12-02-4a branch will later renumber to 0.50.0)
+
+- `platform-zone-read-policy.ts` (additive): `PLATFORM_ZONE_READ_POLICY.IdentityRelationship` with the 14 columns the 9 generic-reader sites consume (W954 section 4.3) and `findMany` only; the 11 other columns (`market`, `agreementRef`, `version`, `requestedBy`, `requestedSide`, `decidedBy`, `decidedAt`, `suspendedBy`, `reason`, `createdAt`, `updatedAt`) are neither returned nor filterable. A model with `scoped` is refused by `sanitizePlatformZoneRead` (fail closed); `PatientProfile` behaviour is unchanged.
+- New `sanitizeScopedPlatformZoneRead(model, op, args, scope)`: closed grammar (equals, in, notIn, date ranges, null on `validTo`, `has` on `permissions`; `OR`, `AND`, `NOT` up to 10 items, depth 4, 50 conditions), `ENTITY_SET` scope of 1 to 50 ids, fresh args, fixed refusal messages that echo nothing. New `enforceEntitySetScope`: one row outside the scope refuses the whole response with 403 `TENANT_SCOPE_MISMATCH`.
+- NOT in this version: no `ZONE_READ_OWNER` or allow-list entry, no `ZoneReads` catalogue entry, no owner handler change, no Marketplace wiring. Nothing is served from the new entry. `maxIn` 100 and `maxTake` 200 are PROPOSAL values. Per the W954 review C-2, `persona.grants` (M1, M2) is not routed through this reader until the F2 interim default is settled.
+
 ## 0.48.0 (minor, additive; AH-C2 P12-12a W981: four guardian read ops G1 to G4 on the `patient-identity` port; on 0.47.0)
 
 - New read ops (all `mutating: false`, SHARED port, owner clock, no schema change, no migration): `guardianFacts({ sub, dependantId })` -> `{ linked, expired, code }`; `guardianSummary({ sub, since? })` -> `{ count, countSince? }`; `dependantsLive({ ids })` (1 to 100 ids) -> `{ items: [{ id, live }] }`; `guardianDependantIds({ sub })` -> `{ items: [{ id, expired }] }` (up to 100).
