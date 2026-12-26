@@ -7,7 +7,7 @@ import { MemoryPortStateStore } from '../service-ports/port-state-store';
 import { PortServerController } from '../service-ports/port-server';
 import { PORT_DEFS } from '../common/ports/port-definitions';
 import {
-  COMMS_OWNER_OPS, COMMS_OWNER_PORT_NAME, COMMS_REQUEUE_PREFIXES, CommsOwnerPortError, assertCommsOwnerCall, commsOwnerKey, commsOwnerPortMode, countRecentFailClosed, readPreferenceFailClosed, type CommsOwnerPort,
+  COMMS_LIMITS, COMMS_OWNER_OPS, COMMS_OWNER_PORT_NAME, COMMS_REQUEUE_PREFIXES, CommsOwnerPortError, assertCommsOwnerCall, commsOwnerKey, commsOwnerPortMode, countRecentFailClosed, readPreferenceFailClosed, type CommsOwnerPort,
 } from '../common/ports/comms-owner-port';
 import { LocalCommsOwnerPort, PrismaCommsOwnerStore, type CommsOwnerEngagement, type CommsOwnerPrisma, type MessageRow, type PreferenceRow } from './local-comms-owner-port';
 import { CommsOwnerPortHandlers } from './comms-owner-port-handlers';
@@ -23,6 +23,7 @@ type Row = MessageRow & { dedupeKey: string; templateId: string; readAt: Date | 
 const T0 = Date.now();
 const ago = (ms: number) => new Date(T0 - ms);
 const H = 3600_000;
+const NOW = () => new Date().toISOString();
 
 /** Evaluates the where shapes the store uses (equality, { not }, { in }, { gte }, { startsWith }); anything else throws, so a new query shape cannot slip in untested. */
 function matches(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
@@ -59,6 +60,7 @@ class Owner {
     deliver: async (id) => { this.delivered.push(id); const m = this.messages.find((x) => x.id === id)!; m.status = 'SENT'; return 'SENT'; },
   };
   local = new LocalCommsOwnerPort(this.engagement, new PrismaCommsOwnerStore(this.prisma));
+  owner_status(id: string) { return this.messages.find((m) => m.id === id)!.status; }
   msg(o: Partial<Row> & { id: string; sub: string }): Row { const m: Row = { channel: 'PUSH', status: 'SENT', createdAt: ago(H), sentAt: ago(H), dedupeKey: `k:${o.id}`, templateId: 'TPL_A', readAt: null, params: {}, ...o }; this.messages.push(m); return m; }
 }
 
@@ -81,7 +83,7 @@ async function serve(owner: CommsOwnerPort) {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests, drop, close: () => new Promise<void>((r) => server.close(() => r())) };
 }
-const ENV_KEYS = ['SEPARATION_PORT_SECRET', 'SEPARATION_PORT_COMMS_OWNER_SERVE', 'SEPARATION_PORT_CALLER'] as const;
+const ENV_KEYS = ['SEPARATION_PORT_SECRET', 'SEPARATION_PORT_COMMS_OWNER_SERVE', 'SEPARATION_PORT_CALLER', 'SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE', 'SEPARATION_PORT_ALLOWED_CALLERS'] as const;
 const CTX = { port: 'comms-owner', op: 'x', remote: true } as const;
 const code = async (p: Promise<unknown>) => p.then(() => 'OK', (e) => (e instanceof CommsOwnerPortError ? `${e.status} ${e.code}` : `?${(e as Error).message}`));
 
@@ -89,7 +91,7 @@ interface Rig { name: string; port: CommsOwnerPort; owner: Owner; wire?: Awaited
 const direct = async (): Promise<Rig> => { const owner = new Owner(); return { name: 'local (in process)', port: owner.local, owner, close: async () => undefined }; };
 const remote = async (): Promise<Rig> => {
   const owner = new Owner();
-  process.env.SEPARATION_PORT_SECRET = SECRET; process.env.SEPARATION_PORT_COMMS_OWNER_SERVE = 'true'; process.env.SEPARATION_PORT_CALLER = 'marketplace';
+  process.env.SEPARATION_PORT_SECRET = SECRET; process.env.SEPARATION_PORT_COMMS_OWNER_SERVE = 'true'; process.env.SEPARATION_PORT_CALLER = 'marketplace'; process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE = 'true';
   const wire = await serve(owner.local);
   const env = { SEPARATION_PEER_SHARED_URL: wire.url, SEPARATION_PORT_SECRET: SECRET, SEPARATION_PORT_CALLER: 'marketplace' };
   const port = new RemoteCommsOwnerPort(new HttpPortTransport({ env, retryBudget: false, random: () => 0, sleep: async () => undefined }));
@@ -148,22 +150,23 @@ describe.each([['local', direct], ['remote', remote]] as const)('CommsOwnerPort 
     expect(a.items[0]).toMatchObject({ id: 'n1', status: 'SENT', noticeParams: { kind: 'K', ref: 'r1', refType: 'RESULT' } });
     expect(JSON.stringify(a)).not.toMatch(/secret|a@b\.c/);
     expect((await r.port.messageStatus({ sub: 's2', id: 'n1' })).items).toEqual([]);
-    expect((await r.port.messageStatus({ dedupeKey: 'pn:K:s1:e1:INAPP' })).items).toHaveLength(1);
-    expect((await r.port.messageStatus({ dedupeKeyPrefix: 'LAB_RESULT_RELEASED:rec1:1:' })).items.map((i) => i.id).sort()).toEqual(['x1', 'x2']);
+    expect((await r.port.messageStatus({ sub: 's1', dedupeKey: 'pn:K:s1:e1:INAPP' })).items).toHaveLength(1);
+    expect((await r.port.messageStatus({ sub: 's1', dedupeKeyPrefix: 'LAB_RESULT_RELEASED:rec1:1:' })).items.map((i) => i.id)).toEqual(['x1']);
   });
   it('setPreference: PATIENT turns on and off; the row view comes back; a quiet-hours change alone is allowed', async () => {
     const k = (n: string) => commsOwnerKey.setPreference('s1', 'EMAIL', n);
-    expect(await r.port.setPreference({ sub: 's1', channel: 'EMAIL', enabled: false, source: 'PATIENT', idempotencyKey: k('aaaaaaaa') })).toMatchObject({ enabled: false, source: 'ROW' });
-    expect((await r.port.setPreference({ sub: 's1', channel: 'EMAIL', enabled: true, source: 'PATIENT', idempotencyKey: k('bbbbbbbb') })).enabled).toBe(true);
-    expect(await r.port.setPreference({ sub: 's1', channel: 'EMAIL', quietStart: 21, quietEnd: 6, source: 'SYSTEM', idempotencyKey: k('cccccccc') })).toMatchObject({ quietStart: 21, quietEnd: 6 });
+    expect(await r.port.setPreference({ sub: 's1', channel: 'EMAIL', enabled: false, source: 'PATIENT', idempotencyKey: k('aaaaaaaa'), issuedAt: NOW() })).toMatchObject({ enabled: false, source: 'ROW' });
+    expect((await r.port.setPreference({ sub: 's1', channel: 'EMAIL', enabled: true, source: 'PATIENT', idempotencyKey: k('bbbbbbbb'), issuedAt: NOW() })).enabled).toBe(true);
+    expect(await r.port.setPreference({ sub: 's1', channel: 'EMAIL', quietStart: 21, quietEnd: 6, source: 'SYSTEM', idempotencyKey: k('cccccccc'), issuedAt: NOW() })).toMatchObject({ quietStart: 21, quietEnd: 6 });
   });
   it('consent ratchet: STOP_KEYWORD and SYSTEM can disable but never enable; nothing changes on refusal', async () => {
-    await r.port.setPreference({ sub: 's1', channel: 'WHATSAPP', enabled: false, source: 'STOP_KEYWORD', idempotencyKey: 'stop-aaaaaaaa' });
-    for (const source of ['SYSTEM', 'STOP_KEYWORD'] as const) expect(await code(r.port.setPreference({ sub: 's1', channel: 'WHATSAPP', enabled: true, source, idempotencyKey: `lift-${source}-1` }))).toBe('403 COMMS_OWNER_RATCHET');
+    await r.port.setPreference({ sub: 's1', channel: 'WHATSAPP', enabled: false, source: 'STOP_KEYWORD', idempotencyKey: 'stop-aaaaaaaa', issuedAt: NOW() });
+    for (const source of ['SYSTEM', 'STOP_KEYWORD'] as const) expect(await code(r.port.setPreference({ sub: 's1', channel: 'WHATSAPP', enabled: true, source, idempotencyKey: `lift-${source}-1`, issuedAt: NOW() }))).toBe('403 COMMS_OWNER_RATCHET');
     expect(r.owner.prefs.find((p) => p.sub === 's1' && p.channel === 'WHATSAPP')!.enabled).toBe(false);
   });
   it('idempotency: the same key replays (one effect); ON, OFF, ON with three keys ends ON; the same key with another body is refused', async () => {
-    const c = (enabled: boolean, key: string) => ({ sub: 's1', channel: 'PUSH' as const, enabled, source: 'PATIENT' as const, idempotencyKey: key });
+    const at = NOW(); // a retry is the SAME command (same key, same body, same issuedAt)
+    const c = (enabled: boolean, key: string) => ({ sub: 's1', channel: 'PUSH' as const, enabled, source: 'PATIENT' as const, idempotencyKey: key, issuedAt: at });
     await r.port.setPreference(c(false, 'pref-key-0001')); await r.port.setPreference(c(false, 'pref-key-0001'));
     if (r.wire) expect(r.owner.calls.setPreference).toBe(1); // the port server stores the answer per key; LOCAL is a natural upsert and converges
     await r.port.setPreference(c(true, 'pref-key-0002')); await r.port.setPreference(c(false, 'pref-key-0003')); await r.port.setPreference(c(true, 'pref-key-0004'));
@@ -172,16 +175,16 @@ describe.each([['local', direct], ['remote', remote]] as const)('CommsOwnerPort 
   });
   it('markRead sets readAt for the owner of the message only', async () => {
     r.owner.msg({ id: 'n1', sub: 's1', channel: 'INAPP' });
-    await r.port.markRead({ sub: 's2', id: 'n1', idempotencyKey: 'read-key-0001' });
+    await r.port.markRead({ sub: 's2', id: 'n1', idempotencyKey: 'read-key-0001', issuedAt: NOW() });
     expect(r.owner.messages[0]!.readAt).toBeNull();
-    await r.port.markRead({ sub: 's1', id: 'n1', idempotencyKey: 'read-key-0002' });
+    await r.port.markRead({ sub: 's1', id: 'n1', idempotencyKey: 'read-key-0002', issuedAt: NOW() });
     expect(r.owner.messages[0]!.readAt).not.toBeNull();
   });
   it('requeueFailed: FAILED to SCHEDULED then delivered, only under the allow-listed prefix, and a replay does not requeue twice', async () => {
     r.owner.msg({ id: 'f1', sub: 's1', dedupeKey: 'LAB_RESULT_RELEASED:rec1:2:EMAIL', status: 'FAILED' });
     r.owner.msg({ id: 'f2', sub: 's1', dedupeKey: 'LAB_RESULT_RELEASED:rec1:2:PUSH', status: 'SENT' });
     r.owner.msg({ id: 'f3', sub: 's1', dedupeKey: 'OTHER:rec1:2:PUSH', status: 'FAILED' });
-    const c = { dedupeKeyPrefix: 'LAB_RESULT_RELEASED:rec1:2:', idempotencyKey: 'requeue-key-0001' };
+    const c = { sub: 's1', dedupeKeyPrefix: 'LAB_RESULT_RELEASED:rec1:2:', idempotencyKey: 'requeue-key-0001', issuedAt: NOW() };
     expect(await r.port.requeueFailed(c)).toEqual({ retried: 1, delivered: 1 });
     if (r.wire) expect(await r.port.requeueFailed(c)).toEqual({ retried: 1, delivered: 1 }); // same key: the stored answer (LOCAL has no key store; its compare-and-set requeues nothing the second time)
     else expect(await r.port.requeueFailed(c)).toEqual({ retried: 0, delivered: 0 });
@@ -193,10 +196,11 @@ describe.each([['local', direct], ['remote', remote]] as const)('CommsOwnerPort 
       r.port.getPreferences({ sub: '' }), r.port.getPreferences({ sub: 's1', channel: 'INAPP' as never }), r.port.listInApp({ sub: 's1', limit: 101 }),
       r.port.countRecent({ sub: 's1', windowsMs: [], templateIds: ['a'], statuses: ['SENT'] }), r.port.countRecent({ sub: 's1', windowsMs: [1, 2, 3, 4, 5], templateIds: ['a'], statuses: ['SENT'] }),
       r.port.countRecent({ sub: 's1', windowsMs: [32 * 86_400_000], templateIds: ['a'], statuses: ['SENT'] }), r.port.countRecent({ sub: 's1', windowsMs: [1], templateIds: Array.from({ length: 51 }, (_, i) => `t${i}`), statuses: ['SENT'] }),
-      r.port.messageStatus({ dedupeKeyPrefix: 'ANY:' }), r.port.messageStatus({ id: 'a', dedupeKey: 'b' } as never), r.port.messageStatus({ id: 'a' } as never),
-      r.port.requeueFailed({ dedupeKeyPrefix: '', idempotencyKey: 'requeue-key-0002' }), r.port.requeueFailed({ dedupeKeyPrefix: 'LAB_RESULT_RELEASED:', idempotencyKey: 'short' }),
-      r.port.setPreference({ sub: 's1', channel: 'PUSH', source: 'PATIENT', idempotencyKey: 'pref-key-9999' }), r.port.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, quietStart: 25, source: 'PATIENT', idempotencyKey: 'pref-key-9998' }),
-      r.port.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, source: 'ADMIN' as never, idempotencyKey: 'pref-key-9997' }),
+      r.port.messageStatus({ sub: 's1', dedupeKeyPrefix: 'ANY:' }), r.port.messageStatus({ sub: 's1', id: 'a', dedupeKey: 'b' } as never), r.port.messageStatus({ id: 'a' } as never), r.port.messageStatus({ dedupeKey: 'pn:K:s1:e1:INAPP' } as never), r.port.messageStatus({ dedupeKeyPrefix: 'LAB_RESULT_RELEASED:rec1:1:' } as never),
+      r.port.messageStatus({ sub: 's1', dedupeKeyPrefix: 'LAB_RESULT_RELEASED:', limit: 100_000 }), r.port.marketingSentSince({ sub: 's1', since: '1970-01-01T00:00:00Z' }), r.port.marketingSentSince({ sub: 's1', since: new Date(Date.now() + 3600_000).toISOString() }),
+      r.port.requeueFailed({ sub: 's1', dedupeKeyPrefix: '', idempotencyKey: 'requeue-key-0002', issuedAt: NOW() }), r.port.requeueFailed({ sub: 's1', dedupeKeyPrefix: 'LAB_RESULT_RELEASED:', idempotencyKey: 'short', issuedAt: NOW() }), r.port.requeueFailed({ dedupeKeyPrefix: 'LAB_RESULT_RELEASED:', idempotencyKey: 'requeue-key-0003', issuedAt: NOW() } as never),
+      r.port.setPreference({ sub: 's1', channel: 'PUSH', source: 'PATIENT', idempotencyKey: 'pref-key-9999', issuedAt: NOW() }), r.port.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, quietStart: 25, source: 'PATIENT', idempotencyKey: 'pref-key-9998', issuedAt: NOW() }),
+      r.port.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, source: 'ADMIN' as never, idempotencyKey: 'pref-key-9997', issuedAt: NOW() }),
     ];
     for (const p of bad) expect(await code(p)).toBe('400 COMMS_OWNER_BAD_INPUT');
     expect(r.owner.calls.setPreference ?? 0).toBe(0);
@@ -208,8 +212,8 @@ describe('REMOTE fail closed', () => {
   const everyOp = (p: CommsOwnerPort) => ({
     getPreferences: () => p.getPreferences({ sub: 's1' }), listInApp: () => p.listInApp({ sub: 's1' }),
     countRecent: () => p.countRecent({ sub: 's1', windowsMs: [1000], templateIds: ['t'], statuses: ['SENT'] }), marketingSentSince: () => p.marketingSentSince({ sub: 's1', since: new Date().toISOString() }),
-    messageStatus: () => p.messageStatus({ sub: 's1', id: 'm1' }), setPreference: () => p.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, source: 'PATIENT', idempotencyKey: 'pref-key-0001' }),
-    markRead: () => p.markRead({ sub: 's1', id: 'm1', idempotencyKey: 'read-key-0001' }), requeueFailed: () => p.requeueFailed({ dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0]!, idempotencyKey: 'requeue-key-0001' }),
+    messageStatus: () => p.messageStatus({ sub: 's1', id: 'm1' }), setPreference: () => p.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, source: 'PATIENT', idempotencyKey: 'pref-key-0001', issuedAt: NOW() }),
+    markRead: () => p.markRead({ sub: 's1', id: 'm1', idempotencyKey: 'read-key-0001', issuedAt: NOW() }), requeueFailed: () => p.requeueFailed({ sub: 's1', dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0]!, idempotencyKey: 'requeue-key-0001', issuedAt: NOW() }),
   });
   it('the operations table of the port equals PORT_DEFS (every op exists once, mutating flags agree)', () => {
     const def = PORT_DEFS[COMMS_OWNER_PORT_NAME]; expect(def.callee).toBe('SHARED');
@@ -252,7 +256,7 @@ describe('REMOTE fail closed', () => {
     const w = await serve(owner.local);
     try {
       const port = dead(w.url); w.drop.add('setPreference');
-      const c = { sub: 's1', channel: 'SMS' as const, enabled: false, source: 'PATIENT' as const, idempotencyKey: 'pref-key-lost1' };
+      const c = { sub: 's1', channel: 'SMS' as const, enabled: false, source: 'PATIENT' as const, idempotencyKey: 'pref-key-lost1', issuedAt: NOW() };
       expect((await port.setPreference(c)).enabled).toBe(false);
       expect(owner.calls.setPreference).toBe(1);
       expect(w.requests.filter((x) => x.op === 'setPreference').map((x) => x.key)).toEqual(['pref-key-lost1', 'pref-key-lost1']);
@@ -274,9 +278,9 @@ describe('caller allow-list and handler guards', () => {
     const h = new CommsOwnerPortHandlers(new PortRegistry(), new RemoteCommsOwnerPort(new HttpPortTransport({ env: {} } as never)));
     await expect(h.handler('getPreferences')({ sub: 's1' }, CTX)).rejects.toMatchObject({ status: 503, code: 'COMMS_OWNER_NOT_LOCAL' });
   });
-  it('the handler refuses a header key that differs from the command key and drops unknown fields', async () => {
+  it('the handler refuses a header key that differs from the command key and reads only the known fields', async () => {
     const owner = new Owner(); const h = new CommsOwnerPortHandlers(new PortRegistry(), owner.local);
-    await expect(h.handler('markRead')({ sub: 's1', id: 'm1', idempotencyKey: 'read-key-0001' }, { port: 'comms-owner', op: 'markRead', idempotencyKey: 'read-key-9999', remote: true })).rejects.toMatchObject({ status: 400 });
+    await expect(h.handler('markRead')({ sub: 's1', id: 'm1', idempotencyKey: 'read-key-0001', issuedAt: NOW() }, { port: 'comms-owner', op: 'markRead', idempotencyKey: 'read-key-9999', remote: true })).rejects.toMatchObject({ status: 400 });
     owner.msg({ id: 'm1', sub: 's1', channel: 'INAPP' });
     const out = await h.handler('listInApp')({ sub: 's1', drop: 'table', where: { any: 1 } } as never, CTX) as { items: unknown[] };
     expect(out.items).toHaveLength(1);
@@ -286,8 +290,8 @@ describe('caller allow-list and handler guards', () => {
 describe('contract rules', () => {
   it('every state-changing op demands a key of 8 to 120 safe characters; reads do not', () => {
     for (const [op, mutating] of Object.entries(COMMS_OWNER_OPS)) {
-      const base = ({ getPreferences: { sub: 's' }, listInApp: { sub: 's' }, countRecent: { sub: 's', windowsMs: [1], templateIds: ['t'], statuses: ['SENT'] }, marketingSentSince: { sub: 's', since: new Date().toISOString() }, messageStatus: { sub: 's', id: 'i' }, setPreference: { sub: 's', channel: 'PUSH', enabled: false, source: 'PATIENT' }, markRead: { sub: 's', id: 'i' }, requeueFailed: { dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0] } } as Record<string, object>)[op]!;
-      if (mutating) { expect(() => assertCommsOwnerCall(op as never, base)).toThrow(/idempotencyKey/); expect(() => assertCommsOwnerCall(op as never, { ...base, idempotencyKey: 'a b c d e f g h' })).toThrow(/idempotencyKey/); expect(() => assertCommsOwnerCall(op as never, { ...base, idempotencyKey: 'abcdefgh' })).not.toThrow(); }
+      const base = ({ getPreferences: { sub: 's' }, listInApp: { sub: 's' }, countRecent: { sub: 's', windowsMs: [1], templateIds: ['t'], statuses: ['SENT'] }, marketingSentSince: { sub: 's', since: new Date().toISOString() }, messageStatus: { sub: 's', id: 'i' }, setPreference: { sub: 's', channel: 'PUSH', enabled: false, source: 'PATIENT', issuedAt: NOW() }, markRead: { sub: 's', id: 'i', issuedAt: NOW() }, requeueFailed: { sub: 's', dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0], issuedAt: NOW() } } as Record<string, object>)[op]!;
+      if (mutating) { expect(() => assertCommsOwnerCall(op as never, base)).toThrow(/idempotencyKey/); expect(() => assertCommsOwnerCall(op as never, { ...base, idempotencyKey: 'a b c d e f g h' })).toThrow(/idempotencyKey/); expect(() => assertCommsOwnerCall(op as never, { ...base, idempotencyKey: 'abcdefgh', issuedAt: NOW() })).not.toThrow(); }
       else expect(() => assertCommsOwnerCall(op as never, base)).not.toThrow();
     }
   });
@@ -296,6 +300,7 @@ describe('contract rules', () => {
     expect(commsOwnerKey.setPreference(long, 'EMAIL', 'nonce-1').length).toBeLessThanOrEqual(120);
     expect(commsOwnerKey.setPreference(long, 'EMAIL', 'nonce-1')).toContain('nonce-1');
     expect(commsOwnerKey.setPreference('s1', 'EMAIL', 'n1')).not.toBe(commsOwnerKey.setPreference('s1', 'EMAIL', 'n2'));
+    expect(commsOwnerKey.requeueFailed('s1', 'LAB_RESULT_RELEASED:', 'n1')).not.toBe(commsOwnerKey.requeueFailed('s2', 'LAB_RESULT_RELEASED:', 'n1'));
   });
   it('commsOwnerPortMode: unset and false are LOCAL, true is REMOTE, anything else is a boot error', () => {
     expect(commsOwnerPortMode({})).toBe('LOCAL'); expect(commsOwnerPortMode({ COMMS_OWNER_PORT_REMOTE: 'false' })).toBe('LOCAL'); expect(commsOwnerPortMode({ COMMS_OWNER_PORT_REMOTE: 'TRUE' })).toBe('REMOTE');
@@ -319,5 +324,75 @@ describe('contract rules', () => {
   it('the fake where-evaluator rejects a query shape the store does not use (a new shape cannot slip in untested)', async () => {
     const o = new Owner(); o.msg({ id: 'a', sub: 's' });
     await expect(o.prisma.message.count({ where: { sub: { lt: 1 } } })).rejects.toThrow(/unsupported/);
+  });
+});
+
+describe('W836 findings batch (F1 to F4, M1, M2)', () => {
+  const k = (n: string) => `w836-key-${n}`;
+  it('F1: messageStatus needs sub in every form and another subject reads like a missing one (id, dedupeKey, prefix)', async () => {
+    const o = new Owner();
+    o.msg({ id: 'a1', sub: 's1', dedupeKey: 'LAB_RESULT_RELEASED:r:1:A' }); o.msg({ id: 'b1', sub: 's2', dedupeKey: 'LAB_RESULT_RELEASED:r:1:B' });
+    expect((await o.local.messageStatus({ sub: 's1', dedupeKeyPrefix: 'LAB_RESULT_RELEASED:r:1:' })).items.map((i) => i.id)).toEqual(['a1']);
+    expect((await o.local.messageStatus({ sub: 's1', dedupeKey: 'LAB_RESULT_RELEASED:r:1:B' })).items).toEqual([]);
+    expect((await o.local.messageStatus({ sub: 's1', id: 'b1' })).items).toEqual([]);
+    for (const q of [{ dedupeKey: 'LAB_RESULT_RELEASED:r:1:A' }, { dedupeKeyPrefix: 'LAB_RESULT_RELEASED:r:1:' }, { id: 'a1' }]) await expect(o.local.messageStatus(q as never)).rejects.toMatchObject({ status: 400 });
+  });
+  it('F1 (mutant B of W789): the LOCAL port drops a row of another subject or without a subject even when the store returns one', async () => {
+    const o = new Owner(); const mk = (id: string, sub?: string): MessageRow => ({ id, sub, status: 'SENT', channel: 'PUSH', createdAt: new Date(), sentAt: null });
+    const port = new LocalCommsOwnerPort(o.engagement, { preferences: async () => [], count: async () => 0, messages: async () => [mk('x', 's2'), mk('y'), mk('z', 's1')], requeueFailed: async () => [] });
+    expect((await port.messageStatus({ sub: 's1', id: 'z' })).items.map((i) => i.id)).toEqual(['z']);
+  });
+  it('F2: requeueFailed is subject scoped and capped per call; another subject keeps its FAILED rows', async () => {
+    const o = new Owner();
+    o.msg({ id: 'other', sub: 's2', dedupeKey: 'LAB_RESULT_RELEASED:r:0:X', status: 'FAILED' }); // first in line: an unscoped query would take it
+    for (let i = 0; i < 8; i++) o.msg({ id: `f${i}`, sub: 's1', dedupeKey: `LAB_RESULT_RELEASED:r:${i}:E`, status: 'FAILED' });
+    const out = await o.local.requeueFailed({ sub: 's1', dedupeKeyPrefix: 'LAB_RESULT_RELEASED:', idempotencyKey: k('0001'), issuedAt: NOW() });
+    expect(out).toEqual({ retried: COMMS_LIMITS.requeuePerCall, delivered: COMMS_LIMITS.requeuePerCall });
+    expect(o.owner_status('other')).toBe('FAILED');
+    expect(o.messages.filter((m) => m.sub === 's1' && m.status === 'FAILED')).toHaveLength(8 - COMMS_LIMITS.requeuePerCall);
+    expect(COMMS_LIMITS.requeuePerCall).toBeLessThanOrEqual(5);
+  });
+  it('F3a: a command older than 15 minutes (or from the future) is refused before any effect, so an old enable cannot replay after the 24 h record', async () => {
+    const o = new Owner(); const c = (issuedAt: string) => ({ sub: 's1', channel: 'PUSH' as const, enabled: true, source: 'PATIENT' as const, idempotencyKey: k('0002'), issuedAt });
+    for (const at of [new Date(Date.now() - 16 * 60_000).toISOString(), new Date(Date.now() - 25 * H).toISOString(), new Date(Date.now() + 5 * 60_000).toISOString(), 'not a date']) await expect(o.local.setPreference(c(at))).rejects.toMatchObject({ status: 400 });
+    expect(o.calls.setPreference ?? 0).toBe(0);
+    await expect(o.local.setPreference(c(new Date(Date.now() - 10 * 60_000).toISOString()))).resolves.toMatchObject({ enabled: true });
+    expect(() => assertCommsOwnerCall('markRead', { sub: 's', id: 'i', idempotencyKey: k('0003'), issuedAt: new Date(Date.now() - 20 * 60_000).toISOString() })).toThrow(/too old/);
+    expect(COMMS_LIMITS.commandMaxAgeMs).toBeLessThan(24 * H);
+  });
+  it('F3b: over the wire the owner does not trust `source: PATIENT` to lift a switch unless it opted in (default off); disabling and LOCAL are unaffected', async () => {
+    const o = new Owner(); delete process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE;
+    const h = new CommsOwnerPortHandlers(new PortRegistry(), o.local);
+    const enable = { sub: 's1', channel: 'PUSH', enabled: true, source: 'PATIENT', idempotencyKey: k('0004'), issuedAt: NOW() };
+    await expect(h.handler('setPreference')(enable, { port: 'comms-owner', op: 'setPreference', idempotencyKey: k('0004'), remote: true })).rejects.toMatchObject({ status: 403, code: 'COMMS_OWNER_RATCHET' });
+    expect(o.calls.setPreference ?? 0).toBe(0);
+    await expect(h.handler('setPreference')({ ...enable, enabled: false, idempotencyKey: k('0005') }, { port: 'comms-owner', op: 'setPreference', idempotencyKey: k('0005'), remote: true })).resolves.toMatchObject({ enabled: false });
+    process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE = 'true';
+    try { await expect(h.handler('setPreference')(enable, { port: 'comms-owner', op: 'setPreference', idempotencyKey: k('0004'), remote: true })).resolves.toMatchObject({ enabled: true }); } finally { delete process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE; }
+  });
+  it('F3c: serving the port without a caller allow-list refuses to boot', () => {
+    const local = { useFactory: () => ({ engagement: new Owner().engagement, store: new PrismaCommsOwnerStore(new Owner().prisma) }) };
+    expect(() => CommsOwnerPortModule.register({ env: { SEPARATION_PORT_COMMS_OWNER_SERVE: 'true' }, local })).toThrow(/SEPARATION_PORT_ALLOWED_CALLERS/);
+    expect(() => CommsOwnerPortModule.register({ env: { SEPARATION_PORT_COMMS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace' }, local })).not.toThrow();
+  });
+  it('F4: marketingSentSince has a lower bound on since and a row cap, newest first, with truncated', async () => {
+    const o = new Owner();
+    for (let i = 0; i < COMMS_LIMITS.sentSince + 10; i++) o.msg({ id: `k${i}`, sub: 's1', templateId: 'MKT_1', sentAt: ago(H + i * 1000) });
+    const a = await o.local.marketingSentSince({ sub: 's1', since: ago(24 * H).toISOString() });
+    expect(a.sentAt).toHaveLength(COMMS_LIMITS.sentSince); expect(a.truncated).toBe(true);
+    expect(a.sentAt[0]! > a.sentAt[a.sentAt.length - 1]!).toBe(true);
+    expect((await o.local.marketingSentSince({ sub: 's2', since: ago(24 * H).toISOString() })).truncated).toBe(false);
+    await expect(o.local.marketingSentSince({ sub: 's1', since: new Date(Date.now() - 40 * 86_400_000).toISOString() })).rejects.toMatchObject({ status: 400 });
+  });
+  it('M1: the prefix page size is bounded (a limit above the status page is refused, the cap itself is accepted)', () => {
+    const q = { sub: 's1', dedupeKeyPrefix: 'LAB_RESULT_RELEASED:r:' };
+    expect(() => assertCommsOwnerCall('messageStatus', { ...q, limit: COMMS_LIMITS.statusPage + 1 })).toThrow(/limit/);
+    expect(() => assertCommsOwnerCall('messageStatus', { ...q, limit: 0 })).toThrow(/limit/);
+    expect(() => assertCommsOwnerCall('messageStatus', { ...q, limit: COMMS_LIMITS.statusPage })).not.toThrow();
+  });
+  it('M2: noticeParams values are cut at 120 characters and only kind, ref, refType leave', async () => {
+    const o = new Owner(); o.msg({ id: 'long', sub: 's1', params: { kind: 'K'.repeat(500), ref: 'R'.repeat(121), refType: 'T', other: 'x' } });
+    const n = (await o.local.messageStatus({ sub: 's1', id: 'long' })).items[0]!.noticeParams!;
+    expect(n.kind).toHaveLength(120); expect(n.ref).toHaveLength(120); expect(n.refType).toBe('T'); expect(Object.keys(n).sort()).toEqual(['kind', 'ref', 'refType']);
   });
 });

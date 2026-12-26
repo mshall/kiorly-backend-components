@@ -1,4 +1,4 @@
-# CommsOwnerPort (0.38.1, W771, AH-C2 Phase B wave W1, task G2)
+# CommsOwnerPort (0.41.0, W771, AH-C2 Phase B wave W1, task G2)
 
 The comms owner keeps `Message` and `NotificationPreference`. After the database split a service that does not hold them (the Marketplace) reads the inbox, the channel switches, the frequency counts and the delivery status, and changes a channel switch, through this port instead of through its own Prisma client. Sends stay on the `notify` port; suppression stays on `SuppressionService`. Design: Clinic `_docs/separation/AH_C2_G2_COMMS_READ_PORT_DESIGN_2026-12-27.md`.
 
@@ -35,3 +35,9 @@ The library route step (EngagementService reads and preference writes, `preferen
 
 ## Rollback
 Unset `COMMS_OWNER_PORT_REMOTE` (or revert the PR): LOCAL, nothing routed. No schema, no migration, no data change.
+
+## Hardening (findings batch, 0.41.0)
+- Subject scope: `sub` is required on every read including `messageStatus` by `dedupeKey` and by prefix; `requeueFailed` takes `sub`, touches only that subject's FAILED rows under an allow-listed prefix, at most 5 per call.
+- `source` is a claim of the caller, not proof. Over the wire the owner refuses `enabled: true` unless `SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE=true` (default off); the ratchet is only as strong as `SEPARATION_PORT_ALLOWED_CALLERS`, and serving the port without that list refuses to boot.
+- Commands carry `issuedAt` (ISO) and are refused when older than 15 minutes or more than 60 s ahead. A retry is the same command (same key, same body, same `issuedAt`); a caller that waits longer builds a new command with a new key. This keeps replay inside the 24 h idempotency record.
+- `marketingSentSince`: `since` within the last 31 days, answer newest first, at most 200 rows, `truncated` says there were more. `messageStatus` by prefix is a per-subject read (at most 20 rows).

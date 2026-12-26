@@ -19,9 +19,9 @@ export interface MessageRow { id: string; sub?: string; status: string; channel:
 export interface CommsOwnerStore {
   preferences(sub: string, channel?: string): Promise<PreferenceRow[]>;
   count(i: { sub: string; since: Date; templateIds: string[]; excludeChannel?: 'INAPP'; statuses: string[] }): Promise<number>;
-  messages(q: { sub?: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number }): Promise<MessageRow[]>;
-  /** FAILED to SCHEDULED for the ids that are still FAILED (a compare-and-set, so a concurrent retry does not double); answers the ids it changed */
-  requeueFailed(prefix: string, now: Date): Promise<string[]>;
+  messages(q: { sub: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number }): Promise<MessageRow[]>;
+  /** FAILED to SCHEDULED for the ids of ONE subject that are still FAILED (a compare-and-set, so a concurrent retry does not double); at most `limit`; answers the ids it changed */
+  requeueFailed(sub: string, prefix: string, now: Date, limit: number): Promise<string[]>;
 }
 
 const NOTICE_KEYS = ['kind', 'ref', 'refType'] as const;
@@ -68,14 +68,14 @@ export class LocalCommsOwnerPort implements CommsOwnerPort {
   }
   async marketingSentSince(q: SentSinceQuery): Promise<SentSinceAnswer> {
     assertCommsOwnerCall('marketingSentSince', q);
-    const rows = await this.engagement.marketingSentSince(q.sub, new Date(q.since), q.excludeDedupeKey ?? null);
-    return { sentAt: rows.map((d) => new Date(d).toISOString()), asOf: asOf() };
+    const rows = (await this.engagement.marketingSentSince(q.sub, new Date(q.since), q.excludeDedupeKey ?? null)).map((d) => new Date(d).getTime()).sort((a, b) => b - a);
+    return { sentAt: rows.slice(0, COMMS_LIMITS.sentSince).map((t) => new Date(t).toISOString()), truncated: rows.length > COMMS_LIMITS.sentSince, asOf: asOf() };
   }
   async messageStatus(q: MessageStatusQuery): Promise<MessageStatusAnswer> {
     assertCommsOwnerCall('messageStatus', q);
-    const rows = await this.store.messages(q as { sub?: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number });
-    // a message of another subject answers exactly like a missing one
-    const mine = q.sub ? rows.filter((r) => !r.sub || r.sub === q.sub) : rows;
+    const rows = await this.store.messages(q as { sub: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number });
+    // a message of another subject (or without a subject) answers exactly like a missing one, whatever the store returned
+    const mine = rows.filter((r) => r.sub === q.sub);
     return { items: mine.map((r) => ({ id: r.id, status: r.status, channel: r.channel, createdAt: iso(r.createdAt)!, sentAt: iso(r.sentAt), ...(noticeParams(r.params) ? { noticeParams: noticeParams(r.params) } : {}) })), asOf: asOf() };
   }
   async setPreference(c: SetPreferenceCommand): Promise<PreferenceView> {
@@ -94,7 +94,7 @@ export class LocalCommsOwnerPort implements CommsOwnerPort {
   }
   async requeueFailed(c: RequeueFailedCommand): Promise<RequeueFailedView> {
     assertCommsOwnerCall('requeueFailed', c);
-    const ids = await this.store.requeueFailed(c.dedupeKeyPrefix, new Date());
+    const ids = await this.store.requeueFailed(c.sub, c.dedupeKeyPrefix, new Date(), COMMS_LIMITS.requeuePerCall);
     let delivered = 0;
     for (const id of ids) if ((await this.engagement.deliver(id)) === 'SENT') delivered++;
     return { retried: ids.length, delivered };
@@ -119,15 +119,17 @@ export class PrismaCommsOwnerStore implements CommsOwnerStore {
   count(i: { sub: string; since: Date; templateIds: string[]; excludeChannel?: 'INAPP'; statuses: string[] }) {
     return this.prisma.message.count({ where: { sub: i.sub, ...(i.excludeChannel ? { channel: { not: i.excludeChannel } } : {}), templateId: { in: i.templateIds }, status: { in: i.statuses }, createdAt: { gte: i.since } } });
   }
-  async messages(q: { sub?: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number }): Promise<MessageRow[]> {
-    if (q.id) { const m = await this.prisma.message.findUnique({ where: { id: q.id } }); return m && (!q.sub || m.sub === q.sub) ? [m] : []; }
-    if (q.dedupeKey) { const m = await this.prisma.message.findUnique({ where: { dedupeKey: q.dedupeKey } }); return m && (!q.sub || m.sub === q.sub) ? [m] : []; }
-    return this.prisma.message.findMany({ where: { dedupeKey: { startsWith: q.dedupeKeyPrefix }, ...(q.sub ? { sub: q.sub } : {}) }, take: q.limit ?? COMMS_LIMITS.statusPage, orderBy: { createdAt: 'asc' } });
+  async messages(q: { sub: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number }): Promise<MessageRow[]> {
+    if (!q.sub) return [];
+    if (q.id) { const m = await this.prisma.message.findUnique({ where: { id: q.id } }); return m && m.sub === q.sub ? [m] : []; }
+    if (q.dedupeKey) { const m = await this.prisma.message.findUnique({ where: { dedupeKey: q.dedupeKey } }); return m && m.sub === q.sub ? [m] : []; }
+    return this.prisma.message.findMany({ where: { dedupeKey: { startsWith: q.dedupeKeyPrefix }, sub: q.sub }, take: q.limit ?? COMMS_LIMITS.statusPage, orderBy: { createdAt: 'asc' } });
   }
-  async requeueFailed(prefix: string, now: Date): Promise<string[]> {
-    const failed = await this.prisma.message.findMany({ where: { dedupeKey: { startsWith: prefix }, status: 'FAILED' }, take: COMMS_LIMITS.statusPage });
+  async requeueFailed(sub: string, prefix: string, now: Date, limit: number): Promise<string[]> {
+    if (!sub) return [];
+    const failed = await this.prisma.message.findMany({ where: { sub, dedupeKey: { startsWith: prefix }, status: 'FAILED' }, take: Math.min(limit, COMMS_LIMITS.requeuePerCall) });
     const ids: string[] = [];
-    for (const m of failed) { const r = await this.prisma.message.updateMany({ where: { id: m.id, status: 'FAILED' }, data: { status: 'SCHEDULED', scheduledFor: now, reason: null } }); if (r.count) ids.push(m.id); }
+    for (const m of failed) { const r = await this.prisma.message.updateMany({ where: { id: m.id, sub, status: 'FAILED' }, data: { status: 'SCHEDULED', scheduledFor: now, reason: null } }); if (r.count) ids.push(m.id); }
     return ids;
   }
 }

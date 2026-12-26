@@ -9,7 +9,9 @@
  *    `readPreferenceFailClosed` turns that failure into "not enabled, not known", so a send that needs the switch is not sent;
  *  - one-way consent ratchet: only `source: 'PATIENT'` may send `enabled: true`; `STOP_KEYWORD` and `SYSTEM` may only disable or change quiet hours (no read-before-write, so no race);
  *  - a state change needs an idempotency key, one per LOGICAL call (never a digest of the values: ON, OFF, ON must be three effects);
- *  - bounded: windows, template sets, page sizes and the requeue prefix allow-list are closed; nothing else is accepted (unknown fields are dropped by the wire handler).
+ *  - bounded: windows, template sets, page sizes, the `since` lower bound, the answer rows and the requeue prefix allow-list are closed; nothing else is accepted (the owner reads only the known fields);
+ *  - `source` is a CLAIM of the caller, not proof: over the wire the owner accepts `enabled: true` only when it has opted in (`SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE=true`, default off), and only a caller on its allow-list reaches it;
+ *  - a command carries `issuedAt` and is refused when older than 15 minutes, so an old command cannot be replayed after the 24 h idempotency record expired.
  */
 export const COMMS_OWNER_PORT = Symbol('COMMS_OWNER_PORT');
 export const COMMS_OWNER_PORT_NAME = 'comms-owner' as const;
@@ -20,13 +22,15 @@ export const COMMS_PREFERENCE_SOURCES = ['PATIENT', 'STOP_KEYWORD', 'SYSTEM'] as
 export type CommsPreferenceSource = (typeof COMMS_PREFERENCE_SOURCES)[number];
 /** Closed allow-list of the dedupe-key prefixes `requeueFailed` may touch. Adding a prefix is a reviewed change of this file. */
 export const COMMS_REQUEUE_PREFIXES: readonly string[] = ['LAB_RESULT_RELEASED:'];
-export const COMMS_LIMITS = { inbox: 100, windows: 4, templates: 50, statusPage: 20, maxWindowMs: 31 * 86_400_000 } as const;
+/** `requeuePerCall`: FAILED messages one requeue call may touch and deliver serially (small, so the call ends inside the 10 s port timeout). `sentSince`: rows one marketingSentSince answer carries. `commandMaxAgeMs` and `clockSkewMs`: a command's `issuedAt` must be this fresh (far below the 24 h idempotency record), so an old command can never be replayed after its record expired. */
+export const COMMS_LIMITS = { inbox: 100, windows: 4, templates: 50, statusPage: 20, requeuePerCall: 5, sentSince: 200, maxWindowMs: 31 * 86_400_000, commandMaxAgeMs: 15 * 60_000, clockSkewMs: 60_000 } as const;
 
 export interface PreferenceView { channel: CommsChannel; enabled: boolean; quietStart: number | null; quietEnd: number | null; /** ROW: stored by the person or the system; DEFAULT: no row, the owner's default applies */ source: 'ROW' | 'DEFAULT' }
 export interface PreferencesAnswer { items: PreferenceView[]; asOf: string }
 export interface InboxAnswer { items: Array<Record<string, unknown>>; asOf: string }
 export interface CountAnswer { counts: number[]; asOf: string }
-export interface SentSinceAnswer { sentAt: string[]; asOf: string }
+/** newest first, at most COMMS_LIMITS.sentSince rows; `truncated` is true when there were more */
+export interface SentSinceAnswer { sentAt: string[]; truncated: boolean; asOf: string }
 export interface MessageStatusView { id: string; status: string; channel: string; createdAt: string; sentAt: string | null; /** only the keys `kind`, `ref`, `refType` of the message params, never a body or an address */ noticeParams?: { kind?: string; ref?: string; refType?: string } }
 export interface MessageStatusAnswer { items: MessageStatusView[]; asOf: string }
 
@@ -34,10 +38,12 @@ export interface PreferenceQuery { sub: string; channel?: CommsChannel }
 export interface InboxQuery { sub: string; limit?: number }
 export interface CountQuery { sub: string; windowsMs: number[]; templateIds: string[]; excludeChannel?: 'INAPP'; statuses: Array<'SENT' | 'SCHEDULED'> }
 export interface SentSinceQuery { sub: string; since: string; excludeDedupeKey?: string }
-export type MessageStatusQuery = { sub?: string } & ({ id: string } | { dedupeKey: string } | { dedupeKeyPrefix: string; limit?: number });
-export interface SetPreferenceCommand { sub: string; channel: CommsChannel; enabled?: boolean; quietStart?: number | null; quietEnd?: number | null; source: CommsPreferenceSource; idempotencyKey: string }
-export interface MarkReadCommand { sub: string; id: string; idempotencyKey: string }
-export interface RequeueFailedCommand { dedupeKeyPrefix: string; idempotencyKey: string }
+/** `sub` is required in every form: a status read never crosses subjects (finding F1) */
+export type MessageStatusQuery = { sub: string } & ({ id: string } | { dedupeKey: string } | { dedupeKeyPrefix: string; limit?: number });
+export interface SetPreferenceCommand { sub: string; channel: CommsChannel; enabled?: boolean; quietStart?: number | null; quietEnd?: number | null; source: CommsPreferenceSource; idempotencyKey: string; /** ISO time the command was built; the owner refuses it when older than COMMS_LIMITS.commandMaxAgeMs */ issuedAt: string }
+export interface MarkReadCommand { sub: string; id: string; idempotencyKey: string; issuedAt: string }
+/** subject scoped: only the FAILED messages of `sub` under the allow-listed prefix, at most COMMS_LIMITS.requeuePerCall per call */
+export interface RequeueFailedCommand { sub: string; dedupeKeyPrefix: string; idempotencyKey: string; issuedAt: string }
 export interface RequeueFailedView { retried: number; delivered: number }
 
 /** The one interface. LOCAL: in this process, on the database that owns the tables. REMOTE: a signed call to the comms owner service. */
@@ -70,7 +76,7 @@ export function commsOwnerPortMode(env: Record<string, string | undefined> = pro
 export class CommsOwnerPortError extends Error {
   constructor(public readonly status: number, public readonly code: string, message?: string, public readonly retrySameKey = false, public readonly extra?: Record<string, unknown>) { super(message ?? code); }
 }
-export const COMMS_OWNER_ERROR = { BAD_INPUT: 'COMMS_OWNER_BAD_INPUT', UNAVAILABLE: 'COMMS_OWNER_UNAVAILABLE', RATCHET: 'COMMS_OWNER_RATCHET', NOT_LOCAL: 'COMMS_OWNER_NOT_LOCAL' } as const;
+export const COMMS_OWNER_ERROR = { BAD_INPUT: 'COMMS_OWNER_BAD_INPUT', UNAVAILABLE: 'COMMS_OWNER_UNAVAILABLE', RATCHET: 'COMMS_OWNER_RATCHET', NOT_LOCAL: 'COMMS_OWNER_NOT_LOCAL', STALE: 'COMMS_OWNER_STALE_COMMAND' } as const;
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9:_.\-@]{0,119}$/;
 const bad = (m: string) => new CommsOwnerPortError(400, COMMS_OWNER_ERROR.BAD_INPUT, m);
@@ -87,13 +93,17 @@ const oneOf = (c: Record<string, unknown>, f: string, allowed: readonly string[]
   if (typeof v !== 'string' || !allowed.includes(v)) throw bad(`${f} must be one of ${allowed.join(', ')}`);
 };
 const hour = (c: Record<string, unknown>, f: string) => { const v = c[f]; if (v === undefined || v === null) return; if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 23) throw bad(`${f} must be an hour 0 to 23 or null`); };
-const iso = (c: Record<string, unknown>, f: string) => { const v = c[f]; if (typeof v !== 'string' || Number.isNaN(Date.parse(v))) throw bad(`${f} must be an ISO date-time`); };
+const iso = (c: Record<string, unknown>, f: string): number => { const v = c[f]; const t = typeof v === 'string' ? Date.parse(v) : NaN; if (Number.isNaN(t)) throw bad(`${f} must be an ISO date-time`); return t; };
 
 /** Validates a call BEFORE any state is touched (caller side and owner side both run it). Throws a CommsOwnerPortError (400). Returns the same object so it composes. */
-export function assertCommsOwnerCall<T extends object>(op: CommsOwnerOp, input: T): T {
+export function assertCommsOwnerCall<T extends object>(op: CommsOwnerOp, input: T, now: number = Date.now()): T {
   if (!isObj(input)) throw bad('the call must be an object');
   const c = input as Record<string, unknown>;
-  if (COMMS_OWNER_OPS[op]) { const k = c.idempotencyKey; if (typeof k !== 'string' || k.length < 8 || k.length > 120 || !SAFE_ID.test(k)) throw bad('idempotencyKey (8 to 120 safe characters) is required'); }
+  if (COMMS_OWNER_OPS[op]) { const k = c.idempotencyKey; if (typeof k !== 'string' || k.length < 8 || k.length > 120 || !SAFE_ID.test(k)) throw bad('idempotencyKey (8 to 120 safe characters) is required');
+    // a command is fresh (finding F3): an old command, replayed with its old key after the idempotency record expired, is refused instead of executed again
+    const at = iso(c, 'issuedAt');
+    if (at < now - COMMS_LIMITS.commandMaxAgeMs || at > now + COMMS_LIMITS.clockSkewMs) throw new CommsOwnerPortError(400, COMMS_OWNER_ERROR.STALE, 'the command is too old or from the future; build a new command with a new key');
+  }
   switch (op) {
     case 'getPreferences': safeId(c, 'sub'); oneOf(c, 'channel', COMMS_CHANNELS, true); break;
     case 'listInApp': {
@@ -112,12 +122,12 @@ export function assertCommsOwnerCall<T extends object>(op: CommsOwnerOp, input: 
       if (!Array.isArray(s) || s.length < 1 || s.length > 2 || s.some((x) => x !== 'SENT' && x !== 'SCHEDULED')) throw bad('statuses must be SENT and or SCHEDULED');
       break;
     }
-    case 'marketingSentSince': { safeId(c, 'sub'); iso(c, 'since'); if (c.excludeDedupeKey !== undefined && c.excludeDedupeKey !== null && (typeof c.excludeDedupeKey !== 'string' || c.excludeDedupeKey.length > 190)) throw bad('excludeDedupeKey is malformed'); break; }
+    case 'marketingSentSince': { safeId(c, 'sub'); const s = iso(c, 'since'); if (s < now - COMMS_LIMITS.maxWindowMs || s > now + COMMS_LIMITS.clockSkewMs) throw bad(`since must lie within the last ${COMMS_LIMITS.maxWindowMs} ms`); if (c.excludeDedupeKey !== undefined && c.excludeDedupeKey !== null && (typeof c.excludeDedupeKey !== 'string' || c.excludeDedupeKey.length > 190)) throw bad('excludeDedupeKey is malformed'); break; }
     case 'messageStatus': {
-      safeId(c, 'sub', true);
+      safeId(c, 'sub');
       const forms = ['id', 'dedupeKey', 'dedupeKeyPrefix'].filter((f) => c[f] !== undefined);
       if (forms.length !== 1) throw bad('exactly one of id, dedupeKey and dedupeKeyPrefix is required');
-      if (c.id !== undefined) { safeId(c, 'id'); if (c.sub === undefined) throw bad('sub is required with id'); }
+      if (c.id !== undefined) safeId(c, 'id');
       if (c.dedupeKey !== undefined && (typeof c.dedupeKey !== 'string' || !c.dedupeKey || c.dedupeKey.length > 190)) throw bad('dedupeKey is malformed');
       if (c.dedupeKeyPrefix !== undefined) {
         if (typeof c.dedupeKeyPrefix !== 'string' || c.dedupeKeyPrefix.length > 190 || !COMMS_REQUEUE_PREFIXES.some((p) => (c.dedupeKeyPrefix as string).startsWith(p))) throw bad('dedupeKeyPrefix is not on the allow-list');
@@ -135,6 +145,7 @@ export function assertCommsOwnerCall<T extends object>(op: CommsOwnerOp, input: 
     }
     case 'markRead': safeId(c, 'sub'); safeId(c, 'id'); break;
     case 'requeueFailed': {
+      safeId(c, 'sub');
       const p = c.dedupeKeyPrefix;
       if (typeof p !== 'string' || p.length > 190 || !COMMS_REQUEUE_PREFIXES.some((x) => p.startsWith(x))) throw bad('dedupeKeyPrefix is not on the allow-list');
       break;
@@ -168,5 +179,5 @@ export async function countRecentFailClosed(port: Pick<CommsOwnerPort, 'countRec
 export const commsOwnerKey = {
   setPreference: (sub: string, channel: string, nonce: string) => `comms-pref:${nonce}:${sub}:${channel}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
   markRead: (sub: string, id: string, nonce: string) => `comms-read:${nonce}:${sub}:${id}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
-  requeueFailed: (prefix: string, nonce: string) => `comms-requeue:${nonce}:${prefix}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
+  requeueFailed: (sub: string, prefix: string, nonce: string) => `comms-requeue:${nonce}:${sub}:${prefix}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
 } as const;

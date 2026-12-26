@@ -1,6 +1,6 @@
 import { DynamicModule, Global, Module } from '@nestjs/common';
 import { HttpPortTransport, ServicePortsModule, peerUrl, portSecrets, type Env } from '../service-ports/service-ports-public';
-import { isPortServed } from '../common/ports/port-config';
+import { allowedCallers, isPortServed } from '../common/ports/port-config';
 import { COMMS_OWNER_PORT, COMMS_OWNER_PORT_NAME, commsOwnerPortMode, type CommsOwnerPort } from '../common/ports/comms-owner-port';
 import { LocalCommsOwnerPort, type CommsOwnerEngagement, type CommsOwnerStore } from './local-comms-owner-port';
 import { CommsOwnerPortHandlers } from './comms-owner-port-handlers';
@@ -37,6 +37,8 @@ export class CommsOwnerPortModule {
     const local = options.local;
     // The handlers register on the PortRegistry that ServicePortsModule provides; imported only where the port is served, so a service that does not serve it gets no port server and no new routes.
     const serves = isPortServed(COMMS_OWNER_PORT_NAME, env);
+    // fail closed (finding F3): an empty allow-list means every holder of the pair secret is allowed, and `source` is a claim of the caller; serving this port needs an explicit caller list
+    if (serves && !allowedCallers(env).length) throw new Error('SEPARATION_PORT_COMMS_OWNER_SERVE=true needs SEPARATION_PORT_ALLOWED_CALLERS (a non-empty caller list)');
     return {
       module: CommsOwnerPortModule, imports: serves ? [ServicePortsModule] : [],
       providers: [{ provide: COMMS_OWNER_PORT, inject: local.inject ?? [], useFactory: (...deps: any[]): CommsOwnerPort => { const d = local.useFactory(...deps); return new LocalCommsOwnerPort(d.engagement, d.store); } }, CommsOwnerPortHandlers],

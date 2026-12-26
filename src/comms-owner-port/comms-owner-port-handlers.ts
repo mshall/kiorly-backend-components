@@ -8,7 +8,7 @@ const asPortError = (e: unknown): unknown => (e instanceof CommsOwnerPortError ?
 
 /**
  * Owner side of the `comms-owner` port: binds each operation to the owner's LOCAL CommsOwnerPort. Served only where `SEPARATION_PORT_COMMS_OWNER_SERVE=true` (PortServerController answers 404 PORT_NOT_SERVED otherwise),
- * after the signature, the nonce and the caller allow-list. The call is validated again here (never trust the caller), the header key must equal the command key, and only the known fields reach the owner.
+ * after the signature, the nonce and the caller allow-list. The call is validated again here (never trust the caller), the header key must equal the command key, and the owner reads only the known fields.
  */
 @Injectable()
 export class CommsOwnerPortHandlers implements OnModuleInit {
@@ -18,6 +18,8 @@ export class CommsOwnerPortHandlers implements OnModuleInit {
       if (!this.owner || this.owner.mode !== 'LOCAL') throw new PortError(503, COMMS_OWNER_ERROR.NOT_LOCAL, 'this service does not own the comms tables');
       try {
         assertCommsOwnerCall(op, input as object);
+        // `source` is only a claim of the caller. Over the wire the owner lifts a switch only when it has opted in (default off): a caller that is allowed but compromised cannot re-enable a channel by writing `source: PATIENT`.
+        if (op === 'setPreference' && ctx?.remote && (input as { enabled?: boolean }).enabled === true && process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE !== 'true') throw new CommsOwnerPortError(403, COMMS_OWNER_ERROR.RATCHET, 'this owner does not accept a remote request to turn a channel on');
         if (COMMS_OWNER_OPS[op] && ctx?.idempotencyKey !== (input as { idempotencyKey?: string }).idempotencyKey) throw new CommsOwnerPortError(400, COMMS_OWNER_ERROR.BAD_INPUT, 'the idempotency header must equal the command key');
         return await (this.owner[op] as (c: unknown) => Promise<unknown>)(input);
       } catch (e) { throw asPortError(e); }
