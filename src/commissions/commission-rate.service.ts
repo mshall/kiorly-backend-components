@@ -183,6 +183,7 @@ export class CommissionRateService implements OnModuleInit {
     const links = await this.prisma.commissionOrgRateLink.findMany({ select: { orgRef: true, product: true, lastPushedVersion: true }, take: 5000 });
     let queued = 0;
     for (const l of links) {
+      if (this.policy && (await this.policy.stampState(await this.policy.marketOfOrg(l.orgRef))).unavailable) continue; // P12-22: an unreadable counsel state is held, never pushed as a "not reviewed" view
       const now = await this.viewVersion(l.orgRef, l.product);
       if (Number(now) <= Number(l.lastPushedVersion ?? 0)) continue;
       await this.outbox.enqueue(this.prisma, { type: RATE_PUSH_EVENT, target: 'KIORLY', aggregateType: 'CommissionOrgRateLink', aggregateId: l.orgRef, payload: { orgRef: l.orgRef }, dedupeKey: `${RATE_PUSH_EVENT}:sync:${l.orgRef}:${now}` });

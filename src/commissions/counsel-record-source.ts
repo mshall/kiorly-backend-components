@@ -1,3 +1,4 @@
+import { COUNSEL_RECORD_SOURCE, isCounselSourceShape } from '../common/counsel-source-binding';
 import { COUNSEL_KIND, DISCLOSURE_KIND } from './commission-policy';
 
 /**
@@ -8,9 +9,10 @@ import { COUNSEL_KIND, DISCLOSURE_KIND } from './commission-policy';
  * Value-blind: nothing here sets, defaults or words a counsel value (class F). Every failure resolves to the closed side:
  *  - no snapshot row, deleted row, or no row in force: `OK` with `row: null` (the caller applies the `NOT_REVIEWED` default);
  *  - read error, unparsable payload, a key outside the allow-list, a market mismatch or more than `MAX_SNAPSHOT_ROWS` rows: `UNAVAILABLE` (the real gates read closed with reason `COUNSEL_STATE_UNAVAILABLE`).
- * Staleness (owner-side age bound) and the boot assertion are PR-2.
+ * PR-2 adds the owner-side age bound (a snapshot older than `COUNSEL_MAX_AGE_MS` on the owner's clock, or with no usable timestamp, is `UNAVAILABLE`) and the real-mode boot assertion
+ * (`common/counsel-source-binding.ts`, called by the Pay owner).
  */
-export const COUNSEL_RECORD_SOURCE = 'COUNSEL_RECORD_SOURCE';
+export { COUNSEL_RECORD_SOURCE };
 
 export type CounselRecordKind = typeof COUNSEL_KIND | typeof DISCLOSURE_KIND;
 export const COUNSEL_RECORD_KINDS: readonly CounselRecordKind[] = [COUNSEL_KIND, DISCLOSURE_KIND];
@@ -31,10 +33,8 @@ export interface CounselRecordSource {
   read(kind: CounselRecordKind, market: string, at: Date): Promise<CounselRead>;
 }
 
-/** The "is bound" signal PR-2's boot assertion needs: a real source object is present (not undefined, null or an empty shell). */
-export function isCounselSourceBound(source: unknown): source is CounselRecordSource {
-  return !!source && typeof (source as CounselRecordSource).read === 'function' && typeof (source as CounselRecordSource).sourceKind === 'string';
-}
+/** The "is bound" signal: a real source object is present (not undefined, null or an empty shell). Any `sourceKind` passes here; the REAL-mode boot assertion also requires an EXPECTED kind. */
+export function isCounselSourceBound(source: unknown): source is CounselRecordSource { return isCounselSourceShape(source); }
 
 // ───────────── the snapshot (allow-listed) ─────────────
 export interface CounselSnapshotRow { version: number; status: string; effectiveFrom: string | null; effectiveTo: string | null; record: unknown }
@@ -47,7 +47,14 @@ export const SNAPSHOT_STATUSES: readonly string[] = ['APPROVED', 'ACTIVE', 'SUPE
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const onlyKeys = (o: Record<string, unknown>, allowed: string[]) => Object.keys(o).every((k) => allowed.includes(k));
-const dateOrNull = (v: unknown): Date | null | undefined => (v === null ? null : typeof v === 'string' && !Number.isNaN(new Date(v).getTime()) ? new Date(v) : undefined);
+/** ISO-8601 date-time with an explicit offset (what `Date#toISOString` publishes); anything else, such as "June 1" or a bare number string, is rejected (closed). */
+const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+const dateOrNull = (v: unknown): Date | null | undefined => {
+  if (v === null) return null;
+  if (typeof v !== 'string' || !ISO_8601.test(v)) return undefined;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+};
 
 export type ParsedSnapshot = { ok: true; rows: { version: number; status: string; effectiveFrom: Date | null; effectiveTo: Date | null; record: unknown }[] } | { ok: false; cause: string };
 
@@ -84,21 +91,46 @@ export function rowInForceFrom(rows: readonly { version: number; status: string;
 }
 
 /** Reads one replica row (the owner's own `ReplicaRecord`); returns null when there is none or it was deleted. In the owner composition this is `ReplicaService.get` over the platform client. */
-export type ReplicaSnapshotReader = (model: string, recordId: string) => Promise<{ data: unknown; version: number } | null>;
+export type ReplicaSnapshotReader = (model: string, recordId: string) => Promise<{ data: unknown; version: number; updatedAt?: Date | string | null } | null>;
+
+/** Default age bound of a replica snapshot on the owner's clock (operational, not legal; ESTIMATE, to be re-set from a measured apply lag, never relaxed to make a run green). */
+export const COUNSEL_MAX_AGE_MS = 30 * 60_000;
+/** A snapshot stamped further in the future than this (the owner's own clock skew) is not trusted. */
+export const COUNSEL_FUTURE_TOLERANCE_MS = 60_000;
+
+export interface ReplicaCounselSourceOptions { maxAgeMs?: number; now?: () => Date }
 
 /** Source over the owner's own `ReplicaRecord` snapshot. Not registered by any module here: the owner composition binds it under `COUNSEL_RECORD_SOURCE`. */
 export class ReplicaCounselRecordSource implements CounselRecordSource {
   readonly sourceKind = 'REPLICA';
-  constructor(private readonly reader: ReplicaSnapshotReader) {}
+  private readonly maxAgeMs: number;
+  private readonly now: () => Date;
+  constructor(private readonly reader: ReplicaSnapshotReader, opts: ReplicaCounselSourceOptions = {}) {
+    const m = opts.maxAgeMs ?? COUNSEL_MAX_AGE_MS;
+    if (!Number.isFinite(m) || m <= 0) throw new Error('ReplicaCounselRecordSource: maxAgeMs must be a positive finite number');
+    this.maxAgeMs = m;
+    this.now = opts.now ?? (() => new Date());
+  }
 
   async read(kind: CounselRecordKind, market: string, at: Date): Promise<CounselRead> {
     const model = COUNSEL_REPLICA_MODEL[kind];
     if (!model) return { state: 'UNAVAILABLE', cause: 'UNKNOWN_KIND' };
-    let snap: { data: unknown; version: number } | null;
+    let snap: Awaited<ReturnType<ReplicaSnapshotReader>>;
     try { snap = await this.reader(model, market); } catch { return { state: 'UNAVAILABLE', cause: 'READ_ERROR' }; }
     if (!snap) return { state: 'OK', row: null };
+    const age = this.ageProblem(snap.updatedAt);
+    if (age) return { state: 'UNAVAILABLE', cause: age };
     const parsed = parseCounselSnapshot(snap.data, market);
     if (!parsed.ok) return { state: 'UNAVAILABLE', cause: parsed.cause };
     return { state: 'OK', row: rowInForceFrom(parsed.rows, at) };
+  }
+
+  /** Age bound on the owner's own apply time (no skew against the publisher): null when fresh, else the cause. A missing or unreadable timestamp cannot prove freshness, so it is stale (closed). */
+  private ageProblem(updatedAt: Date | string | null | undefined): string | null {
+    const t = updatedAt instanceof Date ? updatedAt.getTime() : typeof updatedAt === 'string' && ISO_8601.test(updatedAt) ? new Date(updatedAt).getTime() : NaN;
+    if (Number.isNaN(t)) return 'NO_TIMESTAMP';
+    const age = this.now().getTime() - t;
+    if (age < -COUNSEL_FUTURE_TOLERANCE_MS) return 'FUTURE_TIMESTAMP';
+    return age > this.maxAgeMs ? 'STALE' : null;
   }
 }
