@@ -1,7 +1,7 @@
 import { Controller, Param, Post, Req, Res } from '@nestjs/common';
 import { Public } from '../common/auth';
 import { PORT_DEFS } from './port-definitions';
-import { PORT_DEADLINE_HEADER, PortError, portDeadlineAt, wire, type PortName } from './port-contract';
+import { PORT_DEADLINE_HEADER, PortError, portDeadlineAt, toPortError, wire, type PortName } from './port-contract';
 import { allowedCallers, isPortServed, portSecrets } from './port-config';
 import { PortRegistry } from './port-registry';
 import { PortStateStore } from './port-state-store';
@@ -42,7 +42,8 @@ export class PortServerController {
       const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? key : undefined, hash, async () => this.registry.get(port as PortName, op)(input, { port: port as PortName, op, idempotencyKey: key, remote: true, caller: v.caller, receivedAtMs, deadlineAtMs }), opDef.idempotency?.(input));
       res.setHeader('x-idempotent-replay', r.replayed ? 'true' : 'false');
       return send(200, { result: wire(r.body) });
-    } catch (e) {
+    } catch (e0) {
+      const e = toPortError(e0); // a contract refusal (DirectSendInputError) raised outside execIdempotent, e.g. by hashBody, is a 4xx too
       if (e instanceof PortError) {
         const ra = e.status === 429 && typeof e.extra?.retryAfterSec === 'number' ? Math.max(1, Math.ceil(e.extra.retryAfterSec)) : undefined;
         if (ra !== undefined) res.setHeader('Retry-After', String(ra)); // the transport reads only the header

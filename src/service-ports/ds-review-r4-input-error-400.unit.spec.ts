@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { PortServerController } from './port-server';
 import { PortRegistry } from './port-registry';
-import { PortError } from './port-contract';
+import { PortError, toPortError } from './port-contract';
 import { MemoryPortStateStore } from './port-state-store';
 import { signPortRequest } from './port-signing';
 import { PORT_PATH_PREFIX } from './service-ports-public';
@@ -13,9 +13,9 @@ describe('R4', () => {
   const saved: Record<string, string | undefined> = {};
   beforeAll(() => { for (const k of ['SEPARATION_PORT_SECRET', 'SEPARATION_PORT_NOTIFY_SERVE']) saved[k] = process.env[k]; process.env.SEPARATION_PORT_SECRET = SECRET; process.env.SEPARATION_PORT_NOTIFY_SERVE = 'true'; });
   afterAll(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
-  it('DirectSendInputError is a PortError with its status and code', () => {
-    const e = new DirectSendInputError(400, 'DIRECT_SEND_BAD_INPUT');
-    expect(e).toBeInstanceOf(PortError); expect(e.status).toBe(400);
+  it('DirectSendInputError maps to a PortError with its status and code', () => {
+    const e = toPortError(new DirectSendInputError(400, 'DIRECT_SEND_BAD_INPUT')) as PortError;
+    expect(e).toBeInstanceOf(PortError); expect(e.status).toBe(400); expect(e.code).toBe('DIRECT_SEND_BAD_INPUT');
   });
   const run = async (op: string, assertFn: (i: unknown) => unknown) => {
     const registry = new PortRegistry(); registry.register('notify' as never, op, async (i: unknown) => assertFn(i)); // a handler that simply lets the assert throw

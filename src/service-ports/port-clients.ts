@@ -2,7 +2,7 @@ import { isNonMethodProbe } from './owner-port-clients';
 import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { OutboxService } from '../outbox/outbox-public';
 import { PrismaService } from '../prisma/prisma.service';
-import { PortError, PortUnavailableError, portDeadlineAt, wire, type PortName } from './port-contract';
+import { PortError, PortUnavailableError, portDeadlineAt, toPortError, wire, type PortName } from './port-contract';
 import { PORT_DEFS } from './port-definitions';
 import { isOpRemote, portSecrets, type Env } from './port-config';
 import { HttpPortTransport } from './http-port-transport';
@@ -52,7 +52,8 @@ export class PortClients implements OnModuleInit {
     if (opDef.mutating && !opts.idempotencyKey) throw new PortError(400, 'IDEMPOTENCY_KEY_REQUIRED', `${port}.${op} is state-changing`);
     if (!isOpRemote(port, op, this.env)) {
       const body = JSON.stringify(wire(input ?? {}));
-      const hash = opDef.hashBody ? opDef.hashBody(JSON.parse(body), body, { secret: portSecrets(this.env)[0], idempotencyKey: opts.idempotencyKey }) : bodyHash(body);
+      let hash: string;
+      try { hash = opDef.hashBody ? opDef.hashBody(JSON.parse(body), body, { secret: portSecrets(this.env)[0], idempotencyKey: opts.idempotencyKey }) : bodyHash(body); } catch (e) { throw toPortError(e); }
       const receivedAtMs = Date.now(); // LOCAL has no relative header: the deadline is the default cap
       const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? opts.idempotencyKey : undefined, hash, async () => this.registry.get(port, op)(JSON.parse(body), { port, op, idempotencyKey: opts.idempotencyKey, remote: false, receivedAtMs, deadlineAtMs: portDeadlineAt(undefined, receivedAtMs) }), opDef.idempotency?.(JSON.parse(body)));
       return r.body;

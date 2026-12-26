@@ -4,13 +4,12 @@
  *  - `notify.sendDirect`: durable (outbox retry), the 13 non-SECURITY purpose sites; the answer carries `invalidToken` so the CALLER revokes its own dead push-token row;
  *  - `notify.sendSecure`: NON-durable, no transport retry, the two SECURITY purposes (reveal link and one-time code). A one-time code must never reach an outbox row, an idempotency record,
  *    a log line, an answer or a mock `MessageLog` body.
- * Pure rules (no Nest, no Prisma; imports only node:crypto and the dependency-free `PortError` of `service-ports/port-contract`, so a contract refusal IS a port error and answers its own 4xx) so `service-ports` and the later owner handlers depend on it without a cycle. Nothing here sends anything, reads a flag or
+ * Pure rules (no Nest, no Prisma; imports only node:crypto; a contract refusal carries `getStatus()`/`getResponse()` so the port layer maps it to its own 4xx) so `service-ports` and the later owner handlers depend on it without a cycle. Nothing here sends anything, reads a flag or
  * touches a database. Handlers, the owner hub wiring and the Marketplace swaps are LATER PRs (P12-02-4b, -5a to -5d); until they land the ops answer 501 PORT_OP_NOT_WIRED and the
  * serve flag stays OFF.
  *
  * Every refusal names a field, never a value: no recipient, body, code or token is echoed in an error.
  */
-import { PortError } from '../../service-ports/port-contract';
 import { createHmac, hkdfSync, randomBytes } from 'node:crypto';
 
 export type DirectSendOp = 'sendDirect' | 'sendSecure';
@@ -43,8 +42,11 @@ export const DIRECT_SEND_PURPOSE_MAX_AGE_MS: Record<SendDirectPurpose, number> =
 };
 
 /** A typed 4xx refusal of the contract. The handler layer maps it to a `PortError` with the same status and code. */
-export class DirectSendInputError extends PortError {
-  constructor(status: number, code: string, message?: string) { super(status, code, message ?? code); }
+export class DirectSendInputError extends Error {
+  constructor(public readonly status: number, public readonly code: string, message?: string) { super(message ?? code); this.name = 'DirectSendInputError'; }
+  /** The same duck type a Nest HttpException has: `toPortError` (idempotent-exec, port-server, port-clients) turns it into a PortError with this status and code, so bad input answers 400 on the wire, never 500. */
+  getStatus(): number { return this.status; }
+  getResponse(): { code: string } { return { code: this.code }; }
 }
 
 const CHANNELS = ['WHATSAPP', 'PUSH', 'SMS', 'EMAIL'] as const;
