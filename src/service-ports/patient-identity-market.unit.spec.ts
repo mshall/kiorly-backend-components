@@ -10,7 +10,7 @@ const setup = (profile: unknown, marketOf?: PatientIdentityMarketResolver) => {
   h.onModuleInit();
   return { patients, call: (sub: string) => registry.get('patient-identity', 'resolveSubject')({ sub }, {} as never) };
 };
-const row = (market: unknown) => ({ sub: 's1', locale: 'ar', phone: '+20100', nameEn: 'A B', market });
+const row = (market: unknown) => ({ sub: 's1', preferredLocale: 'ar', phone: '+20100', nameEn: 'A B', market });
 const base = (sub: string) => ({ exists: true, sub, locale: 'ar', profileComplete: true });
 
 describe('patient-identity.resolveSubject states the owner market (W577)', () => {
