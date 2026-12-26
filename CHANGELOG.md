@@ -2,6 +2,15 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.42.0 (minor, additive; AH-C2 P12-22 PR-1 W854: `COUNSEL_RECORD_SOURCE` port, default OFF, fail closed)
+
+- New port `COUNSEL_RECORD_SOURCE` (`commissions/counsel-record-source.ts`, exported by `commission-policy-public`): `CounselRecordSource.read(kind, market, at)` returns `OK` with the record in force (or null) or `UNAVAILABLE`. `isCounselSourceBound(x)` and `CommissionPolicyService.counselSourceBinding()` give the "is a source bound" signal that P12-22 PR-2's boot assertion (P12-23, F-4) will use. The assertion itself is NOT in this version.
+- `ReplicaCounselRecordSource` reads the owner's own `ReplicaRecord` snapshot (models `CommissionCounselSignoff` and `CommissionDisclosure`, `recordId` = market) through an injected reader; strict allow-list parse (`parseCounselSnapshot`, cap 20 rows), pure `rowInForceFrom` (APPROVED counts as in force once `effectiveFrom <= at`, because the owner cannot run the Marketplace `activateDue` write). No module registers it: the owner composition binds it. Nothing publishes yet (Marketplace PR-3) and there is no age bound yet (PR-2).
+- `GateReason` gains `COUNSEL_STATE_UNAVAILABLE` and `gateDecision` takes an optional `unavailable` input: in real mode an unreadable state is closed (status `NOT_REVIEWED`, no conditions) whatever the record says; mock mode is never blocked. Missing, deleted or empty snapshots keep the existing `NOT_REVIEWED` default (`COUNSEL_NOT_REVIEWED`); read error, unparsable payload, unknown key, market mismatch or more than 20 rows are `UNAVAILABLE`.
+- `CommissionPolicyService` takes an optional fourth constructor argument (`@Optional() @Inject(COUNSEL_RECORD_SOURCE)`). With no source bound the read is exactly the previous one (`activateDue`, then `ZoneReads`). Governance reads (`state`, `markets`, history) are unchanged.
+- No counsel value, disclosure wording, default or flag is added or changed (class F stays INACTIVE; fixtures in tests are test data only). No schema, no migration. Not merged, deployed or registered by this entry.
+- Tests (FIXTURE_TESTED): `src/commissions/counsel-record-source.unit.spec.ts` (in-force parity matrix of 1764 generated cases with 0 differences, snapshot allow-list, fail-closed reads, gate reason, service with and without a source).
+
 ## 0.40.0 (minor, additive; AH-C2 P12-09 W776: PLATFORM owner zone for ZoneReads, read only, default OFF)
 
 - `OwnerZone` gains `PLATFORM`; `ZONE_READ_OWNER.PatientProfile` is `PLATFORM` and `ZoneReadCatalogue` gains `PatientProfile` so `ZoneReads.of('PatientProfile')` can be served remotely. `OWNED_DELEGATES.PLATFORM` is `[]` and `ACCESS_OPS.PLATFORM` is `{}` (no owned tables, no access ops).

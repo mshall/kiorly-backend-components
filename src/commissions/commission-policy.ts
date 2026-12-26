@@ -109,17 +109,19 @@ export const missingLanguages = (d: CommissionDisclosure): { rateDisclosure: ('e
 
 // ───────────────────────── the gate ─────────────────────────
 export type GateKind = 'COLLECTION_MODE' | 'PAYOUT_ROUTE';
-export type GateReason = 'MOCK_MODE' | 'COUNSEL_NOT_REVIEWED' | 'COUNSEL_REJECTED' | 'NOT_IN_APPROVED_LIST' | 'APPROVED' | 'APPROVED_WITH_CONDITIONS';
+export type GateReason = 'MOCK_MODE' | 'COUNSEL_NOT_REVIEWED' | 'COUNSEL_REJECTED' | 'NOT_IN_APPROVED_LIST' | 'APPROVED' | 'APPROVED_WITH_CONDITIONS' | 'COUNSEL_STATE_UNAVAILABLE';
 export interface GateDecision { allowed: boolean; reason: GateReason; status: CounselStatus; kind: GateKind; key: string; market: string; conditions: string | null }
 
 /**
  * May `key` (a collection mode or a payout route) run in REAL mode for a market? Mock is always allowed. In real mode the record must be APPROVED or APPROVED_WITH_CONDITIONS AND list the key:
  * NOT_REVIEWED (the default) and REJECTED keep every real-money mode closed. Pure: callers pass the record in force.
  */
-export function gateDecision(record: CounselSignoff | null | undefined, i: { kind: GateKind; key: string; market: string; real: boolean }): GateDecision {
+export function gateDecision(record: CounselSignoff | null | undefined, i: { kind: GateKind; key: string; market: string; real: boolean; unavailable?: boolean }): GateDecision {
   const r = record ?? COUNSEL_DEFAULT;
   const base = { status: r.status, kind: i.kind, key: i.key, market: i.market, conditions: r.status === 'APPROVED_WITH_CONDITIONS' ? r.conditions : null };
   if (!i.real) return { ...base, allowed: true, reason: 'MOCK_MODE' };
+  /** The counsel state could not be read (P12-22): closed whatever the record says. */
+  if (i.unavailable) return { ...base, status: 'NOT_REVIEWED', conditions: null, allowed: false, reason: 'COUNSEL_STATE_UNAVAILABLE' };
   if (r.status === 'NOT_REVIEWED') return { ...base, allowed: false, reason: 'COUNSEL_NOT_REVIEWED' };
   if (r.status === 'REJECTED') return { ...base, allowed: false, reason: 'COUNSEL_REJECTED' };
   const list: readonly string[] = i.kind === 'COLLECTION_MODE' ? r.collectionModes : r.payoutRoutes;
