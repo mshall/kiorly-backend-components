@@ -1,4 +1,5 @@
 import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
+import { dependantsLive, guardianDependantIds, guardianFacts, guardianSummary } from './guardian-read-ops';
 import { PatientProfile } from '@kiorly/prisma-client';
 import { blindIndex, decryptField, encryptField } from '../common/crypto';
 import { badRequest, forbidden, notFound } from '../common/errors';
@@ -184,6 +185,12 @@ export class PatientService implements OnModuleInit {
     if (d.expiresAt && d.expiresAt <= new Date()) throw forbidden('GUARDIAN_ACCESS_EXPIRED', 'Dependant reached age of majority');
     return d;
   }
+
+  // AH-C2 P12-12a (W981): narrow guardian read ops G1 to G4 of the patient-identity port (rule in guardian-read-ops.ts; owner clock; booleans, counts and opaque ids only).
+  guardianFacts(input: { sub?: unknown; dependantId?: unknown } | undefined) { return guardianFacts(this.prisma.dependant as never, input, new Date()); }
+  guardianSummary(input: { sub?: unknown; since?: unknown } | undefined) { return guardianSummary(this.prisma.dependant as never, input); }
+  dependantsLive(input: { ids?: unknown } | undefined) { return dependantsLive(this.prisma.dependant as never, input, new Date()); }
+  guardianDependantIds(input: { sub?: unknown } | undefined) { return guardianDependantIds(this.prisma.dependant as never, input, new Date()); }
 
   // ── consent centre (KXM-AC-04) ──
   async consents(sub: string) {
