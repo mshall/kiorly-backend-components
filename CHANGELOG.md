@@ -2,6 +2,14 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.39.0 (minor, additive; `minorExponent` and `majorToMinor` move out of the policy module, AH-C2 task P12-04, W779)
+
+- New `common/minor-units.ts` holds the ISO 4217 exponent table, `minorExponent` and `majorToMinor`, moved verbatim (same 13 currencies, default 2, same `Math.round`). No imports, no database.
+- `policy/policy.calc.ts` re-exports both names, so `policy-public`, the `core` entry and every existing consumer (Provider `catalog.service.ts`) resolve the same functions; `finance-documents.ts` imports `common/minor-units` instead of the policy barrel, so a money-formatting consumer no longer pulls `PolicyService` and `PolicyModule`.
+- No export removed or renamed, no schema, no flag. A consumer needs no code change. This is what lets the Marketplace unmount `PolicyModule` (separate PR, after its owner route exists).
+- Tests (FIXTURE_TESTED): `minor-units.unit.spec.ts`, 18 currencies and edge inputs x 5 amounts against frozen results of the old implementation (0 differences), same-binding check on the policy barrel, `formatMinor` for 2, 3 and 0 digit currencies, no-import check.
+- Version note: PR 186 is 0.38.0 (coordinator order); this takes 0.39.0.
+
 ## 0.38.0 (minor, additive; opt-in service-profile root exclusion, AH-C2 Phase B S5 enabler, W716)
 
 - `createServiceModule(role, extra, deps, exclusions)` takes an optional fourth argument, a list of `RootExclusion { module, reason, servedBy }`; `selectRoots(role, roots, deps, exclusions)` takes the same list and returns a new `excluded` array next to `active`, `dependencyRoots` and `otherZone`. An excluded AppModule root is not mounted at all: no controllers, providers, start-up work, schedulers or APP_GUARDs. New exports in `service-profile-public`: `RootExclusion`, `ExclusionOwner`, `EXCLUSION_OWNERS`, `exclusionsOfContainer`, `excludedRootReferences`.
