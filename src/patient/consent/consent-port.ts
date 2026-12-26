@@ -114,13 +114,16 @@ export function parseEffectiveConsentAnswer(x: unknown): EffectiveConsentAnswer 
   const bad = () => new ConsentPortError(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
   if (!x || typeof x !== 'object' || Array.isArray(x)) throw bad();
   const o = x as Record<string, unknown>;
-  const keys = Object.keys(o);
+  // Each field is read EXACTLY ONCE, into a local; every check and the returned object use only the locals. A getter or Proxy that answers differently on a second read (false during
+  // validation, true at return) cannot turn a validated deny into an allow, and a throwing getter or trap is a malformed answer, never a raw exception (W739 N2).
+  let keys: string[]; let known: unknown; let granted: unknown; let version: unknown; let asOf: unknown;
+  try { keys = Object.keys(o); known = o.known; granted = o.granted; version = o.version; asOf = o.asOf; } catch { throw bad(); }
   if (keys.length !== CONSENT_ANSWER_FIELDS.length || !CONSENT_ANSWER_FIELDS.every((k) => keys.includes(k))) throw bad();
-  if (typeof o.known !== 'boolean' || typeof o.granted !== 'boolean') throw bad();
-  if (!(o.version === null || (typeof o.version === 'string' && o.version.length <= 64))) throw bad();
-  if (typeof o.asOf !== 'string' || !Number.isFinite(Date.parse(o.asOf))) throw bad();
-  if (!o.known && (o.granted || o.version !== null)) throw bad();
-  return { known: o.known, granted: o.granted, version: o.version as string | null, asOf: o.asOf };
+  if (typeof known !== 'boolean' || typeof granted !== 'boolean') throw bad();
+  if (!(version === null || (typeof version === 'string' && version.length <= 64))) throw bad();
+  if (typeof asOf !== 'string' || !Number.isFinite(Date.parse(asOf))) throw bad();
+  if (!known && (granted || version !== null)) throw bad();
+  return { known, granted, version: version as string | null, asOf };
 }
 
 /**
@@ -155,7 +158,7 @@ export interface ConsentDecision { allowed: boolean; reason: ConsentDecisionReas
 const deny = (reason: ConsentDecisionReason, code: ConsentErrorCode | null): ConsentDecision => ({ allowed: false, reason, version: null, code });
 
 /**
- * Consumer step. NEVER throws and never allows by default: `allowed` is true only for a valid answer that is `known` and `granted`. Everything else, including a port that throws an
+ * Consumer step. NEVER throws (including for a throwing or revoked `opts`, which is a deny `INVALID_INPUT`, and for an answer whose getters answer differently on a second read, which cannot change the decision: each answer field is read once) and never allows by default: `allowed` is true only for a valid answer that is `known` and `granted`. Everything else, including a port that throws an
  * untyped error or hangs past `timeoutMs` (default `CONSENT_PORT.timeoutMs`), is a deny with a reason and a fixed code.
  */
 export async function decideConsentFailClosed(port: ConsentReadPort, input: ConsentReadInput, opts: { timeoutMs?: number } | null = {}): Promise<ConsentDecision> {
@@ -163,7 +166,8 @@ export async function decideConsentFailClosed(port: ConsentReadPort, input: Cons
   let sub: string, purpose: string;
   try { sub = input.sub; purpose = input.purpose; } catch { return deny('INVALID_INPUT', CONSENT_ERROR_CODES.INPUT_INVALID); } // a getter may answer differently on a second read
   if (!isValidConsentInput({ sub, purpose })) return deny('INVALID_INPUT', CONSENT_ERROR_CODES.INPUT_INVALID);
-  const timeoutMs = opts?.timeoutMs ?? CONSENT_PORT.timeoutMs;
+  let timeoutMs: number;
+  try { timeoutMs = opts?.timeoutMs ?? CONSENT_PORT.timeoutMs; } catch { return deny('INVALID_INPUT', CONSENT_ERROR_CODES.INPUT_INVALID); } // a throwing getter, a throwing Proxy or a revoked Proxy as options is an invalid call: deny, never throw (W739 N1)
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = Symbol('timeout');
   try {
