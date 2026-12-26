@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.44.0-PLACEHOLDER (minor, additive; AuditLog outbox PR C of the P12-19 plan, W830, package-side part only; stacked on PR B (0.43.0-PLACEHOLDER); NOT FINAL, the version is assigned at merge time)
+
+- Not active, nothing consumed: `AUDIT_OUTBOX_MODE` stays `off`; no consumer is wired.
+- `audit-schema-parity.ts` (plan T1, consumer side): `checkAuditSchemaParity(schemaText)` and `auditLogColumnsFromSchema` compare the scalar columns of a consumer's `model AuditLog` with `AUDIT_ROW_COLUMNS`; a column added or renamed on either side fails with its name; relation fields and `@@` attributes are not columns; enum-typed and list columns fail closed; a missing model throws. Exported from `@kiorly/platform/audit-outbox`. Closes W817 UNVERIFIED 3 and W826 UNVERIFIED 3 for the consumer that calls it.
+- The consumer-side items of plan PR C (M1 wiring, M3, the two `$transaction` rewrites with T13, T15, the guard in the consumer's CI) are NOT in this package commit: the Clinic hosts those files and does not consume `@kiorly/platform` at all (see `docs/AUDIT_OUTBOX.md`, section "PR C placement").
+
 ## 0.43.0-PLACEHOLDER (minor, additive; AuditLog outbox PR B of the P12-19 plan, W826; stacked on PR A (0.42.0-PLACEHOLDER); NOT FINAL, the version is assigned at merge time)
 
 - Not active by default: `PrismaModule.register` is opt-in, the static `PrismaModule` is untouched, `AUDIT_OUTBOX_MODE` stays `off`. Nothing is wired, merged, deployed or consumed.

@@ -17,6 +17,8 @@
   "audit-outbox/audit-drain-watermark.unit.spec.ts",
   "audit-outbox/audit-guard.unit.spec.ts",
   "audit-outbox/audit-extends.outbox-db.spec.ts",
+  "audit-outbox/audit-schema-parity.ts",
+  "audit-outbox/audit-schema-parity.unit.spec.ts",
   "prisma/prisma.module.ts",
   "prisma/prisma-register.unit.spec.ts",
   "patient/consent/consent-port.ts",

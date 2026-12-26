@@ -10,3 +10,5 @@ export type { AuditDrainState, AuditDrainClient } from './audit-drain-watermark'
 export { scanAuditGuard, scanAuditGuardDir, stripComments } from './audit-guard';
 export type { AuditGuardViolation, AuditGuardRule, AuditGuardFile, AuditGuardOptions } from './audit-guard';
 export { AuditDrain, AuditOutboxProducerModule, AuditOutboxOwnerModule, AuditOwnerRegistrar, AUDIT_OWNER_DB } from './audit-outbox.module';
+export { checkAuditSchemaParity, auditLogColumnsFromSchema } from './audit-schema-parity';
+export type { AuditSchemaParity } from './audit-schema-parity';
