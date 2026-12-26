@@ -225,7 +225,7 @@ describe('PortClients: a SECURITY call is never queued (no outbox row, whatever 
     const enqueue = jest.fn(async () => undefined);
     const transport = { call: jest.fn(async () => { throw new PortUnavailableError('PORT_NETWORK', 'down'); }) } as unknown as HttpPortTransport;
     const clients = new PortClients(new PortRegistry(), new MemoryPortStateStore(), transport, { enqueue, register: jest.fn() } as any, {} as any);
-    clients.env = { SEPARATION_PORT_NOTIFY_REMOTE: 'true' };
+    clients.env = { SEPARATION_PORT_NOTIFY_SENDSECURE_REMOTE: 'true', SEPARATION_PORT_NOTIFY_SENDDIRECT_REMOTE: 'true' }; // per-op flags (the port-level flag no longer turns the new ops on)
     await expect(clients.call('notify', 'sendSecure', secureInput(), { idempotencyKey: 'k-sec' })).rejects.toBeInstanceOf(PortUnavailableError);
     expect(enqueue).not.toHaveBeenCalled();
     await expect(clients.call('notify', 'sendDirect', directInput(), { idempotencyKey: 'k-dir' })).resolves.toMatchObject({ queued: true });

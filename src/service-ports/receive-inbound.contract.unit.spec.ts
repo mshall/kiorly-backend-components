@@ -57,6 +57,7 @@ describe('answer', () => {
 
 describe('keyed idempotency hash: the message text is not in the stored record', () => {
   const ctx = { secret: SECRET, idempotencyKey: 'wa-in:wamid.SYNTHETIC123' };
+  const ctx = { secret: SECRET, idempotencyKey: 'wa-in:wamid.SYNTHETIC123' };
   it('same key and same non-text fields hash equal even if the text differs; another sender or message id changes it; another secret changes it', () => {
     const a = receiveInboundHashBody(base(), ctx);
     expect(receiveInboundHashBody(base({ text: 'something else' }), ctx)).toBe(a);
@@ -72,5 +73,4 @@ describe('keyed idempotency hash: the message text is not in the stored record',
     const slot = JSON.stringify(await store.read('idem:notify.receiveInbound:wa-in:wamid.SYNTHETIC123'));
     for (const s of ['book me', FROM]) expect(slot).not.toContain(s);
   });
-  const ctx = { secret: SECRET, idempotencyKey: 'wa-in:wamid.SYNTHETIC123' };
 });
