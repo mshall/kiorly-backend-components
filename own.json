@@ -139,7 +139,9 @@
   "market/market-profile-snapshot.ts",
   "market/market-profile-snapshot.unit.spec.ts",
   "service-ports/platform-zone-read-policy.ts",
-  "service-ports/patient-identity-read-ops.unit.spec.ts"
+  "service-ports/patient-identity-read-ops.unit.spec.ts",
+  "patient/guardian-read-ops.ts",
+  "service-ports/guardian-read-ops.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
