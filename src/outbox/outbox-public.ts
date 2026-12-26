@@ -5,3 +5,5 @@ export type { ClaimedOutboxRow, ClaimBatchOptions } from './outbox-claim';
 export { OutboxModule } from './outbox.module';
 export { emitInternalEvent, emitInternalEventSafe, INTERNAL_CONTRACT_EVENTS } from './internal-events';
 export type { InternalContractEvent } from './internal-events';
+export { ReplicaService, REPLICA_EVENT } from './data-split/replica';
+export type { ReplicaChange } from './data-split/replica';
