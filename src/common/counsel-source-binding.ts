@@ -54,3 +54,14 @@ export function assertCounselBoot(i: CounselBootInput): string | null {
   if (!d.ok) throw new Error(d.problem);
   return d.warning;
 }
+
+/**
+ * P12-23 residual C-a (W862/W863): the RUN-time guard. `onModuleInit` is not the only way a `PayService` comes to exist (a test module, a manual `new`, a framework that skips lifecycle hooks), so
+ * `runPayouts` must not rely on the boot assertion alone. In REAL mode a payout run with no bound payout route gate would treat "no gate" as "nothing blocked" and pay out unchecked (F-4).
+ * Mock / test mode: never refuses (behaviour unchanged). Value-blind: decides on mode and shape only; reads no counsel value.
+ */
+export const PAYOUT_GATE_UNBOUND = 'PAYOUT_GATE_UNBOUND';
+export function payoutGateRefusal(i: { real: boolean; routeGate: unknown }): string | null {
+  if (!i.real || gateShaped(i.routeGate)) return null;
+  return 'PAYOUT_ROUTE_GATE_PORT is not bound: refusing to run payouts in real payment mode (an absent gate would mean nothing is blocked)';
+}

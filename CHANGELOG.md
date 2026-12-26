@@ -8,6 +8,14 @@ Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the 
 - Version order: two other local branches already use 0.45.0 (`claude/w906-c-a` runPayouts guard and `claude/w912-p12-10` identity read ops). This patch is 0.44.1 and merges first; those rebase on top and keep 0.45.0.
 - Tests (FIXTURE_TESTED): `src/outbox/outbox-public-replica.unit.spec.ts`.
 
+## 0.46.0 (minor, additive; AH-C2 P12-23 residual C-a W906: `runPayouts` itself fails closed in real mode with no payout gate bound)
+
+- Closes reviewer condition C-a (W862/W863). `PayService.runPayouts` now refuses with `unavailable('PAYOUT_GATE_UNBOUND')` (HTTP 503) in REAL payment mode (`cfg().pspMode === 'real'`) when `PAYOUT_ROUTE_GATE_PORT` is not bound (no object with a `blockedReason` function). The check runs first, before any deposit is read or claimed, for every call shape. Before: the boot assertion (0.43.0) was the only guard, and a `PayService` built without `onModuleInit` (test module, manual construction, a host that skips lifecycle hooks) still read an absent gate as "nothing is blocked" and paid out unchecked.
+- New pure helper `payoutGateRefusal({ real, routeGate })` and constant `PAYOUT_GATE_UNBOUND` in `common/counsel-source-binding.ts`, re-exported by `commission-policy-public`. Value-blind: mode and shape only; no counsel value, wording, default or flag is read, added or set (class F stays INACTIVE).
+- Mock / test mode is unchanged: `runPayouts` never refuses there. Scheduled runs already swallow errors, so a refused weekly run is silent in the scheduler by design; the ops route returns the 503. Migration note: a real-mode host that mounts Pay must bind the payout route gate (it already had to, to boot); no action for mock-mode hosts. No schema, no migration, no constructor change.
+- NOT in this version: C-b (the owner composition check, waits for P12-16 PR-4). Not merged, deployed or registered by this entry. Risk 4 (money): an independent reviewer of another model family is required before merge.
+- Tests (FIXTURE_TESTED): `src/pay/pay-counsel-boot.unit.spec.ts` section "C-a runPayouts run-time guard (onModuleInit skipped)": refuses with no gate, before `findMany`, in both call shapes, with a source but no gate, and with a non-gate object; runs with a gate; mock mode runs with none. Mutation proof: disabling the throw fails 4 tests, forcing real mode fails 2.
+
 ## 0.44.0 (minor, additive; AH-C2 P12-22 PR-2b W877: the counsel snapshot BUILDER next to the parser; stacked on 0.43.0 / PR 192)
 
 - New pure `buildCounselSnapshot({ market, asOf, rows })` (`commissions/counsel-snapshot-builder.ts`, exported by `commission-policy-public`), the publisher half of the allow-list that `parseCounselSnapshot` enforces on the owner (design P12-22 section 8, PR-2: "snapshot builder with allow-list and cap"). Written once so the Marketplace publisher (PR-3) and the owner reader cannot drift.
