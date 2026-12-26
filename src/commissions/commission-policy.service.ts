@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { cfg } from '../common/config';
 import { badRequest, forbidden } from '../common/errors';
 import { VERSIONED_CONFIG, type ConfigActor, type VersionedConfigPort } from '../common/ports/versioned-config.port';
@@ -7,6 +7,7 @@ import { DEFAULT_MARKET, knownProfileCodes } from '../market/market-core-public'
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import { COLLECTION_MODES } from './commission-collect';
+import { COUNSEL_RECORD_SOURCE, isCounselSourceBound, type CounselRead, type CounselRecordSource } from './counsel-record-source';
 import {
   COUNSEL_DEFAULT, COUNSEL_KIND, DISCLOSURE_DEFAULT, DISCLOSURE_KIND, PAYOUT_ROUTES, gateDecision, missingLanguages, parseCounsel, parseDisclosure, wordingSet,
   type CommissionDisclosure, type CounselSignoff, type GateDecision, type GateKind,
@@ -25,7 +26,10 @@ const LIVE = ['ACTIVE', 'SUPERSEDED', 'ROLLED_BACK'];
  */
 @Injectable()
 export class CommissionPolicyService {
-  constructor(private readonly prisma: PrismaService, @Inject(VERSIONED_CONFIG) private readonly config: VersionedConfigPort, private readonly zoneReads: ZoneReads) {}
+  constructor(private readonly prisma: PrismaService, @Inject(VERSIONED_CONFIG) private readonly config: VersionedConfigPort, private readonly zoneReads: ZoneReads, @Optional() @Inject(COUNSEL_RECORD_SOURCE) private readonly source?: CounselRecordSource) {}
+
+  /** Is a counsel record source bound (P12-22)? PR-2's boot assertion reads this; with none bound the service reads `GrowthConfigVersion` through `ZoneReads` exactly as before. */
+  counselSourceBinding(): { bound: boolean; sourceKind: string | null } { return isCounselSourceBound(this.source) ? { bound: true, sourceKind: this.source.sourceKind } : { bound: false, sourceKind: null }; }
 
   /** Real money moves only when the payment layer is in real mode; tests override this. */
   isReal(): boolean { return cfg().pspMode === 'real'; }
@@ -37,8 +41,18 @@ export class CommissionPolicyService {
   }
 
   private async rowInForce(kind: Kind, market: string, at: Date) {
+    const r = await this.readInForce(kind, market, at);
+    return r.state === 'OK' ? r.row : null;
+  }
+
+  /** The record in force with its trust state. A bound source decides (the owner cannot run `activateDue`, a Marketplace write); otherwise the legacy read, which is always `OK`. */
+  private async readInForce(kind: Kind, market: string, at: Date): Promise<CounselRead> {
+    if (isCounselSourceBound(this.source)) {
+      try { return await this.source.read(kind, market, at); } catch { return { state: 'UNAVAILABLE', cause: 'SOURCE_ERROR' }; }
+    }
     await this.config.activateDue(at);
-    return this.zoneReads.of('GrowthConfigVersion').findFirst({ where: { kind, scope: 'MARKET', scopeId: market, status: { in: LIVE }, effectiveFrom: { lte: at }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: at } }] }, orderBy: { effectiveFrom: 'desc' } });
+    const row = await this.zoneReads.of('GrowthConfigVersion').findFirst({ where: { kind, scope: 'MARKET', scopeId: market, status: { in: LIVE }, effectiveFrom: { lte: at }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: at } }] }, orderBy: { effectiveFrom: 'desc' } });
+    return { state: 'OK', row: row ? { payload: row.payload, version: row.version, effectiveFrom: row.effectiveFrom as Date } : null };
   }
 
   /** The counsel record in force for a market (the NOT_REVIEWED default when none was approved). */
@@ -55,7 +69,8 @@ export class CommissionPolicyService {
   async gate(market: string, kind: GateKind, key: string, real = this.isReal()): Promise<GateDecision> {
     const m = this.market(market);
     if (!real) return gateDecision(null, { kind, key, market: m, real });
-    return gateDecision((await this.counselFor(m)).record, { kind, key, market: m, real });
+    const r = await this.readInForce(COUNSEL_KIND, m, new Date());
+    return gateDecision(r.state === 'OK' && r.row ? parseCounsel(r.row.payload) : { ...COUNSEL_DEFAULT }, { kind, key, market: m, real, unavailable: r.state === 'UNAVAILABLE' });
   }
 
   /** Reason code when a deposit paid through `psp` may NOT be paid out in real mode for this organisation, else null. (The payout-run port.) */
