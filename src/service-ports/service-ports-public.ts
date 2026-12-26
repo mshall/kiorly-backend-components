@@ -21,3 +21,9 @@ export type { TransportOptions } from './http-port-transport';
 export { execIdempotent, type IdempotencyOptions } from './idempotent-exec';
 export { PortServerController } from './port-server';
 export { PATIENT_IDENTITY_MARKET_RESOLVER, PATIENT_MARKET_SIGNAL_VAR, asMarketCode, defaultPatientIdentityMarket, isPatientMarketSignalOff, type PatientIdentityMarketResolver } from './patient-identity-market';
+// P12-02 BC-1 (F-7): the direct-send contract and the per-op mode readers, so a consumer never imports a sub-path
+export { isOpRemote, isOpServed } from '../common/ports/port-config';
+export {
+  DIRECT_SEND_CONVERSATIONAL, DIRECT_SEND_ERROR, DIRECT_SEND_LIMITS, DIRECT_SEND_PURPOSE_CLASS, DIRECT_SEND_PURPOSE_ORDER, DirectSendInputError, assertSendDirectInput, assertSendSecureInput, sendDirectHashBody,
+  type SendDirectInput, type SendSecureInput, type DirectSendOp,
+} from '../common/ports/direct-send-port';

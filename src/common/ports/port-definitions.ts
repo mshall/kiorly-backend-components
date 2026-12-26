@@ -1,6 +1,6 @@
 import { READ_OPS } from './owner-reads.port';
 import { SERVICE_HANDLE_EXPOSURE } from './owner-port-catalogue';
-import { SEND_SECURE_IDEMPOTENCY, receiveInboundHashBody, sendSecureHashBody } from './direct-send-port';
+import { SEND_SECURE_IDEMPOTENCY, receiveInboundHashBody, sendDirectHashBody, sendSecureHashBody } from './direct-send-port';
 import type { OpDef, OwnerTokenPortName, PortDef, PortName } from '../../service-ports/service-ports-public';
 
 /** The first batch of ports of design section 5. Timeouts are the HTTP adapter's; reads are not mutating, so they need no idempotency key. */
@@ -67,7 +67,7 @@ export const PORT_DEFS = {
     ops: {
       send: { mutating: true, timeoutMs: 5000, durable: true },
       /** P12-02-4a: raw sends of the non-SECURITY purposes (durable, outbox retry; contract `direct-send-port.ts`). No handler is wired yet (501) and the serve flag is OFF. */
-      sendDirect: { mutating: true, timeoutMs: 5000, durable: true },
+      sendDirect: { mutating: true, timeoutMs: 5000, durable: true, hashBody: (i: any) => sendDirectHashBody(i) }, // P12-02 BC-2: issuedAt is not part of the idempotency hash
       /** P12-02-4a: SECURITY purposes only. NOT durable (never an outbox row), no transport retry, own timeout (the failover walk), keyed idempotency hash, three-field stored answer kept 15 minutes. */
       /** P12-02-4a: the Marketplace WhatsApp inbound route records the IN row at the owner. Non-durable (the provider retries); keyed hash so the stored record holds no message text. */
       receiveInbound: { mutating: true, timeoutMs: 5000, hashBody: (i: any, _raw: string, ctx: { secret?: string; idempotencyKey?: string }) => receiveInboundHashBody(i, ctx) },

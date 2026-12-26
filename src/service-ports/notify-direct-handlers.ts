@@ -81,7 +81,11 @@ export class NotifyDirectHandlers implements OnModuleInit {
     const byChannel = new Map(addrs.map((a) => [a.channel, a.value] as const));
     const configured = (DIRECT_SEND_PURPOSE_ORDER[i.purpose] as MsgChannel[] | undefined) ?? failoverOrderFor(await hub.config(i.market), cls);
     // PUSH is addressed by a device token, not by a person's phone or e-mail: it is not part of the person-channel failover order, so an explicit PUSH target is always tried (first, as the caller named it).
-    const order = [...(byChannel.has('PUSH') && !configured.includes('PUSH') ? ['PUSH' as MsgChannel] : []), ...configured].filter((c) => byChannel.has(c));
+    // P12-02 BC-1: ONE explicit target is always attempted. The class failover order only SORTS several targets; it never silently drops the only one the caller named (default SECURITY is [SMS, WHATSAPP], so an e-mail
+    // cost alert was dropped). A purpose-level order (DIRECT_SEND_PURPOSE_ORDER) is policy and is never widened, and MARKETING keeps its own order.
+    const purposeOrdered = DIRECT_SEND_PURPOSE_ORDER[i.purpose] !== undefined;
+    const sole = addrs.length === 1 && !purposeOrdered && cls !== 'MARKETING' ? [addrs[0]!.channel] : [];
+    const order = [...(byChannel.has('PUSH') && !configured.includes('PUSH') ? ['PUSH' as MsgChannel] : []), ...configured, ...sole.filter((c) => !configured.includes(c))].filter((c) => byChannel.has(c));
     let last: Walk = { outcome: 'FAILED', channel: null, messageLogId: null, retryable: false, invalidToken: false };
     let suppressed = 0, tried = 0;
     for (const channel of order) {
@@ -98,7 +102,9 @@ export class NotifyDirectHandlers implements OnModuleInit {
       if (r.error === 'ADDRESS_SUPPRESSED') suppressed++;
       last = { outcome: 'FAILED', channel, messageLogId: id, retryable: r.retryable === true, invalidToken: r.invalidToken === true };
     }
-    return tried > 0 && suppressed === tried ? { ...last, outcome: 'SUPPRESSED', retryable: false } : last;
+    // zero attempts is never a silent FAILED: nothing was sent and no retry can change it (422 is stored under the key as a final answer)
+    if (tried === 0) throw new PortError(422, DIRECT_SEND_ERROR.NO_ELIGIBLE_CHANNEL, 'no eligible channel for the targets');
+    return suppressed === tried ? { ...last, outcome: 'SUPPRESSED', retryable: false } : last;
   }
 
   /** Every DISTINCT recipient of the request is budgeted (peek all, then spend all): extra targets are never sent unbudgeted. */
