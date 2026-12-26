@@ -62,6 +62,7 @@
   "canonical-json/canonical-json.unit.spec.ts",
   "service-profile/service-profile.ts",
   "service-profile/service-profile-public.ts",
+  "service-profile/root-exclusion.unit.spec.ts",
   "outbox/data-split/cross-db-events.ts",
   "prisma/data-split/data-clients.ts",
   "prisma/data-split/data-split-config.ts",
