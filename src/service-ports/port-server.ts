@@ -1,7 +1,7 @@
 import { Controller, Param, Post, Req, Res } from '@nestjs/common';
 import { Public } from '../common/auth';
 import { PORT_DEFS } from './port-definitions';
-import { PortError, wire, type PortName } from './port-contract';
+import { PORT_DEADLINE_HEADER, PortError, portDeadlineAt, wire, type PortName } from './port-contract';
 import { allowedCallers, isPortServed, portSecrets } from './port-config';
 import { PortRegistry } from './port-registry';
 import { PortStateStore } from './port-state-store';
@@ -19,13 +19,15 @@ export class PortServerController {
 
   @Public() @Post(':port/:op')
   async handle(@Param('port') port: string, @Param('op') op: string, @Req() req: any, @Res() res: any) {
+    const receivedAtMs = Date.now(); // callee clock: the deadline of this call is measured from here, never from a caller timestamp
     const send = (status: number, body: unknown) => res.status(status).json(body);
     const def = PORT_DEFS[port as PortName];
     if (!def || !def.ops[op] || !isPortServed(port as PortName)) return send(404, { code: 'PORT_NOT_SERVED' });
     const opDef = def.ops[op];
     const raw: string = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body ?? {});
     const path = `/api/v1/internal/ports/${port}/${op}`;
-    const v = verifyPortRequest({ headers: req.headers, method: 'POST', path, body: raw, secrets: portSecrets() });
+    const secrets = portSecrets();
+    const v = verifyPortRequest({ headers: req.headers, method: 'POST', path, body: raw, secrets });
     if (!v.ok) return send(401, { code: v.reason === 'stale_timestamp' ? 'STALE_TIMESTAMP' : 'BAD_SIGNATURE' });
     { const allow = allowedCallers(); if (allow.length && !allow.includes(v.caller)) return send(403, { code: 'CALLER_NOT_ALLOWED' }); }
     if (!(await this.store.claim(`nonce:${v.nonce}`, PORT_MAX_SKEW_MS * 2 + 5000, { state: 'DONE', bodyHash: '', status: 200, body: null }))) return send(409, { code: 'REPLAYED' });
@@ -35,7 +37,9 @@ export class PortServerController {
     let input: unknown;
     try { input = raw ? JSON.parse(raw) : {}; } catch { return send(400, { code: 'BAD_JSON' }); }
     try {
-      const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? key : undefined, bodyHash(raw), async () => this.registry.get(port as PortName, op)(input, { port: port as PortName, op, idempotencyKey: key, remote: true }), opDef.idempotency?.(input));
+      const hash = opDef.hashBody ? opDef.hashBody(input, raw, { secret: secrets[v.secretIndex], idempotencyKey: key }) : bodyHash(raw); // default = today's plain sha256; an op with a secret in its body supplies a keyed hash
+      const deadlineAtMs = portDeadlineAt(req.headers[PORT_DEADLINE_HEADER], receivedAtMs);
+      const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? key : undefined, hash, async () => this.registry.get(port as PortName, op)(input, { port: port as PortName, op, idempotencyKey: key, remote: true, receivedAtMs, deadlineAtMs }), opDef.idempotency?.(input));
       res.setHeader('x-idempotent-replay', r.replayed ? 'true' : 'false');
       return send(200, { result: wire(r.body) });
     } catch (e) {

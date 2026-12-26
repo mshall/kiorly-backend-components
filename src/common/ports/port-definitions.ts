@@ -1,5 +1,6 @@
 import { READ_OPS } from './owner-reads.port';
 import { SERVICE_HANDLE_EXPOSURE } from './owner-port-catalogue';
+import { SEND_SECURE_IDEMPOTENCY, sendSecureHashBody } from './direct-send-port';
 import type { OpDef, OwnerTokenPortName, PortDef, PortName } from '../../service-ports/service-ports-public';
 
 /** The first batch of ports of design section 5. Timeouts are the HTTP adapter's; reads are not mutating, so they need no idempotency key. */
@@ -63,7 +64,13 @@ export const PORT_DEFS = {
   },
   notify: {
     name: 'notify', callee: 'SHARED', description: 'NotifyPort: the single communication layer stays the only sender; callers queue a notification request',
-    ops: { send: { mutating: true, timeoutMs: 5000, durable: true } },
+    ops: {
+      send: { mutating: true, timeoutMs: 5000, durable: true },
+      /** P12-02-4a: raw sends of the non-SECURITY purposes (durable, outbox retry; contract `direct-send-port.ts`). No handler is wired yet (501) and the serve flag is OFF. */
+      sendDirect: { mutating: true, timeoutMs: 5000, durable: true },
+      /** P12-02-4a: SECURITY purposes only. NOT durable (never an outbox row), no transport retry, own timeout (the failover walk), keyed idempotency hash, three-field stored answer kept 15 minutes. */
+      sendSecure: { mutating: true, timeoutMs: 8000, retries: 0, hashBody: (i: any, _raw: string, ctx: { secret?: string; idempotencyKey?: string }) => sendSecureHashBody(i, ctx), idempotency: () => SEND_SECURE_IDEMPOTENCY },
+    },
   },
 } as unknown as Record<PortName, PortDef>; // the owner ports are added below, per zone
 

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CircuitBreaker } from './circuit-breaker';
-import { DOMAIN_ANSWER_5XX_CODES, PortError, PortUnavailableError, portErrorExtra, portPath, wire, type PortDef, type PortName } from './port-contract';
+import { DOMAIN_ANSWER_5XX_CODES, PORT_DEADLINE_HEADER, PortError, PortUnavailableError, portErrorExtra, portPath, wire, type PortDef, type PortName } from './port-contract';
 import { callerName, peerUrl, portSecrets, type Env } from './port-config';
 import { signPortRequest } from './port-signing';
 import { outboundCorrelationHeaders } from '../observability/observability-public';
@@ -20,7 +20,7 @@ export interface TransportOptions {
   /** Forward x-request-id and traceparent from the current correlation scope (default on; sends nothing when no scope is active). */ propagateCorrelation?: boolean;
 }
 export type OpClass = 'read' | 'write';
-export const DEADLINE_HEADER = 'x-kiorly-deadline-ms';
+export const DEADLINE_HEADER = PORT_DEADLINE_HEADER;
 
 /** Retry-After as delta-seconds or an HTTP date -> ms (undefined when absent or unparseable; never negative). */
 export function parseRetryAfter(v: string | null | undefined, nowMs: number): number | undefined {
@@ -76,7 +76,7 @@ export class HttpPortTransport {
     const body = JSON.stringify(wire(input ?? {}));
     const path = portPath(def.name, op);
     const f = this.o.fetchImpl ?? fetch;
-    const attempts = 1 + (this.o.retries ?? 2);
+    const attempts = 1 + Math.max(0, opDef.retries ?? this.o.retries ?? 2); // an op may pin retries (0 = one request, no Retry-After wait)
     const correlation = this.o.propagateCorrelation === false ? {} : outboundCorrelationHeaders(); // empty outside a correlated request
     let last: PortUnavailableError | undefined;
     for (let i = 0; i < attempts; i++) {
