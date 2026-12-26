@@ -5,8 +5,9 @@ import { EngagementService, TEMPLATES, type NotifyKind } from '../engagement/eng
 import { ALL_CONSENT_PURPOSES, PatientService, type ConsentPurpose } from '../patient/patient-public';
 import { PayService } from '../pay/pay-public';
 import { PortRegistry } from './port-registry';
-import type { PortCallContext } from './port-contract';
+import { PortError, type PortCallContext } from './port-contract';
 import { PATIENT_IDENTITY_MARKET_RESOLVER, defaultPatientIdentityMarket, type PatientIdentityMarketResolver } from './patient-identity-market';
+import { isPortServed } from './port-config';
 import { PrismaService } from '../prisma/prisma.service';
 import { validateOffboardingRevokeInput } from './offboarding-revoke-contract';
 import { revokeOffboardingRelationships } from './offboarding-relationship-store';
@@ -79,7 +80,14 @@ export class SharedPortHandlers implements OnModuleInit {
     this.registry.register('patient-identity', 'guardianSummary', async (i: { sub?: unknown; since?: unknown } = {}) => this.patients.guardianSummary(i));
     this.registry.register('patient-identity', 'dependantsLive', async (i: { ids?: unknown } = {}) => this.patients.dependantsLive(i));
     this.registry.register('patient-identity', 'guardianDependantIds', async (i: { sub?: unknown } = {}) => this.patients.guardianDependantIds(i));
-    this.registry.register('patient-identity', 'offboardingRevokeRelationships', async (i: unknown) => revokeOffboardingRelationships(this.prisma as PrismaService, validateOffboardingRevokeInput(i)));
+    if (isPortServed('patient-identity')) {
+      // AH-C2 P12-13b (design section 4.4): a write command is registered ONLY on the serving owner. On Marketplace (SERVE false) PortRegistry never holds it.
+      this.registry.register('patient-identity', 'offboardingRevokeRelationships', async (i: unknown) => {
+        if (!isPortServed('patient-identity')) throw new PortError(404, 'PORT_NOT_SERVED', 'patient-identity is not served by this service');
+        if (!this.prisma) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
+        return revokeOffboardingRelationships(this.prisma, validateOffboardingRevokeInput(i));
+      });
+    }
     this.registry.register('pay', 'intentForBooking', async (i: { bookingId: string }) => {
       const p = i?.bookingId ? await this.pay.intentForBooking(String(i.bookingId)) : null;
       return p ? { paymentId: p.id, status: p.status, amountMinor: p.amountMinor, currency: p.currency } : null;

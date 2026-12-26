@@ -135,9 +135,23 @@ describe('P12-13b BC companion: offboardingRevokeRelationships named command (M4
     }
   });
 
-  it('SharedPortHandlers registers op and store executes exact fixed updateMany predicate and returns { count } only', async () => {
+  it('SharedPortHandlers registers op ONLY when patient-identity SERVE is on; store executes exact fixed updateMany predicate and returns { count } only', async () => {
+    const prevServe = process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE;
+    process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE = 'false';
     const updateMany = jest.fn(async (_args?: Record<string, unknown>) => ({ count: 4 }));
     const fakePrisma = { identityRelationship: { updateMany } } as unknown as PrismaService;
+    try {
+      const nonServing = new PortRegistry();
+      new SharedPortHandlers(nonServing, {} as never, {} as never, {} as never, {} as never, undefined, fakePrisma).onModuleInit();
+      expect(nonServing.has('patient-identity', 'offboardingRevokeRelationships')).toBe(false);
+      expect(nonServing.has('patient-identity', 'guardianDependantIds')).toBe(true);
+      process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE = 'true';
+    } finally {
+      if (prevServe === undefined) delete process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE; else process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE = prevServe;
+    }
+    const prevServe2 = process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE;
+    process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE = 'true';
+    try {
     const registry = new PortRegistry();
     new SharedPortHandlers(registry, {} as never, {} as never, {} as never, {} as never, undefined, fakePrisma).onModuleInit();
     const out = await (registry.get('patient-identity', 'offboardingRevokeRelationships') as any)(good, { port: 'patient-identity', op: 'offboardingRevokeRelationships' });
@@ -154,5 +168,8 @@ describe('P12-13b BC companion: offboardingRevokeRelationships named command (M4
 
     const revokeDirect = await revokeOffboardingRelationships(fakePrisma, validateOffboardingRevokeInput(good));
     expect(revokeDirect).toEqual({ count: 4 });
+    } finally {
+      if (prevServe2 === undefined) delete process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE; else process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE = prevServe2;
+    }
   });
 });
