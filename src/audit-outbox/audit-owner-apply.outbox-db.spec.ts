@@ -4,12 +4,16 @@
  *  - actor profile (7 columns): the REAL generated Prisma client (its `AuditLog` is the actor-shaped Marketplace model, so `createMany({ skipDuplicates })` is the real ON CONFLICT path).
  *  - tenant profile (11 columns): the generated client has no tenant-shaped model, so a thin pg adapter runs the SAME tx contract (`inboxEvent.createMany/update`, `auditLog.createMany` with
  *    skipDuplicates = INSERT ... ON CONFLICT (id) DO NOTHING) on a real 11-column table. The SQL is real; only the client wrapper is hand written (UNVERIFIED: the Clinic Prisma model itself).
+ *    The adapter is NOT a neutral mock for `metadata`: it reproduces the behaviour MEASURED on 26 Dec 2026 with the real generated Clinic client (Prisma 7.10.1, `AuditLog.metadata Json?`, `createMany`, 5 rows per input):
+ *    `metadata: null` -> JSON value null (0 of 5 `IS NULL`); `Prisma.DbNull` -> SQL NULL (5 of 5); `Prisma.JsonNull` -> JSON null (0 of 5); key absent -> SQL NULL (5 of 5); a DbNull from another generated client is accepted (SQL NULL).
+ *    So here a JS null becomes the JSON value null and only the DbNull sentinel becomes SQL NULL; the tenant `metadata: null` case is red unless `applyAuditEvent` maps null to `Prisma.DbNull` (W856, D1).
  * Per profile: apply an event, replay is a no-op (inbox layer, and primary-key layer after an inbox purge), and `metadata: null` is stored as SQL NULL.
  *
  * Private database per suite on a private container (OWNER_TEST_ADMIN_URL, else AUDIT_TEST_ADMIN_URL, else OUTBOX_TEST_ADMIN_URL, else the local cluster on 5433); created and dropped here.
  * Never TEST, never LIVE, no real data. Run: npm run test:outbox-db -- audit-owner-apply
  */
 import { Client, Pool } from 'pg';
+import { Prisma } from '@kiorly/prisma-client';
 import { PrismaService } from '../prisma/prisma.service';
 import { consumeOnce } from '../outbox/outbox-public';
 import type { XdbEvent } from '../outbox/outbox-public';
@@ -43,7 +47,9 @@ class PgOwnerClient {
   constructor(private readonly pool: Pool) {}
   async $transaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
     const c = await this.pool.connect();
-    const json = (v: unknown) => (v === null || v === undefined ? null : JSON.stringify(v));
+    const json = (v: unknown) => (v === null || v === undefined || v === Prisma.DbNull ? null : JSON.stringify(v));
+    // measured real-client semantics for the Json? `metadata` column: undefined/DbNull -> SQL NULL, a JS null -> the JSON value null
+    const meta = (v: unknown) => (v === null ? 'null' : json(v));
     const tx = {
       inboxEvent: {
         createMany: async ({ data }: { data: any[] }) => {
@@ -67,7 +73,7 @@ class PgOwnerClient {
           for (const d of data) {
             const cols = Object.keys(d);
             const sql = `INSERT INTO "AuditLog" (${cols.map((k) => `"${k}"`).join(',')}) VALUES (${cols.map((k, i) => (k === 'metadata' ? `$${i + 1}::jsonb` : k === 'createdAt' ? `$${i + 1}::timestamp` : `$${i + 1}`)).join(',')})${skipDuplicates ? ' ON CONFLICT ("id") DO NOTHING' : ''}`;
-            const r = await c.query(sql, cols.map((k) => (k === 'metadata' ? json(d[k]) : k === 'createdAt' ? (d[k] as Date).toISOString() : d[k])));
+            const r = await c.query(sql, cols.map((k) => (k === 'metadata' ? meta(d[k]) : k === 'createdAt' ? (d[k] as Date).toISOString() : d[k])));
             count += r.rowCount ?? 0;
           }
           return { count };
