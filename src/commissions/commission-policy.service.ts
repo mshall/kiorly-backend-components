@@ -88,18 +88,29 @@ export class CommissionPolicyService {
     return c?.market ?? DEFAULT_MARKET;
   }
 
-  /** Newest effective instant of the two records in force for a market, in milliseconds: part of the version of the organisation's rate view so a change reaches the product. */
-  async stamp(market: string, at = new Date()): Promise<number> {
-    const [c, d] = await Promise.all([this.rowInForce(COUNSEL_KIND, market, at), this.rowInForce(DISCLOSURE_KIND, market, at)]);
-    return Math.max(c?.effectiveFrom?.getTime() ?? 0, d?.effectiveFrom?.getTime() ?? 0);
+  /** Newest effective instant of the two records in force for a market, in milliseconds: part of the version of the organisation's rate view so a change reaches the product. 0 when none is in force OR the state is unavailable; use `stampState` to tell them apart. */
+  async stamp(market: string, at = new Date()): Promise<number> { return (await this.stampState(market, at)).stamp; }
+
+  /** Like `stamp`, plus whether either record could not be read (P12-22 PR-2: a 0 caused by an unavailable source is not "nothing in force"). */
+  async stampState(market: string, at = new Date()): Promise<{ stamp: number; unavailable: boolean }> {
+    const [c, d] = await Promise.all([this.readInForce(COUNSEL_KIND, market, at), this.readInForce(DISCLOSURE_KIND, market, at)]);
+    const t = (r: CounselRead) => (r.state === 'OK' ? r.row?.effectiveFrom?.getTime() ?? 0 : 0);
+    return { stamp: Math.max(t(c), t(d)), unavailable: c.state === 'UNAVAILABLE' || d.state === 'UNAVAILABLE' };
   }
 
-  /** What an organisation's own admin / finance sees: read only. Counsel status only (no reviewer name, document or conditions). */
+  /**
+   * What an organisation's own admin / finance sees: read only. Counsel status only (no reviewer name, document or conditions).
+   * When the source cannot be read the status is the explicit `UNAVAILABLE` (never the `NOT_REVIEWED` fallback, which would read as a counsel decision) and `unavailable` is true.
+   */
   async providerFacing(market: string, at = new Date()) {
-    const [c, d] = await Promise.all([this.counselFor(market, at), this.disclosureFor(market, at)]);
+    const [cr, dr] = await Promise.all([this.readInForce(COUNSEL_KIND, market, at), this.readInForce(DISCLOSURE_KIND, market, at)]);
+    const unavailable = cr.state === 'UNAVAILABLE' || dr.state === 'UNAVAILABLE';
+    const record = cr.state === 'OK' && cr.row ? parseCounsel(cr.row.payload) : { ...COUNSEL_DEFAULT };
+    const disclosure = dr.state === 'OK' && dr.row ? parseDisclosure(dr.row.payload) : { ...DISCLOSURE_DEFAULT, rateDisclosure: { ...DISCLOSURE_DEFAULT.rateDisclosure }, termsSummary: { ...DISCLOSURE_DEFAULT.termsSummary } };
     return {
-      disclosure: { rateDisclosure: d.disclosure.rateDisclosure, termsSummary: d.disclosure.termsSummary, showOverrideReason: d.disclosure.showOverrideReason, wordingSet: wordingSet(d.disclosure) },
-      counsel: { status: c.record.status, reviewedOn: c.record.reviewedOn || null },
+      unavailable,
+      disclosure: { rateDisclosure: disclosure.rateDisclosure, termsSummary: disclosure.termsSummary, showOverrideReason: disclosure.showOverrideReason, wordingSet: wordingSet(disclosure) },
+      counsel: { status: unavailable ? ('UNAVAILABLE' as const) : record.status, reviewedOn: unavailable ? null : record.reviewedOn || null },
     };
   }
 

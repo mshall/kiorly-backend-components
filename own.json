@@ -125,7 +125,12 @@
   "comms-owner-port/comms-owner-port.contract.unit.spec.ts",
   "comms-owner-port/comms-owner-port.module.ts",
   "comms-owner-port/local-comms-owner-port.ts",
-  "comms-owner-port/remote-comms-owner-port.ts"
+  "comms-owner-port/remote-comms-owner-port.ts",
+  "common/counsel-source-binding.ts",
+  "commissions/counsel-record-source.ts",
+  "commissions/counsel-record-source.unit.spec.ts",
+  "commissions/counsel-source-pr2.unit.spec.ts",
+  "pay/pay-counsel-boot.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",

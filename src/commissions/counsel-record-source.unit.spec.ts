@@ -58,9 +58,12 @@ describe('P12-22 snapshot parse (allow-list, fail closed)', () => {
 });
 
 describe('P12-22 ReplicaCounselRecordSource fail-closed reads', () => {
-  const snap = (rows: unknown[]) => ({ data: { market: 'EG', asOf: '2026-05-31T00:00:00.000Z', rows }, version: 1 });
+  // P12-22 PR-2: the owner's own apply time is required (age bound); NOW is a fixed fresh instant.
+  const NOW = new Date('2026-06-01T00:10:00Z');
+  const FRESH = new Date('2026-06-01T00:05:00Z');
+  const snap = (rows: unknown[], updatedAt: Date | string | null | undefined = FRESH) => ({ data: { market: 'EG', asOf: '2026-05-31T00:00:00.000Z', rows }, version: 1, updatedAt });
   const active = [{ version: 3, status: 'ACTIVE', effectiveFrom: '2026-01-01T00:00:00.000Z', effectiveTo: null, record: rec() }];
-  const mk = (r: (m: string, id: string) => Promise<any>) => new ReplicaCounselRecordSource(r);
+  const mk = (r: (m: string, id: string) => Promise<any>, opts: { maxAgeMs?: number } = {}) => new ReplicaCounselRecordSource(r, { now: () => NOW, ...opts });
 
   it('reads the right replica model per kind and returns the row in force', async () => {
     const seen: string[] = [];
@@ -75,7 +78,7 @@ describe('P12-22 ReplicaCounselRecordSource fail-closed reads', () => {
   });
   it('reader error and unparsable payload: UNAVAILABLE, never throws', async () => {
     expect(await mk(async () => { throw new Error('db down'); }).read(COUNSEL_KIND, 'EG', AT)).toEqual({ state: 'UNAVAILABLE', cause: 'READ_ERROR' });
-    expect(await mk(async () => ({ data: 'garbage', version: 1 })).read(COUNSEL_KIND, 'EG', AT)).toEqual({ state: 'UNAVAILABLE', cause: 'BAD_SHAPE' });
+    expect(await mk(async () => ({ data: 'garbage', version: 1, updatedAt: FRESH })).read(COUNSEL_KIND, 'EG', AT)).toEqual({ state: 'UNAVAILABLE', cause: 'BAD_SHAPE' });
   });
   it('isCounselSourceBound: only a real source counts', () => {
     expect(isCounselSourceBound(undefined)).toBe(false);
@@ -135,9 +138,9 @@ describe('P12-22 CommissionPolicyService with a bound source', () => {
     expect(calls).toEqual(['activateDue', 'findFirst']);
   });
   it('end to end: replica source -> service, snapshot missing = closed NOT_REVIEWED, garbage = closed UNAVAILABLE', async () => {
-    const miss = svc(new ReplicaCounselRecordSource(async () => null));
+    const miss = svc(new ReplicaCounselRecordSource(async () => null, { now: () => new Date('2026-06-01T00:10:00Z') }));
     expect(await miss.gate('EG', 'PAYOUT_ROUTE', 'PAYMOB')).toMatchObject({ allowed: false, reason: 'COUNSEL_NOT_REVIEWED' });
-    const bad = svc(new ReplicaCounselRecordSource(async () => ({ data: { nope: 1 }, version: 1 })));
+    const bad = svc(new ReplicaCounselRecordSource(async () => ({ data: { nope: 1 }, version: 1, updatedAt: new Date() })));
     expect(await bad.gate('EG', 'PAYOUT_ROUTE', 'PAYMOB')).toMatchObject({ allowed: false, reason: 'COUNSEL_STATE_UNAVAILABLE' });
   });
 });
