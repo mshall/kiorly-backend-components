@@ -132,7 +132,8 @@ export class LogAuditSink implements AuditSink {
   }
 }
 
-export function createPlatformNotifier(hub: MessagingHub, prefs: PreferenceStore) {
+/** `hub` needs only `send` and `channelMode` (what `HubChannelAdapter` reads), so a port-backed shim with those two members is accepted (P12-02-4a). */
+export function createPlatformNotifier(hub: Pick<MessagingHub, 'send' | 'channelMode'>, prefs: PreferenceStore) {
   const registry = createPlatformRegistry();
   const store = new MemoryDispatchStore(5_000); // shared by every service variant: one idempotency memory whatever the language rollout of a delivery
   const make = (localeSupport?: LocaleSupport) => new NotificationService({

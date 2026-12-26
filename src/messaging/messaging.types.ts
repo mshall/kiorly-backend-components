@@ -14,6 +14,8 @@ export interface OutboundMessage {
   /** W2-MP-CONTENT (additive): the language the recipient asked for when `locale` is a fallback, the template version, and the version and review status of the fr or es translation that was sent. Stored on the MessageLog row. */
   requestedLocale?: string; templateVersion?: number; translationVersion?: number; translationReview?: string;
   body: string;
+  /** What the MOCK MessageLog row keeps instead of `body` (SECURITY purposes: the code and link replaced by a mask; see `maskSecurityBody`). The adapter still receives the real `body`; real mode stores no body at all. */
+  logBody?: string;
   /** EMAIL subject / PUSH title (optional; vendors fall back to the brand string). */
   subject?: string;
   /** PUSH: opaque deep-link data (ids only, never PHI). WHATSAPP: `buttons` ([{id,title}], max 3, id = exact payload) or `list` ({buttonLabel,rows}) make it an interactive message. */
