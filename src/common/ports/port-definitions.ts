@@ -79,6 +79,10 @@ const ownerPorts = (zone: 'PROVIDER' | 'MARKETPLACE'): Record<string, PortDef> =
   };
 };
 Object.assign(PORT_DEFS, ownerPorts('PROVIDER'), ownerPorts('MARKETPLACE'));
+// AH-C2 P12-09: the PLATFORM owner zone has ONE port, read only (callee SHARED: SEPARATION_PEER_SHARED_URL, flags SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE / _SERVE, default OFF). No write and no handle port exists for it.
+Object.assign(PORT_DEFS, {
+  'owner-read-platform': { name: 'owner-read-platform' as PortName, callee: 'SHARED', description: 'Reads of PLATFORM-owned identity tables through ZoneReads (allow-listed per model AND per read operation, never a wildcard; a model or operation outside the allow-list is refused)', ops: { zoneRead: ownerReadOps.zoneRead } },
+});
 
 /** DS-5c single-token owner ports: the same READ_OPS the in-process `readOnlyView` exposes; the write port only answers `updateMany`. */
 const tokenReadOps = Object.fromEntries(READ_OPS.map((op) => [op, { mutating: false, timeoutMs: 5000 } satisfies OpDef])) as Record<string, OpDef>;

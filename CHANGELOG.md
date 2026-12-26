@@ -2,7 +2,7 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
-## 0.38.1 (patch-level slot, additive new entry; CommsOwnerPort, the comms read and preference port for a service whose database does not hold Message and NotificationPreference, AH-C2 Phase B W1 task G2, W771)
+## 0.41.0 (minor, additive; re-bumped from provisional 0.38.1; CommsOwnerPort, the comms read and preference port for a service whose database does not hold Message and NotificationPreference, AH-C2 Phase B W1 task G2, W771)
 
 - New `@kiorly/platform/comms-owner-port` (`src/comms-owner-port/**`, types and rules in `src/common/ports/comms-owner-port.ts`, `docs/COMMS_OWNER_PORT.md`): `CommsOwnerPort` with reads `getPreferences`, `listInApp`, `countRecent`, `marketingSentSince`, `messageStatus` and commands `setPreference`, `markRead`, `requeueFailed`. Subject scoped, bounded, no address or message body on the wire.
 - Fail closed: REMOTE answers `503 COMMS_OWNER_UNAVAILABLE` on any failure, never a default; caller helpers `readPreferenceFailClosed` and `countRecentFailClosed`. One-way consent ratchet: only `source: 'PATIENT'` may send `enabled: true` (`403 COMMS_OWNER_RATCHET`). Command keys are per logical call (`commsOwnerKey`).
@@ -10,7 +10,33 @@ Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the 
 - New service port `comms-owner` (`PORT_DEFS`, callee SHARED); served only where `SEPARATION_PORT_COMMS_OWNER_SERVE=true`. `PortName` gains `'comms-owner'` (additive).
 - Nothing is routed and no consumer changes: LOCAL is the default, no schema, no migration, no flag. The route step, the Marketplace swap and the owner wiring are separate tasks (see the doc).
 - Tests (FIXTURE_TESTED): `src/comms-owner-port/comms-owner-port.contract.unit.spec.ts` (40: one contract run against the LOCAL port and against the REMOTE client over the real `PortServerController`; fail-closed matrix over all 8 operations; ratchet; idempotent replay incl. a lost answer; count parity with the old query; data minimisation; module boot rules). Mutation run: 10 mutants, 9 killed, 1 equivalent (a redundant second subject filter; both removed is killed).
-- Version slot: merge order set by the coordinator (PR 187 took 0.37.2, PR 186 is 0.38.0); re-bump on merge. Not merged, deployed or registered by this entry.
+- Version: re-bumped to 0.41.0 after PRs 186 (0.38.0), 188 (0.39.0), 189 (0.40.0) merged. Not merged, deployed or registered by this entry.
+
+## 0.40.0 (minor, additive; AH-C2 P12-09 W776: PLATFORM owner zone for ZoneReads, read only, default OFF)
+
+- `OwnerZone` gains `PLATFORM`; `ZONE_READ_OWNER.PatientProfile` is `PLATFORM` and `ZoneReadCatalogue` gains `PatientProfile` so `ZoneReads.of('PatientProfile')` can be served remotely. `OWNED_DELEGATES.PLATFORM` is `[]` and `ACCESS_OPS.PLATFORM` is `{}` (no owned tables, no access ops).
+- New per-model read allow-list `PLATFORM_ZONE_READ_ALLOW` (`PatientProfile`: `findUnique`, `findFirst`, `findMany`, `count`) and `isZoneReadOpAllowed(model, op)`: never a wildcard, own keys only, a PLATFORM model without an entry allows nothing. PROVIDER and MARKETPLACE models keep the whole read set, unchanged.
+- New port `owner-read-platform` (op `zoneRead`, callee `SHARED`); flags `SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE` and `_SERVE`, default OFF. No write and no handle port for PLATFORM. The owner handler registers `zoneRead` only for it.
+- Fail closed: a refused op is a 403 `OP_NOT_ALLOWED` (client side before any wire call, owner side again); a model with no owner makes `ZoneReads.of` answer the typed 503 `ZONE_READ_UNAVAILABLE` (the resolver used to throw a `TypeError`); an owner without a local reader answers 503, never an empty read.
+- Consumers need no code change. The owner adapter that registers a `PatientProfile` reader and the field subset are P12-10, the Marketplace wiring is P12-11.
+- Tests (FIXTURE_TESTED): `src/service-ports/platform-zone-read.unit.spec.ts`. Not merged, deployed or registered by this entry. Version re-bumped from provisional 0.39.0 to 0.40.0 after PR 186 (0.38.0) and PR 188 (0.39.0) merged (W824).
+
+- SERVE GATE (reviewer W787 condition C1, known gap F1): the owner handler forwards `args` verbatim to the local reader (`include`, any `select`, unbounded `take`, arbitrary `where` reach `findMany` unchanged; no owner-side tenant scoping; `allowedCallers` optional). `SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE` MUST stay OFF in every environment until P12-10 adds a `select` allow-list, no `include`, a `take` cap, a `where` allow-list, owner-verified tenant scoping and a non-empty `allowedCallers`. Pinned by a known-gap test (`platform-zone-read.unit.spec.ts`).
+
+## 0.39.0 (minor, additive; `minorExponent` and `majorToMinor` move out of the policy module, AH-C2 task P12-04, W779)
+
+- New `common/minor-units.ts` holds the ISO 4217 exponent table, `minorExponent` and `majorToMinor`, moved verbatim (same 13 currencies, default 2, same `Math.round`). No imports, no database.
+- `policy/policy.calc.ts` re-exports both names, so `policy-public`, the `core` entry and every existing consumer (Provider `catalog.service.ts`) resolve the same functions; `finance-documents.ts` imports `common/minor-units` instead of the policy barrel, so a money-formatting consumer no longer pulls `PolicyService` and `PolicyModule`.
+- No export removed or renamed, no schema, no flag. A consumer needs no code change. This is what lets the Marketplace unmount `PolicyModule` (separate PR, after its owner route exists).
+- Tests (FIXTURE_TESTED): `minor-units.unit.spec.ts`, 18 currencies and edge inputs x 5 amounts against frozen results of the old implementation (0 differences), same-binding check on the policy barrel, `formatMinor` for 2, 3 and 0 digit currencies, no-import check.
+- Version note: PR 186 is 0.38.0 (coordinator order); this takes 0.39.0.
+
+## 0.38.0 (minor, additive; opt-in service-profile root exclusion, AH-C2 Phase B S5 enabler, W716)
+
+- `createServiceModule(role, extra, deps, exclusions)` takes an optional fourth argument, a list of `RootExclusion { module, reason, servedBy }`; `selectRoots(role, roots, deps, exclusions)` takes the same list and returns a new `excluded` array next to `active`, `dependencyRoots` and `otherZone`. An excluded AppModule root is not mounted at all: no controllers, providers, start-up work, schedulers or APP_GUARDs. New exports in `service-profile-public`: `RootExclusion`, `ExclusionOwner`, `EXCLUSION_OWNERS`, `exclusionsOfContainer`, `excludedRootReferences`.
+- Default behaviour unchanged: no list means the same roots, the same module, the same health body. `KIORLY_SERVICE_ROLE` keeps its three values (a fourth value would reach an unaware entrypoint as the monolith, which is fail-open); the exclusion is data passed by the composition root. No flag default, class or gate is touched.
+- Fail closed: an unknown root name, a root of the other zone, a duplicate, an empty reason, an unknown `servedBy`, any exclusion under role `all`, an excluded root a mounted module still imports through Nest (named with its importer), or an excluded root passed itself as a start node in `extra` (a class, a dynamic module or a `forwardRef`, also a top-level `forwardRef` wrapper whose module imports one) throws while composing. A leaving root that is loaded anyway through an import the static check cannot read (an async dynamic module) answers 404 `ROUTE_NOT_SERVED_HERE` through the existing `ServiceRouteGuard`; for such an unreadable import only the routes are blocked, the module's start-up work and APP_GUARDs may still run (the static refusal covers every import it can read). A route of an unmounted root is simply absent: 404 for every method, never 405, never its handler. `GET /health/service` adds `unmountedRoots` only when a list is set.
+- Tests (FIXTURE_TESTED, 16 checks): `src/service-profile/root-exclusion.unit.spec.ts` on a real Nest module graph and real HTTP; mutants listed in `docs/ROOT_EXCLUSION.md`. Nothing is deployed, migrated or consumed by this release. Merge order: PRs 185 (0.37.1) and 187 (0.37.2) are merged; this PR takes 0.38.0.
 
 ## 0.37.2 (patch; two fail-closed hardening fixes in `decideConsentFailClosed`, reviewer W739 nits N1 and N2 on 0.37.0, W750)
 

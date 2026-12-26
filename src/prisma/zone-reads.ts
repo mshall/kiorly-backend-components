@@ -65,6 +65,7 @@ export interface ZoneReadCatalogue {
   SharedRecord: ZoneReader<'sharedRecord'>;
   PatientInsuranceMembership: ZoneReader<'patientInsuranceMembership'>;
   PartnerRegistration: ZoneReader<'partnerRegistration'>;
+  PatientProfile: ZoneReader<'patientProfile'>; // AH-C2 P12-09: owned by the PLATFORM zone; a remote reader is allow-listed per operation (owner-port-catalogue)
 }
 export type ZoneReadModel = keyof ZoneReadCatalogue;
 
