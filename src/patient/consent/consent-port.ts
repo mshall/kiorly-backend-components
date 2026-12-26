@@ -72,8 +72,11 @@ const MAX_SUB = 128;
 
 export function isValidConsentInput(x: unknown): x is ConsentReadInput {
   if (!x || typeof x !== 'object') return false;
-  const o = x as Record<string, unknown>;
-  return typeof o.sub === 'string' && o.sub.length > 0 && o.sub.length <= MAX_SUB && typeof o.purpose === 'string' && PURPOSE_SHAPE.test(o.purpose);
+  try { // a throwing getter or Proxy trap is an invalid input, never an exception
+    const o = x as Record<string, unknown>;
+    const sub = o.sub, purpose = o.purpose;
+    return typeof sub === 'string' && sub.length > 0 && sub.length <= MAX_SUB && typeof purpose === 'string' && PURPOSE_SHAPE.test(purpose);
+  } catch { return false; }
 }
 
 function millis(v: unknown): number {
@@ -155,13 +158,16 @@ const deny = (reason: ConsentDecisionReason, code: ConsentErrorCode | null): Con
  * Consumer step. NEVER throws and never allows by default: `allowed` is true only for a valid answer that is `known` and `granted`. Everything else, including a port that throws an
  * untyped error or hangs past `timeoutMs` (default `CONSENT_PORT.timeoutMs`), is a deny with a reason and a fixed code.
  */
-export async function decideConsentFailClosed(port: ConsentReadPort, input: ConsentReadInput, opts: { timeoutMs?: number } = {}): Promise<ConsentDecision> {
+export async function decideConsentFailClosed(port: ConsentReadPort, input: ConsentReadInput, opts: { timeoutMs?: number } | null = {}): Promise<ConsentDecision> {
   if (!isValidConsentInput(input)) return deny('INVALID_INPUT', CONSENT_ERROR_CODES.INPUT_INVALID);
-  const timeoutMs = opts.timeoutMs ?? CONSENT_PORT.timeoutMs;
+  let sub: string, purpose: string;
+  try { sub = input.sub; purpose = input.purpose; } catch { return deny('INVALID_INPUT', CONSENT_ERROR_CODES.INPUT_INVALID); } // a getter may answer differently on a second read
+  if (!isValidConsentInput({ sub, purpose })) return deny('INVALID_INPUT', CONSENT_ERROR_CODES.INPUT_INVALID);
+  const timeoutMs = opts?.timeoutMs ?? CONSENT_PORT.timeoutMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = Symbol('timeout');
   try {
-    const call = Promise.resolve().then(() => port.effectiveConsent({ sub: input.sub, purpose: input.purpose }));
+    const call = Promise.resolve().then(() => port.effectiveConsent({ sub, purpose }));
     call.catch(() => undefined); // a late rejection after the timeout must not become an unhandled rejection
     const guard = new Promise<typeof timedOut>((resolve) => { timer = setTimeout(() => resolve(timedOut), timeoutMs); });
     const got = await Promise.race([call, guard]);

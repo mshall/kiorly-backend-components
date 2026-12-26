@@ -204,6 +204,6 @@ describe('module wiring: FlagGuard, MarketService and BootstrapService keep inje
   it('provideFlagsService:false leaves the FlagsService token alone', () => {
     const m = SnapshotFlagsModule.forRoot({ product: 'kiorly', provideFlagsService: false });
     expect(JSON.stringify((m.exports ?? []).map(String))).not.toContain('class FlagsService');
-    expect((m.providers ?? []).length).toBe(2);
+    expect((m.providers ?? []).length).toBe(4); // consumer, SnapshotFlagsService, the market keys source and the FlagGuard (no FlagsService alias)
   });
 });

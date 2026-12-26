@@ -159,6 +159,22 @@ function contract(impl: Impl): Check[] {
       const e = await impl.decideConsentFailClosed(sync, { sub: '', purpose: 'x' });
       assert.equal(e.allowed, false); assert.equal(e.reason, 'INVALID_INPUT');
     }],
+    ['fail closed: a null options argument, and a throwing getter or Proxy input, deny and never reject (W709 F1, F2)', async () => {
+      const ok: ConsentReadPort = { effectiveConsent: async () => ({ known: true, granted: true, version: 'v1', asOf: new Date(0).toISOString() }) };
+      const a = await impl.decideConsentFailClosed(ok, input(), null);
+      assert.equal(a.allowed, true); // null options mean defaults
+      const getter = { get sub(): string { throw new Error(CANARY); }, purpose: input().purpose } as unknown as ConsentReadInput;
+      const b = await impl.decideConsentFailClosed(ok, getter);
+      assert.equal(b.allowed, false); assert.equal(b.reason, 'INVALID_INPUT');
+      const proxy = new Proxy({}, { get: () => { throw new Error(CANARY); }, has: () => { throw new Error(CANARY); } }) as unknown as ConsentReadInput;
+      const c = await impl.decideConsentFailClosed(ok, proxy);
+      assert.equal(c.allowed, false); assert.equal(c.reason, 'INVALID_INPUT');
+      assert.equal(isValidConsentInput(proxy), false);
+      let reads = 0; // flips after the first validation: the port must still only see the validated values
+      const flip = { get sub(): string { reads += 1; return reads > 1 ? '' : 'sub-1'; }, purpose: input().purpose } as unknown as ConsentReadInput;
+      const d = await impl.decideConsentFailClosed(ok, flip);
+      assert.equal(d.allowed, false); assert.equal(d.reason, 'INVALID_INPUT');
+    }],
     ['allow only on a known, granted answer; the decision carries the version and nothing else of the row', async () => {
       const grantedSub = fx.stated.find((c) => c.expect.granted)!;
       const d = await impl.decideConsentFailClosed(port(), { sub: grantedSub.sub, purpose: grantedSub.purpose });
@@ -217,7 +233,7 @@ const MUTANTS: [string, Impl][] = [
 
 describe('consent port contract (real implementation)', () => {
   for (const [name, fn] of contract(REAL)) it(name, async () => { await fn(); });
-  it('has 15 checks (guards against a silently emptied contract)', () => { expect(contract(REAL).length).toBe(15); });
+  it('has 16 checks (guards against a silently emptied contract)', () => { expect(contract(REAL).length).toBe(16); });
 });
 
 describe('consent port contract (mutants must turn a check red)', () => {

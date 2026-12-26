@@ -2,7 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { SVC } from '../common/ports/service-handles';
 import { isPortRemote } from '../common/ports/port-config';
 import { ApiError, forbidden } from '../common/errors';
-import { FlagsService } from '../control-plane/control-plane-public';
+import { FlagsService, MARKET_KEYS_SOURCE, type MarketKeysSource } from '../control-plane/control-plane-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import { MarketProfileService } from './market-profile.service';
@@ -19,7 +19,7 @@ const KEY = (cc: string) => `market.${cc.toLowerCase()}.live`;
  */
 @Injectable()
 export class MarketService {
-  constructor(private readonly prisma: PrismaService, private readonly flags: FlagsService, private readonly profiles: MarketProfileService, private readonly zoneReads: ZoneReads, @Optional() @Inject(SVC.marketState) private readonly remoteState?: MarketStateRead) {}
+  constructor(private readonly prisma: PrismaService, private readonly flags: FlagsService, private readonly profiles: MarketProfileService, private readonly zoneReads: ZoneReads, @Optional() @Inject(SVC.marketState) private readonly remoteState?: MarketStateRead, @Optional() @Inject(MARKET_KEYS_SOURCE) private readonly keysSource?: MarketKeysSource) {}
 
   /** In a split deployment the live-market state lives in the marketplace database: the provider asks the marketplace over the signed port (fail closed) instead of reading its own flag tables. The client is bound at boot when the port is remote; a process booted without it (the flag flipped afterwards, tests) keeps its local wiring. */
   private remote(): MarketStateRead | null { return this.remoteState && isPortRemote('service-handle-marketplace' as never) ? this.remoteState : null; }
@@ -28,8 +28,9 @@ export class MarketService {
   async known(): Promise<string[]> { const r = this.remote(); return r ? r.known() : this.localKnown(); }
   async localKnown(): Promise<string[]> {
     await this.profiles.ensureFresh(); // a market created by the wizard (MARKET_PROFILE) needs its flag definition, but its facts come from the configuration
-    const rows = await this.prisma.flagDefinition.findMany({ where: { key: { startsWith: 'market.', endsWith: '.live' } }, select: { key: true } });
-    return rows.map((r) => r.key.split('.')[1].toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)).sort();
+    // a process that does not own the flag tables (SnapshotFlagsModule) answers from the signed snapshot's keys plus the catalogue defaults, never from a table it does not have
+    const keys = this.keysSource ? this.keysSource.knownKeys('market.').filter((k) => k.endsWith('.live')) : (await this.prisma.flagDefinition.findMany({ where: { key: { startsWith: 'market.', endsWith: '.live' } }, select: { key: true } })).map((r) => r.key);
+    return keys.map((k) => k.split('.')[1].toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)).sort();
   }
   async isLive(cc: string): Promise<boolean> { const r = this.remote(); return r ? r.isLive(cc) : this.localIsLive(cc); }
   async localIsLive(cc: string): Promise<boolean> {
