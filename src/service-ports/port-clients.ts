@@ -10,8 +10,9 @@ import { execIdempotent } from './idempotent-exec';
 import { PortRegistry } from './port-registry';
 import { PortStateStore } from './port-state-store';
 import { bodyHash } from './port-signing';
+import { registerSendDirectTiers, tierEnqueueInput, type SendDirectTier } from './port-retry-tiers';
 
-export interface CallOptions { idempotencyKey?: string }
+export interface CallOptions { idempotencyKey?: string; /** notify.sendDirect only: the age tier of the durable queue (P12-02-4b); absent = today's single type and policy. */ tier?: SendDirectTier }
 export type PortClient = Record<string, (input?: any, opts?: CallOptions) => Promise<any>>;
 export const QUEUED = Symbol.for('kiorly.port.queued');
 
@@ -34,7 +35,11 @@ export class PortClients implements OnModuleInit {
   onModuleInit() {
     if (!this.outbox) return;
     for (const def of Object.values(PORT_DEFS)) for (const [op, o] of Object.entries(def.ops)) {
-      if (o.durable) this.outbox.register(`svc.port.${def.name}.${op}`, async (ev) => { await this.transport.call(def, op, ev.payload.input, ev.payload.key); });
+      if (o.durable) {
+        const handler = async (ev: { payload: any }) => { await this.transport.call(def, op, ev.payload.input, ev.payload.key); };
+        this.outbox.register(`svc.port.${def.name}.${op}`, handler);
+        registerSendDirectTiers(this.outbox, def.name, op, handler);
+      }
     }
   }
 
@@ -59,7 +64,7 @@ export class PortClients implements OnModuleInit {
       return await this.transport.call(def, op, input, opts.idempotencyKey);
     } catch (e) {
       if (e instanceof PortUnavailableError && opDef.durable && opts.idempotencyKey && this.outbox && this.prisma) {
-        await this.outbox.enqueue(this.prisma, { type: `svc.port.${port}.${op}`, aggregateType: 'ServicePort', aggregateId: opts.idempotencyKey, dedupeKey: `svc.port:${port}.${op}:${opts.idempotencyKey}`, payload: { input: wire(input ?? {}), key: opts.idempotencyKey } });
+        await this.outbox.enqueue(this.prisma, tierEnqueueInput(port, op, opts.tier, wire(input ?? {}), opts.idempotencyKey));
         return { queued: true, reason: e.code };
       }
       throw e;
