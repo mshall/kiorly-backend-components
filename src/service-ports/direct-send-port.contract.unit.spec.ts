@@ -49,7 +49,7 @@ describe('contract: the two ops are bound to disjoint purposes (a SECURITY purpo
     expect(ops.sendSecure.retries).toBe(0);
     expect(ops.sendSecure.timeoutMs).toBe(8000);
     expect(typeof ops.sendSecure.hashBody).toBe('function');
-    expect(Object.keys(ops).sort()).toEqual(['send', 'sendDirect', 'sendSecure']); // notify.send is not edited
+    expect(Object.keys(ops).sort()).toEqual(['receiveInbound', 'send', 'sendDirect', 'sendSecure']); // notify.send is not edited
     expect(ops.send).toEqual({ mutating: true, timeoutMs: 5000, durable: true });
   });
   it('no durable op of the notify port accepts a SECURITY purpose (enumerated from PORT_DEFS, not from a hand list)', () => {
