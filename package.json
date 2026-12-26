@@ -51,6 +51,10 @@
       "types": "./dist/entry/pay-owner-port.d.ts",
       "default": "./dist/entry/pay-owner-port.js"
     },
+    "./comms-owner-port": {
+      "types": "./dist/entry/comms-owner-port.d.ts",
+      "default": "./dist/entry/comms-owner-port.js"
+    },
     "./wallet-issuance": {
       "types": "./dist/entry/wallet-issuance.d.ts",
       "default": "./dist/entry/wallet-issuance.js"

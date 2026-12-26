@@ -118,7 +118,14 @@
   "pay-owner-port/pay-owner-port.contract.unit.spec.ts",
   "pay-owner-port/pay-owner-port.module.ts",
   "pay-owner-port/pay-owner-route.ts",
-  "pay-owner-port/remote-pay-owner-port.ts"
+  "pay-owner-port/remote-pay-owner-port.ts",
+  "common/ports/comms-owner-port.ts",
+  "comms-owner-port/comms-owner-port-handlers.ts",
+  "comms-owner-port/comms-owner-port-public.ts",
+  "comms-owner-port/comms-owner-port.contract.unit.spec.ts",
+  "comms-owner-port/comms-owner-port.module.ts",
+  "comms-owner-port/local-comms-owner-port.ts",
+  "comms-owner-port/remote-comms-owner-port.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
