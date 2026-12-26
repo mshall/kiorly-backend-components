@@ -1,5 +1,6 @@
 import { AuditProfileName, AUDIT_OWNER_CONSUMER, AUDIT_RECORDED_EVENT, parseAuditEvent } from './audit-event.contract';
 import type { DatabaseName } from '../common/consumer-inputs';
+import { Prisma } from '@kiorly/prisma-client';
 import type { XdbEvent } from '../outbox/outbox-public';
 
 /** Structural view of the subscribe seam of CrossDbEvents (so the owner side needs no Nest instance in tests). */
@@ -15,7 +16,9 @@ export interface AuditSubscriber {
  */
 export async function applyAuditEvent(tx: any, event: XdbEvent, profile?: AuditProfileName): Promise<{ inserted: number }> {
   const row = parseAuditEvent(event.data, profile);
-  const r = await tx.auditLog.createMany({ data: [row], skipDuplicates: true });
+  // actor profile (generated Prisma client): a JS null on a Json? column is stored as the JSON value null, not SQL NULL. Map it to Prisma.DbNull so the owner row equals what the producer wrote. The tenant path is unchanged.
+  const data = profile === 'actor' && (row as { metadata: unknown }).metadata === null ? { ...row, metadata: Prisma.DbNull } : row;
+  const r = await tx.auditLog.createMany({ data: [data], skipDuplicates: true });
   return { inserted: Number(r?.count ?? 0) };
 }
 
