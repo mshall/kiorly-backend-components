@@ -130,7 +130,9 @@
   "commissions/counsel-record-source.ts",
   "commissions/counsel-record-source.unit.spec.ts",
   "commissions/counsel-source-pr2.unit.spec.ts",
-  "pay/pay-counsel-boot.unit.spec.ts"
+  "pay/pay-counsel-boot.unit.spec.ts",
+  "commissions/counsel-snapshot-builder.ts",
+  "commissions/counsel-snapshot-builder.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",

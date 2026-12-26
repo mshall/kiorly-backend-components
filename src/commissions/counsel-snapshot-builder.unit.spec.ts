@@ -79,7 +79,7 @@ describe('buildCounselSnapshot: which rows are published', () => {
 describe('buildCounselSnapshot: fails loud on bad input (the publisher write rolls back)', () => {
   it.each([
     ['empty market', () => build([row(1)], ''), 'BAD_MARKET'],
-    ['non-string market', () => build([row(1)], undefined as never), 'BAD_MARKET'],
+    ['non-string market', () => buildCounselSnapshot({ market: undefined as never, asOf: AS_OF, rows: [row(1)] }), 'BAD_MARKET'],
     ['invalid asOf', () => buildCounselSnapshot({ market: 'EG', asOf: new Date('nope'), rows: [row(1)] }), 'BAD_AS_OF'],
     ['string asOf', () => buildCounselSnapshot({ market: 'EG', asOf: '2026-06-01T00:00:00.000Z' as never, rows: [row(1)] }), 'BAD_AS_OF'],
     ['rows not an array', () => buildCounselSnapshot({ market: 'EG', asOf: AS_OF, rows: null as never }), 'BAD_INPUT'],
@@ -125,7 +125,7 @@ describe('round trip: the output always passes parseCounselSnapshot', () => {
     const dates = [null, ...Array.from({ length: 12 }, (_, i) => new Date(base + i * 30 * 86_400_000 + (i % 3) * 1))];
     let built = 0; let refused = 0;
     for (let n = 0; n < 3000; n++) {
-      const count = Math.floor(rnd() * 26);
+      const count = Math.floor(rnd() * 41);
       const rows: CounselSourceRow[] = Array.from({ length: count }, (_, i) => ({ version: i + 1, status: pick(statuses), effectiveFrom: pick(dates), effectiveTo: pick(dates), record: rec({ documentId: `F-${n}-${i}` }), createdBy: 'x', reason: 'y' } as CounselSourceRow));
       const at = new Date(base + Math.floor(rnd() * 400) * 86_400_000);
       let snap: ReturnType<typeof buildCounselSnapshot>;
