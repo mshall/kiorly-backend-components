@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.50.0 (minor, additive; AH-C2 P12-13b BC companion: scoped `IdentityRelationship` `zoneRead` wiring and `offboardingRevokeRelationships`; provisional version, renumber at merge if taken)
+
+- `IdentityRelationship` added to `ZONE_READ_OWNER` (`PLATFORM`), `PLATFORM_ZONE_READ_ALLOW` (`findMany` only) and `ZoneReadCatalogue` as `ScopedZoneReader` (`findMany(args, scope)`). `remoteZoneReader` forwards `scope` only for models with a scoped policy (the `PatientProfile` wire payload is unchanged). The served `zoneRead` scoped branch runs `runScopedPlatformRead` (`sanitizeScopedPlatformZoneRead` -> raw delegate `findMany` -> `enforceEntitySetScope` -> `projectPlatformRow` -> caller select subset). `PatientProfile` handler branch is unchanged.
+- New `platform-model-reader.ts`: `createLocalScopedZoneReader`, `registerLocalPlatformScopedReaders` and opt-in `PlatformScopedLocalReadsAdapter` apply the same policy for in-process reads when `owner-read-platform` is not remote.
+- New `patient-identity.offboardingRevokeRelationships` command (mutating, `timeoutMs` 10000, non-durable so peer-down calls never enter the outbox): closed input contract `validateOffboardingRevokeInput` (no caller `where` or `data`, 1 to 4 subject pairs of `PRACTITIONER`/`ACCOUNT`, 1 to 200 target ids, strict UTC `nowIso`, fixed refusal messages that echo nothing); fixed owner predicate in `revokeOffboardingRelationships` returns `{ count }` only.
+
 ## 0.49.0 (minor, additive; AH-C2 P12-13a W987: `IdentityRelationship` owner read policy and the scoped read sanitiser; numbered after 0.48.0 P12-12a PR 199; the P12-02-4a branch will later renumber to 0.50.0)
 
 - `platform-zone-read-policy.ts` (additive): `PLATFORM_ZONE_READ_POLICY.IdentityRelationship` with the 14 columns the 9 generic-reader sites consume (W954 section 4.3) and `findMany` only; the 11 other columns (`market`, `agreementRef`, `version`, `requestedBy`, `requestedSide`, `decidedBy`, `decidedAt`, `suspendedBy`, `reason`, `createdAt`, `updatedAt`) are neither returned nor filterable. A model with `scoped` is refused by `sanitizePlatformZoneRead` (fail closed); `PatientProfile` behaviour is unchanged.

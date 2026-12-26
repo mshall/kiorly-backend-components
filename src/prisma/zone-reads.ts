@@ -1,5 +1,6 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import type { PrismaService } from './prisma.service';
+import type { EntitySetScope } from '../service-ports/platform-zone-read-policy';
 
 /**
  * Boundary rule R4 (Docs/SERVICE_SEPARATION_DESIGN.md sections 5, 6 and 9): SHARED platform code must not touch a table owned by the MARKETPLACE or PROVIDER zone.
@@ -14,6 +15,9 @@ import type { PrismaService } from './prisma.service';
 type ReadOp = 'findMany' | 'findFirst' | 'findFirstOrThrow' | 'findUnique' | 'findUniqueOrThrow' | 'count' | 'aggregate' | 'groupBy';
 type Delegates = { [K in keyof PrismaService as PrismaService[K] extends { findMany: unknown } ? K : never]: PrismaService[K] };
 export type ZoneReader<D extends keyof Delegates> = Pick<Delegates[D], Extract<keyof Delegates[D], ReadOp>>;
+/** Scoped findMany view (AH-C2 P12-13b): the optional scope is checked by the owner policy, never passed to Prisma as a filter. */
+type RelFindMany = PrismaService['identityRelationship']['findMany'];
+export interface ScopedZoneReader { findMany: (args?: Parameters<RelFindMany>[0], scope?: EntitySetScope) => Promise<Awaited<ReturnType<RelFindMany>>>; }
 
 /** Model name -> read-only view. Add a model here only together with an adapter in its owner's module. */
 export interface ZoneReadCatalogue {
@@ -66,6 +70,7 @@ export interface ZoneReadCatalogue {
   PatientInsuranceMembership: ZoneReader<'patientInsuranceMembership'>;
   PartnerRegistration: ZoneReader<'partnerRegistration'>;
   PatientProfile: ZoneReader<'patientProfile'>; // AH-C2 P12-09: owned by the PLATFORM zone; a remote reader is allow-listed per operation (owner-port-catalogue)
+  IdentityRelationship: ScopedZoneReader; // AH-C2 P12-13b: scoped findMany only (14-column policy, ENTITY_SET scope)
 }
 export type ZoneReadModel = keyof ZoneReadCatalogue;
 
