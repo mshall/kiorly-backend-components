@@ -43,6 +43,7 @@ export async function spendDirectSendBudget(limiter: RateLimiter, r: DirectSendB
   // 3: spend, first-seen key last
   for (const s of scopes) { const res = await limiter.hit(s.key, s.limit, s.windowMs); if (!res.ok) throw rateLimited(res.retryAfterSec); }
   if (isNew && newScope) { const res = await limiter.hit(newScope.key, newScope.limit, newScope.windowMs); if (!res.ok) throw rateLimited(res.retryAfterSec); }
-  if (isNew && firstKey) await limiter.hit(firstKey, 1, HOUR); // refused = already seen: not an error
-  return { newRecipient: isNew };
+  // refused = already seen (a racing request won): not an error, and NOT a new recipient for this request. The `new:` counter may over-count by the number of losing racers (conservative, accepted).
+  const won = isNew && firstKey ? (await limiter.hit(firstKey, 1, HOUR)).ok : false;
+  return { newRecipient: isNew && won };
 }

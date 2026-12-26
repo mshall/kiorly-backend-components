@@ -150,7 +150,12 @@
   "service-ports/notify-direct-handlers.unit.spec.ts",
   "messaging/hub-logbody.unit.spec.ts",
   "engagement/notifier-hub-type.unit.spec.ts",
-  "common/rate-limit.limiter-db.spec.ts"
+  "common/rate-limit.limiter-db.spec.ts",
+  "service-ports/ds-review-r1-mask-by-purpose.unit.spec.ts",
+  "service-ports/ds-review-r2-hash-sub-malformed.unit.spec.ts",
+  "service-ports/ds-review-r3-new-recipient.unit.spec.ts",
+  "service-ports/ds-review-r4-input-error-400.unit.spec.ts",
+  "service-ports/ds-review-conditions.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",

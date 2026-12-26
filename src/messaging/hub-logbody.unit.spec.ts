@@ -21,7 +21,7 @@ const msg = (over: Record<string, unknown> = {}) => ({ channel: 'SMS' as const, 
 describe('hub.send logBody', () => {
   it('mock mode: the row keeps logBody (no code), the adapter still receives the real body', async () => {
     const { hub, rows, adapterSend } = mk('mock');
-    await hub.send(msg({ logBody: maskSecurityBody(body, { code: OTP }) }) as any);
+    await hub.send(msg({ logBody: maskSecurityBody('LEAD_REVEAL_OTP', body) }) as any);
     expect(rows[0].body).not.toContain(OTP);
     expect(rows[0].body.length).toBeGreaterThan(0);
     expect((adapterSend.mock.calls[0] as any[])[0].body).toBe(body);
@@ -32,7 +32,7 @@ describe('hub.send logBody', () => {
   });
   it('the whole row of a SECURITY send carries the code nowhere in mock mode when logBody is given', async () => {
     const { hub, rows } = mk('mock');
-    await hub.send(msg({ logBody: maskSecurityBody(body, { code: OTP }) }) as any);
+    await hub.send(msg({ logBody: maskSecurityBody('LEAD_REVEAL_OTP', body) }) as any);
     expect(JSON.stringify(rows)).not.toContain(OTP);
   });
 });

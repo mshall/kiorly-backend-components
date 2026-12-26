@@ -4,12 +4,13 @@
  *  - `notify.sendDirect`: durable (outbox retry), the 13 non-SECURITY purpose sites; the answer carries `invalidToken` so the CALLER revokes its own dead push-token row;
  *  - `notify.sendSecure`: NON-durable, no transport retry, the two SECURITY purposes (reveal link and one-time code). A one-time code must never reach an outbox row, an idempotency record,
  *    a log line, an answer or a mock `MessageLog` body.
- * Pure rules (no Nest, no Prisma, no repo imports; only node:crypto) so `service-ports` and the later owner handlers depend on it without a cycle. Nothing here sends anything, reads a flag or
+ * Pure rules (no Nest, no Prisma; imports only node:crypto and the dependency-free `PortError` of `service-ports/port-contract`, so a contract refusal IS a port error and answers its own 4xx) so `service-ports` and the later owner handlers depend on it without a cycle. Nothing here sends anything, reads a flag or
  * touches a database. Handlers, the owner hub wiring and the Marketplace swaps are LATER PRs (P12-02-4b, -5a to -5d); until they land the ops answer 501 PORT_OP_NOT_WIRED and the
  * serve flag stays OFF.
  *
  * Every refusal names a field, never a value: no recipient, body, code or token is echoed in an error.
  */
+import { PortError } from '../../service-ports/port-contract';
 import { createHmac, hkdfSync, randomBytes } from 'node:crypto';
 
 export type DirectSendOp = 'sendDirect' | 'sendSecure';
@@ -42,14 +43,16 @@ export const DIRECT_SEND_PURPOSE_MAX_AGE_MS: Record<SendDirectPurpose, number> =
 };
 
 /** A typed 4xx refusal of the contract. The handler layer maps it to a `PortError` with the same status and code. */
-export class DirectSendInputError extends Error {
-  constructor(public readonly status: number, public readonly code: string, message?: string) { super(message ?? code); }
+export class DirectSendInputError extends PortError {
+  constructor(status: number, code: string, message?: string) { super(status, code, message ?? code); }
 }
 
 const CHANNELS = ['WHATSAPP', 'PUSH', 'SMS', 'EMAIL'] as const;
 const LOCALES = ['ar', 'en', 'fr', 'es'] as const;
 const DIRECT_KINDS = ['PHONE_E164', 'EMAIL', 'DEVICE_TOKEN', 'SUB'] as const;
 const SECURE_KINDS = ['PHONE_E164', 'EMAIL'] as const;
+/** the recipient kind a channel can address (checked together with the channel: an e-mail address on a WhatsApp target is a 400, not a provider error) */
+const CHANNEL_KINDS: Record<string, readonly string[]> = { WHATSAPP: ['PHONE_E164'], SMS: ['PHONE_E164'], EMAIL: ['EMAIL'], PUSH: ['DEVICE_TOKEN', 'SUB'] };
 type Kind = (typeof DIRECT_KINDS)[number];
 export interface Recipient { kind: Kind; value: string }
 export interface Target extends Recipient { channel: (typeof CHANNELS)[number] }
@@ -70,6 +73,8 @@ const PURPOSE_RULES: Record<string, { data?: DataKind }> = {
  * Message class per purpose as OBSERVED at the call sites (parity, no behaviour change; this differs from the design table in two places: `AI_COST_ALERT` is sent as SECURITY and `LEAD_REVEAL_LINK` as
  * TRANSACTIONAL). A string = fixed, never a request field; an array = the caller may choose among these (the site varies per call). MARKETING appears nowhere: a marketing send is a class F question.
  */
+/** Purposes that are replies inside an open WhatsApp session: the OWNER sets `conversational: true` for these and false elsewhere (never a request field; the Meta adapter's 24 h window decision depends on it). */
+export const DIRECT_SEND_CONVERSATIONAL: readonly string[] = ['WA_BOOKING_REPLY', 'AI_ASSISTANT_REPLY'];
 export const DIRECT_SEND_PURPOSE_CLASS: Record<SendDirectPurpose | SendSecurePurpose, string | readonly string[]> = {
   WA_BOOKING_REPLY: 'TRANSACTIONAL', AI_ASSISTANT_REPLY: 'TRANSACTIONAL', AI_COST_ALERT: 'SECURITY', LEAD_ACK_AND_TEAM_NOTICE: 'TRANSACTIONAL', OPS_LEAD_ALERT: 'TRANSACTIONAL',
   PUSH_PASSPORT_LINK: ['TRANSACTIONAL', 'REMINDER'], AVAILABILITY_NOTICE: ['TRANSACTIONAL', 'REMINDER'], LEAD_REVEAL_LINK: 'TRANSACTIONAL', LEAD_REVEAL_OTP: 'SECURITY',
@@ -116,7 +121,9 @@ function recipientsOf(i: Record<string, unknown>, kinds: readonly string[], chan
     const channel = oneOf(t.channel, channels as typeof CHANNELS, 'targets');
     if (seen.has(channel)) throw bad('targets'); // one per channel
     seen.add(channel);
-    return { channel, ...recipientOf({ kind: t.kind, value: t.value }, kinds, 'targets') };
+    const r = recipientOf({ kind: t.kind, value: t.value }, kinds, 'targets');
+    if (!CHANNEL_KINDS[channel]!.includes(r.kind)) throw bad('targets');
+    return { channel, ...r };
   });
   return { targets };
 }
@@ -200,7 +207,8 @@ export function toSendSecureAnswer(raw: unknown): SendSecureAnswer {
 /* ---------------------------------------------------------------- receiveInbound (the Marketplace WhatsApp route records the IN row at the owner) */
 
 export interface ReceiveInboundInput { channel: 'WHATSAPP'; from: string; text?: string; buttonPayload?: string; providerRef?: string; kind?: 'media' | 'location' | 'contacts'; contextRef?: string; market?: string }
-const PROVIDER_REF = /^[A-Za-z0-9._=\-]{1,200}$/;
+/** printable non-space ASCII, up to 200: the provider's own message id as the route it replaces accepts it (parity; the hash and the `wa-in:` key are unaffected) */
+const PROVIDER_REF = /^[\x21-\x7E]{1,200}$/;
 /**
  * Validates a `notify.receiveInbound` request. There is NO caller time: the owner stamps the receive time itself and uses it for the 24 h window (a caller could otherwise open a window
  * for a number that never wrote). The fields are exactly what the Marketplace route hands to `hub.receive` today (from, text, buttonPayload, providerRef).
@@ -243,17 +251,17 @@ let ephemeral: Buffer | undefined;
 const ephemeralKey = () => (ephemeral ??= randomBytes(32));
 
 /**
- * The idempotency body hash of `notify.sendSecure`: HMAC-SHA256 over the NON-SECRET fields only (purpose, template, locale, market, channel set, recipient, idempotency key). The code, the
+ * The idempotency body hash of `notify.sendSecure`: HMAC-SHA256 over the NON-SECRET fields only (purpose, template, locale, market, channel set, recipient, `sub`, idempotency key; `subject`, like `body` and `variables`, is caller-rendered content and is NOT hashed). The code, the
  * rendered body, the variables and the link are NOT in the hashed value, so the stored hash cannot be used to test code guesses offline (a plain sha256 of the body could). Consequence: the
  * same key with the same non-secret fields is a replay even if the code differs, which is safe because the caller builds the key from the business event including the attempt number.
  * Rotation rule: the key comes from the secret that VERIFIED the request on the callee (the primary on the caller); a replay verified by another secret answers 409 IDEMPOTENCY_KEY_REUSED,
  * which is benign and fail-safe (no second send).
  */
 export function sendSecureHashBody(input: unknown, ctx: { secret?: string; idempotencyKey?: string }): string {
-  const i = isObj(input) ? input : {};
-  const rec = (r: unknown) => (isObj(r) ? [String(r.kind ?? ''), String(r.value ?? '')] : []);
-  const targets = Array.isArray(i.targets) ? i.targets.filter(isObj).map((t) => [String(t.channel ?? ''), ...rec(t)]).sort((a, b) => (a[0]! < b[0]! ? -1 : 1)) : [];
-  const canonical = JSON.stringify(['notify.sendSecure.v1', String(i.purpose ?? ''), String(i.templateId ?? ''), String(i.locale ?? ''), String(i.market ?? ''), targets.map((t) => t[0]), rec(i.recipient), targets, ctx.idempotencyKey ?? '']);
+  const i = assertSendSecureInput(input); // a malformed shape is a 400 BEFORE hashing: it can never hash like a clean one
+  const rec = (r: Recipient | undefined) => (r ? [r.kind, r.value] : []);
+  const targets = (i.targets ?? []).map((t) => [t.channel, ...rec(t)]).sort((a, b) => (a[0]! < b[0]! ? -1 : 1));
+  const canonical = JSON.stringify(['notify.sendSecure.v2', i.purpose, i.templateId, i.locale, i.market, targets.map((t) => t[0]), rec(i.recipient), targets, i.sub ?? '', ctx.idempotencyKey ?? '']);
   return createHmac('sha256', ctx.secret ? deriveSendSecureHashKey(ctx.secret) : ephemeralKey()).update(canonical).digest('hex');
 }
 
@@ -261,17 +269,11 @@ const sendSecureStored = (b: unknown) => (isObj(b) ? { outcome: b.outcome, chann
 /** Storage rules of the SECURITY answer: three fields, 15 minutes. The first call answers the same shape, so no answer carries a code either. */
 export const SEND_SECURE_IDEMPOTENCY = { redactStored: sendSecureStored, replayBody: sendSecureStored, ttlMs: DIRECT_SEND_LIMITS.secureStoredTtlMs };
 
-/** The body a mock `MessageLog` row may keep for a SECURITY purpose: the code, the link and any token-like value replaced by a fixed mask (the adapter still gets the real body). */
-export function maskSecurityBody(body: string | undefined, variables: Record<string, string> | undefined): string {
-  let out = body ?? '';
-  const secrets = new Set<string>();
-  for (const [k, v] of Object.entries(variables ?? {})) {
-    if (!/^(code|otp|link|url|token|reveal\w*)$/i.test(k) || v.length < 4) continue;
-    secrets.add(v);
-    try { const u = new URL(v); for (const seg of u.pathname.split('/')) if (seg.length >= 4) secrets.add(seg); u.searchParams.forEach((x) => { if (x.length >= 4) secrets.add(x); }); } catch { /* not a URL */ }
-  }
-  for (const s of [...secrets].sort((a, b) => b.length - a.length)) out = out.split(s).join('[redacted]');
-  return out;
+/** Purposes whose rendered body IS the secret (the one-time code, the bearer reveal link). Chosen by PURPOSE, never by variable names or message class (`AI_COST_ALERT` is SECURITY by class and carries no secret; `LEAD_REVEAL_LINK` is TRANSACTIONAL by class and is the secret). */
+export const SECRET_BODY_PURPOSES: readonly string[] = ['LEAD_REVEAL_LINK', 'LEAD_REVEAL_OTP'];
+/** The body a MOCK `MessageLog` row keeps: a fixed placeholder for a secret purpose (the adapter still gets the real body, real mode stores null), the body unchanged otherwise. No regex on caller key names. */
+export function maskSecurityBody(purpose: string, body: string | undefined): string {
+  return SECRET_BODY_PURPOSES.includes(purpose) ? `[redacted:${purpose}]` : (body ?? '');
 }
 
 /* ---------------------------------------------------------------- abuse budgets (design section 2.9) */

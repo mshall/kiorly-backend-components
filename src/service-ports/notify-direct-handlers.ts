@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ModuleRef } from '@nestjs/core';
 import { MessagingHub, failoverOrderFor, isStopKeyword, type FailoverClass, type MsgChannel, type OutboundMessage } from '../messaging/messaging-public';
 import {
-  DIRECT_SEND_ERROR, DIRECT_SEND_PURPOSE_CLASS, DirectSendInputError, assertReceiveInboundInput, assertSendDirectInput, assertSendSecureInput, maskSecurityBody,
+  DIRECT_SEND_CONVERSATIONAL, DIRECT_SEND_ERROR, DIRECT_SEND_PURPOSE_CLASS, DirectSendInputError, assertReceiveInboundInput, assertSendDirectInput, assertSendSecureInput, maskSecurityBody,
   toReceiveInboundAnswer, toSendDirectAnswer, toSendSecureAnswer, type DirectSendOp, type SendDirectInput, type SendSecureInput,
 } from '../common/ports/direct-send-port';
 import { isOpServed, type Env } from '../common/ports/port-config';
@@ -21,10 +21,6 @@ type Walk = { outcome: 'SENT' | 'FAILED' | 'SUPPRESSED'; channel: MsgChannel | n
 const KIND_CHANNEL = { PHONE_E164: 'WHATSAPP', EMAIL: 'EMAIL', DEVICE_TOKEN: 'PUSH' } as const;
 const bad = (field: string) => new DirectSendInputError(400, DIRECT_SEND_ERROR.BAD_INPUT, `invalid ${field}`);
 
-/** A typed contract refusal becomes the same status and code on the wire; anything else is left to the port server (a bare 500 with no detail). */
-function mapInput<T>(f: () => T): T {
-  try { return f(); } catch (e) { if (e instanceof DirectSendInputError) throw new PortError(e.status, e.code, e.message); throw e; }
-}
 function addressesOf(i: { recipient?: { kind: string; value: string }; targets?: Array<{ channel: string; value: string }> }): Addr[] {
   if (i.targets) return i.targets.map((t) => ({ channel: t.channel as MsgChannel, value: t.value }));
   const ch = KIND_CHANNEL[i.recipient?.kind as keyof typeof KIND_CHANNEL];
@@ -91,7 +87,7 @@ export class NotifyDirectHandlers implements OnModuleInit {
     for (const channel of order) {
       if (deadlineAtMs !== undefined && Date.now() >= deadlineAtMs) return { ...last, outcome: 'FAILED', retryable: true };
       const msg: OutboundMessage = {
-        channel, to: byChannel.get(channel)!, templateId: i.templateId, locale: i.locale, market: i.market, body: i.body ?? '', variables: i.variables, messageClass: cls,
+        channel, to: byChannel.get(channel)!, templateId: i.templateId, locale: i.locale, market: i.market, body: i.body ?? '', variables: i.variables, messageClass: cls, ...(DIRECT_SEND_CONVERSATIONAL.includes(i.purpose) ? { conversational: true } : {}),
         ...(i.subject ? { subject: i.subject } : {}), ...(i.sub ? { sub: i.sub } : {}), ...(logBody !== undefined ? { logBody } : {}),
         ...('data' in i && i.data ? { data: i.data } : {}),
       };
@@ -110,24 +106,24 @@ export class NotifyDirectHandlers implements OnModuleInit {
   }
 
   async sendDirect(raw: unknown, ctx?: PortCallContext) {
-    const input = mapInput(() => assertSendDirectInput(raw));
-    const addrs = mapInput(() => addressesOf(input));
+    const input = assertSendDirectInput(raw);
+    const addrs = addressesOf(input);
     await this.spend('sendDirect', input.purpose, ctx?.caller, addrs);
     const w = await this.walk(input, addrs, this.classOf(input.purpose, input.messageClass), undefined, undefined);
     return toSendDirectAnswer({ ...w, retryable: w.retryable });
   }
 
   async sendSecure(raw: unknown, ctx?: PortCallContext) {
-    const input = mapInput(() => assertSendSecureInput(raw));
-    const addrs = mapInput(() => addressesOf(input));
+    const input = assertSendSecureInput(raw);
+    const addrs = addressesOf(input);
     await this.spend('sendSecure', input.purpose, ctx?.caller, addrs);
-    const w = await this.walk(input, addrs, this.classOf(input.purpose, input.messageClass), ctx?.deadlineAtMs, maskSecurityBody(input.body, input.variables));
+    const w = await this.walk(input, addrs, this.classOf(input.purpose, input.messageClass), ctx?.deadlineAtMs, maskSecurityBody(input.purpose, input.body));
     if (w.outcome === 'FAILED' && w.retryable) throw new PortError(502, DIRECT_SEND_ERROR.RETRYABLE_FAILURE, 'send failed, retry later');
     return toSendSecureAnswer(w);
   }
 
   async receiveInbound(raw: unknown) {
-    const input = mapInput(() => assertReceiveInboundInput(raw));
+    const input = assertReceiveInboundInput(raw);
     const row = await this.hubOrThrow().receive({
       channel: input.channel, from: input.from,
       ...(input.text !== undefined ? { text: input.text } : {}), ...(input.buttonPayload !== undefined ? { buttonPayload: input.buttonPayload } : {}),

@@ -20,7 +20,7 @@ describe('R2', () => {
     expect(runs).toBe(1);
   });
   it('a malformed shape is refused before hashing (400), it never hashes like the clean one', () => {
-    const clean = ok({ recipient: undefined, targets: [{ channel: 'SMS', kind: 'PHONE_E164', value: '+201000000001' }] });
+    const clean: any = ok({ recipient: undefined, targets: [{ channel: 'SMS', kind: 'PHONE_E164', value: '+201000000001' }] });
     expect(() => h({ ...clean, targets: [...(clean.targets as unknown[]), 'x'] })).toThrow(expect.objectContaining({ status: 400 }));
     expect(() => h(ok({ recipient: 'nope' }))).toThrow(expect.objectContaining({ status: 400 }));
     expect(() => h(ok({ recipient: undefined, targets: undefined }))).toThrow(expect.objectContaining({ status: 400 }));

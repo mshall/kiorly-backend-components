@@ -172,7 +172,7 @@ describe('sendSecure end to end through the idempotency layer: the code is in no
       const v = assertSendSecureInput(input);
       sends++;
       logs.push(`purpose=${v.purpose} channel=SMS outcome=SENT messageLogId=ml-1`);
-      mockRows.push({ id: 'ml-1', channel: 'SMS', body: maskSecurityBody(v.body, v.variables) }); // what the hub writes in mock mode
+      mockRows.push({ id: 'ml-1', channel: 'SMS', body: maskSecurityBody(v.purpose, v.body) }); // what the hub writes in mock mode
       return toSendSecureAnswer({ outcome: 'SENT', channel: 'SMS', messageLogId: 'ml-1', code: OTP, recipient: PHONE, body: v.body });
     }, PORT_DEFS.notify.ops.sendSecure.idempotency!(input));
     answers.push(r.body);
@@ -214,7 +214,7 @@ describe('sendSecure end to end through the idempotency layer: the code is in no
   });
   it('maskSecurityBody removes the code and the link token from the body written to a mock row', () => {
     const v = assertSendSecureInput(secureInput());
-    const masked = maskSecurityBody(v.body, v.variables);
+    const masked = maskSecurityBody(v.purpose, v.body);
     expect(masked).not.toContain(OTP); expect(masked).not.toContain(LINK_TOKEN);
     expect(masked.length).toBeGreaterThan(0);
   });
@@ -300,7 +300,7 @@ describe('limiter order (R3, N1): peek first, spend after every check', () => {
       hit: (k, n, w) => (k.startsWith('first:') ? { ok: false, retryAfterSec: 1 } : inner.hit(k, n, w)),
       blocked: (k, n, w) => inner.blocked(k, n, w), reset: () => inner.reset(),
     };
-    await expect(spendDirectSendBudget(racing, req())).resolves.toMatchObject({ newRecipient: true });
+    await expect(spendDirectSendBudget(racing, req())).resolves.toMatchObject({ newRecipient: false }); // R3: the loser of the race is not new
   });
   it('a hit refused after its peek passed (a race on a budget scope) is a 429 cacheable:false; the over-count is accepted', async () => {
     const c = clock(), inner = new SlidingWindowLimiter(c.now);

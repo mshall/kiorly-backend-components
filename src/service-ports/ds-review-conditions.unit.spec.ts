@@ -12,7 +12,7 @@ import { assertReceiveInboundInput, assertSendDirectInput, assertSendSecureInput
 
 const PHONE = '+201000000001';
 const sent: any[] = [];
-const hub = { config: async () => ({ failoverOrder: { TRANSACTIONAL: ['WHATSAPP', 'SMS', 'EMAIL'], REMINDER: ['WHATSAPP'] } }), send: async (m: any) => { sent.push(m); return { ok: true, id: 'log_1' }; } };
+const hub = { config: async () => ({ failoverOrder: { TRANSACTIONAL: ['WHATSAPP', 'SMS', 'EMAIL'], REMINDER: ['WHATSAPP'], SECURITY: ['WHATSAPP', 'SMS', 'EMAIL'] } }), send: async (m: any) => { sent.push(m); return { ok: true, id: 'log_1' }; } };
 const callDirect = async (purpose: string, extra: Record<string, unknown> = {}) => {
   const registry = new PortRegistry();
   new NotifyDirectHandlers(registry, hub as never, undefined, new SlidingWindowLimiter(), { SEPARATION_PORT_NOTIFY_SENDDIRECT_SERVE: 'true' }).onModuleInit();

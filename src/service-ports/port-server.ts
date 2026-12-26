@@ -43,7 +43,11 @@ export class PortServerController {
       res.setHeader('x-idempotent-replay', r.replayed ? 'true' : 'false');
       return send(200, { result: wire(r.body) });
     } catch (e) {
-      if (e instanceof PortError) return send(e.status, { code: e.code, ...(e.extra ? { extra: e.extra } : {}), ...(e.domain ? { domain: true } : {}) });
+      if (e instanceof PortError) {
+        const ra = e.status === 429 && typeof e.extra?.retryAfterSec === 'number' ? Math.max(1, Math.ceil(e.extra.retryAfterSec)) : undefined;
+        if (ra !== undefined) res.setHeader('Retry-After', String(ra)); // the transport reads only the header
+        return send(e.status, { code: e.code, ...(e.extra ? { extra: e.extra } : {}), ...(e.domain ? { domain: true } : {}) });
+      }
       return send(500, { code: 'PORT_HANDLER_FAILED' }); // detail stays in the callee log, never on the wire
     }
   }
