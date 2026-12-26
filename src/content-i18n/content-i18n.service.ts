@@ -3,7 +3,7 @@ import { localeSupportFromFlags, type LocaleSupport, type ReviewStatus } from '@
 import { smsSegments } from '@kiorly/contracts/notify';
 import type { AuthUser } from '../common/auth';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../common/errors';
-import { FlagsService } from '../control-plane/control-plane-public';
+import { FlagsService } from '../control-plane/flags-service-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import {

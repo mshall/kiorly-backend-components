@@ -11,7 +11,7 @@ import { ApiError } from '../common/errors';
 import { signWebhook } from '@kiorly/contracts';
 import { newId } from '../common/ids';
 import { addressHash } from '../common/privacy-hash';
-import { FlagsService } from '../control-plane/control-plane-public';
+import { FlagsService } from '../control-plane/flags-service-public';
 import { MessagingHub } from '../messaging/messaging-public';
 import { OutboxService } from '../outbox/outbox-public';
 import { PrismaService } from '../prisma/prisma.service';
