@@ -2,7 +2,7 @@ import { CONTROL_PLANE_PRODUCT_KEY_HEADER } from '@kiorly/contracts';
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { ApiError } from '../common/errors';
 import { verifyControlPlaneRequest } from '../common/hmac';
-import { FlagsService } from '../control-plane/control-plane-public';
+import { FlagsService } from '../control-plane/flags-service-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { PgRateLimiter } from '../common/rate-limit';
 

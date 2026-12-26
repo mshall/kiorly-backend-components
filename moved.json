@@ -324,6 +324,7 @@
   "control-plane/approvals.service.ts",
   "control-plane/approvals.unit.spec.ts",
   "control-plane/control-plane-public.ts",
+  "control-plane/flags-service-public.ts",
   "control-plane/control-plane.controller.ts",
   "control-plane/control-plane.dto.ts",
   "control-plane/control-plane.module.ts",
