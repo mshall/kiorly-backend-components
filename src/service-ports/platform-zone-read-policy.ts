@@ -153,7 +153,8 @@ export function projectPlatformRow(model: string, value: unknown): unknown {
 // AH-C2 P12-13a (W987): scoped reads. Same rules as above (fresh args, closed key sets, fixed refusal messages that echo nothing), plus a caller scope.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 
-export interface EntitySetScope { kind: 'ENTITY_SET'; ids: string[] }
+import type { EntitySetScope } from '../common/ports/entity-set-scope';
+export type { EntitySetScope };
 export interface SanitizedScopedRead { args: Record<string, unknown>; scope: EntitySetScope; /** scope keys added to `select` for the owner check; remove them after `enforceEntitySetScope` */ stripKeys: string[] }
 
 const SCOPE_IDS_MAX = 50;

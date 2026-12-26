@@ -1,6 +1,6 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import type { PrismaService } from './prisma.service';
-import type { EntitySetScope } from '../service-ports/platform-zone-read-policy';
+import type { EntitySetScope } from '../common/ports/entity-set-scope';
 
 /**
  * Boundary rule R4 (Docs/SERVICE_SEPARATION_DESIGN.md sections 5, 6 and 9): SHARED platform code must not touch a table owned by the MARKETPLACE or PROVIDER zone.
