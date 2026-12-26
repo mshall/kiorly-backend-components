@@ -107,4 +107,19 @@ describe('stale = DEAD at once: the handler maps 400 DIRECT_SEND_STALE to the no
     const plain = new Error('x');
     expect(() => asNonRetryableOutcome(plain)).toThrow(plain);
   });
+
+  it('needs BOTH the 400 status and the code: a 503 or 429 that carries DIRECT_SEND_STALE stays retryable', () => {
+    for (const status of [503, 429, 500]) {
+      const e = new PortError(status, 'DIRECT_SEND_STALE');
+      let thrown: unknown;
+      try { asNonRetryableOutcome(e); } catch (x) { thrown = x; }
+      expect(thrown).toBe(e);
+      expect(thrown).not.toBeInstanceOf(NonRetryableOutboxError);
+    }
+    const other = new PortError(400, 'OTHER');
+    let thrown: unknown;
+    try { asNonRetryableOutcome(other); } catch (x) { thrown = x; }
+    expect(thrown).toBe(other);
+    expect(thrown).not.toBeInstanceOf(NonRetryableOutboxError);
+  });
 });
