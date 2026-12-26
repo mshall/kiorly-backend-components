@@ -2,6 +2,14 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.46.0 (minor, additive; AH-C2 P12-23 residual C-a W906: `runPayouts` itself fails closed in real mode with no payout gate bound)
+
+- Closes reviewer condition C-a (W862/W863). `PayService.runPayouts` now refuses with `unavailable('PAYOUT_GATE_UNBOUND')` (HTTP 503) in REAL payment mode (`cfg().pspMode === 'real'`) when `PAYOUT_ROUTE_GATE_PORT` is not bound (no object with a `blockedReason` function). The check runs first, before any deposit is read or claimed, for every call shape. Before: the boot assertion (0.43.0) was the only guard, and a `PayService` built without `onModuleInit` (test module, manual construction, a host that skips lifecycle hooks) still read an absent gate as "nothing is blocked" and paid out unchecked.
+- New pure helper `payoutGateRefusal({ real, routeGate })` and constant `PAYOUT_GATE_UNBOUND` in `common/counsel-source-binding.ts`, re-exported by `commission-policy-public`. Value-blind: mode and shape only; no counsel value, wording, default or flag is read, added or set (class F stays INACTIVE).
+- Mock / test mode is unchanged: `runPayouts` never refuses there. Scheduled runs already swallow errors, so a refused weekly run is silent in the scheduler by design; the ops route returns the 503. Migration note: a real-mode host that mounts Pay must bind the payout route gate (it already had to, to boot); no action for mock-mode hosts. No schema, no migration, no constructor change.
+- NOT in this version: C-b (the owner composition check, waits for P12-16 PR-4). Not merged, deployed or registered by this entry. Risk 4 (money): an independent reviewer of another model family is required before merge.
+- Tests (FIXTURE_TESTED): `src/pay/pay-counsel-boot.unit.spec.ts` section "C-a runPayouts run-time guard (onModuleInit skipped)": refuses with no gate, before `findMany`, in both call shapes, with a source but no gate, and with a non-gate object; runs with a gate; mock mode runs with none. Mutation proof: disabling the throw fails 4 tests, forcing real mode fails 2.
+
 ## 0.45.0 (minor, additive; AH-C2 P12-24: snapshot allow-lists for the PAY_CONTROL_PLANE and MARKET_PROFILE config kinds, stacked on 0.44.0 / PR 193)
 
 - New pure allow-list plumbing `common/config-snapshot-allowlist.ts` (not a new entry point; package-owned file): JSON-safe record copy built once (getters/`toJSON` run once; BigInt, cycles and throwing accessors become the kind's typed error), canonical key order at every level with arrays left in order, depth bound 32, deep-frozen output, ISO-8601 reader validation (explicit offset only), publish clock year 0001-9999 round-trip check, exact/only key-set checks and the shared row cap 20. The merged P12-22 counsel builder is deliberately untouched (its reviewed copy stays as it is).
