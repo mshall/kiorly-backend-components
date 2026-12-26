@@ -93,6 +93,31 @@ describe('F3: cold start, empty store, unreachable owner', () => {
   });
 });
 
+describe('F3: a consumer injected without codeDefaults is still closed on a cold start (W675)', () => {
+  it('COLD and UNMANAGED answer the service merged defaults: keys locked only in this package are closed', async () => {
+    const localOnly = ['clinic.migration_hub_v1', 'account.passkeys'].filter((k) => {
+      const mine = FLAG_CATALOGUE.find((x) => x.key === k);
+      const theirs = CONTRACT_CATALOGUE.find((x) => x.key === k) as { launchLocked?: boolean; class?: string } | undefined;
+      return mine && isLocked(mine) && !(theirs && isLocked(theirs as { class: string }));
+    });
+    expect(localOnly).toContain('account.passkeys');
+    for (const controlPlaneUrl of ['https://control-plane.invalid', null]) {
+      const clock = new FakeClock();
+      const plain = new FlagSnapshotConsumer({
+        store: new MemoryFlagSnapshotStore(),
+        config: flagSnapshotConfig({ product: 'kiorly', controlPlaneUrl, secret: SECRET }),
+        runtime: { now: clock.now, log: () => undefined },
+      });
+      const svc = new SnapshotFlagsService(plain);
+      expect(plain.cacheState()).toBe(controlPlaneUrl ? 'COLD' : 'UNMANAGED');
+      for (const k of localOnly) {
+        expect((await svc.evaluate(k)).effective).toBe(false);
+        expect(svc.evaluateNow(k).effective).toBe(false);
+      }
+    }
+  });
+});
+
 describe('F6: stale only restricts; a lower version is refused', () => {
   const body = async (version: number) => (await oldService(seededState(3, version)).snapshot('kiorly')).body;
   it('anti-rollback: version 40 after 41 is rejected and 41 keeps serving', async () => {

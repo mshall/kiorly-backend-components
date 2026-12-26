@@ -93,7 +93,9 @@ export class SnapshotFlagsService implements OnModuleInit, OnModuleDestroy {
     const shared = { market: ctx.market, orgId: ctx.orgId, entitled: ctx.entitled };
     if (state === 'COLD' || state === 'UNMANAGED') {
       if (!known) return { effective: false, reason: 'AWAITING_GATE', scope: 'GATE' };
-      if (state === 'UNMANAGED') return toEvalResult(contractsEvaluate(null, key, shared, this.defaults), true);
+      // COLD and UNMANAGED both answer the service's own merged defaults (closed wins), never the injected consumer's: a consumer built without
+      // `codeDefaults` would otherwise answer ON for a key only this package's catalogue locks (W675 finding 1).
+      return toEvalResult(contractsEvaluate(null, key, shared, this.defaults), true);
     }
     return toEvalResult(this.consumer.evaluate(key, shared), known);
   }
