@@ -82,7 +82,6 @@ describe('contract: input validation (closed lists, bounded, no unknown fields)'
     ['21 variables', { variables: Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`k${i}`, 'v'])) }],
     ['variable over 500 characters', { variables: { a: 'x'.repeat(501) } }],
     ['body over 4096 characters', { purpose: 'WA_BOOKING_REPLY', body: 'x'.repeat(4097) }],
-    ['body on a template-only purpose', { body: 'hello' }],
     ['data on a non-PUSH purpose', { data: { a: 'b' } }],
   ])('sendDirect rejects %s', (_n, over) => { expect(() => assertSendDirectInput(directInput(over), NOW)).toThrow(DirectSendInputError); });
   it('sendSecure rejects issuedAt, data, DEVICE_TOKEN and SUB recipients, more than 4 targets, and an unknown field', () => {

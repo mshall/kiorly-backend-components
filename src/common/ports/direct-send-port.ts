@@ -53,16 +53,37 @@ const SECURE_KINDS = ['PHONE_E164', 'EMAIL'] as const;
 type Kind = (typeof DIRECT_KINDS)[number];
 export interface Recipient { kind: Kind; value: string }
 export interface Target extends Recipient { channel: (typeof CHANNELS)[number] }
-interface Common { purpose: string; templateId: string; locale: (typeof LOCALES)[number]; market: string; recipient?: Recipient; targets?: Target[]; variables: Record<string, string>; body?: string }
-export interface SendDirectInput extends Common { purpose: SendDirectPurpose; issuedAt: string; data?: Record<string, string> }
+interface Common { purpose: string; templateId: string; locale: (typeof LOCALES)[number]; market: string; recipient?: Recipient; targets?: Target[]; variables: Record<string, string>; body?: string; subject?: string; sub?: string; messageClass?: string }
+export interface SendDirectInput extends Common { purpose: SendDirectPurpose; issuedAt: string; data?: Record<string, unknown> }
 export interface SendSecureInput extends Common { purpose: SendSecurePurpose }
 
-/** What each purpose may carry beyond a template: a caller-rendered body (conversational and layer-rendered purposes; the SECURITY purposes until P12-29) and PUSH data ids. */
-const PURPOSE_RULES: Record<string, { body: boolean; data: boolean }> = {
-  WA_BOOKING_REPLY: { body: true, data: false }, AI_ASSISTANT_REPLY: { body: true, data: false }, OPS_LEAD_ALERT: { body: true, data: true },
-  PUSH_PASSPORT_LINK: { body: false, data: true }, AI_COST_ALERT: { body: false, data: false }, AVAILABILITY_NOTICE: { body: false, data: false }, LEAD_ACK_AND_TEAM_NOTICE: { body: false, data: false },
-  LEAD_REVEAL_LINK: { body: true, data: false }, LEAD_REVEAL_OTP: { body: true, data: false },
+type DataKind = 'push-link' | 'wa-buttons';
+/**
+ * What each purpose may carry, CONFIRMED against the real call sites (Marketplace origin/main `76a48074`, STATIC), not assumed: every site passes a caller-rendered `body` (and `subject` for e-mail and push; the
+ * body is removed by a minor version after P12-29); `data` is exactly the push-link builder shape for `PUSH_PASSPORT_LINK` and WhatsApp `buttons` for `AI_ASSISTANT_REPLY`; the notifier adapter behind
+ * `OPS_LEAD_ALERT` sends no `data`.
+ */
+const PURPOSE_RULES: Record<string, { data?: DataKind }> = {
+  PUSH_PASSPORT_LINK: { data: 'push-link' }, AI_ASSISTANT_REPLY: { data: 'wa-buttons' }, WA_BOOKING_REPLY: {}, AI_COST_ALERT: {}, AVAILABILITY_NOTICE: {}, LEAD_ACK_AND_TEAM_NOTICE: {}, OPS_LEAD_ALERT: {}, LEAD_REVEAL_LINK: {}, LEAD_REVEAL_OTP: {},
 };
+/**
+ * Message class per purpose as OBSERVED at the call sites (parity, no behaviour change; this differs from the design table in two places: `AI_COST_ALERT` is sent as SECURITY and `LEAD_REVEAL_LINK` as
+ * TRANSACTIONAL). A string = fixed, never a request field; an array = the caller may choose among these (the site varies per call). MARKETING appears nowhere: a marketing send is a class F question.
+ */
+export const DIRECT_SEND_PURPOSE_CLASS: Record<SendDirectPurpose | SendSecurePurpose, string | readonly string[]> = {
+  WA_BOOKING_REPLY: 'TRANSACTIONAL', AI_ASSISTANT_REPLY: 'TRANSACTIONAL', AI_COST_ALERT: 'SECURITY', LEAD_ACK_AND_TEAM_NOTICE: 'TRANSACTIONAL', OPS_LEAD_ALERT: 'TRANSACTIONAL',
+  PUSH_PASSPORT_LINK: ['TRANSACTIONAL', 'REMINDER'], AVAILABILITY_NOTICE: ['TRANSACTIONAL', 'REMINDER'], LEAD_REVEAL_LINK: 'TRANSACTIONAL', LEAD_REVEAL_OTP: 'SECURITY',
+};
+/** The confirmation record: the 15 Marketplace sites (14 direct lines plus the notifier) and the purpose each one maps to. A new site or a moved purpose is a reviewed change of this file. */
+export const DIRECT_SEND_SITES: ReadonlyArray<{ purpose: SendDirectPurpose | SendSecurePurpose; site: string }> = [
+  { purpose: 'WA_BOOKING_REPLY', site: 'channels/whatsapp-booking.service.ts:49' }, { purpose: 'PUSH_PASSPORT_LINK', site: 'passport-v3-g4/link-notification.service.ts:61' },
+  { purpose: 'AVAILABILITY_NOTICE', site: 'availability/availability.service.ts:219' },
+  { purpose: 'LEAD_ACK_AND_TEAM_NOTICE', site: 'leads/lead-notifier.ts:40' }, { purpose: 'LEAD_ACK_AND_TEAM_NOTICE', site: 'leads/lead-notifier.ts:48' }, { purpose: 'LEAD_ACK_AND_TEAM_NOTICE', site: 'leads/lead-notifier.ts:70' }, { purpose: 'LEAD_ACK_AND_TEAM_NOTICE', site: 'leads/lead-notifier.ts:91' },
+  { purpose: 'LEAD_REVEAL_LINK', site: 'leads/lead-reveal.service.ts:126' }, { purpose: 'LEAD_REVEAL_OTP', site: 'leads/lead-reveal.service.ts:197' },
+  { purpose: 'AI_COST_ALERT', site: 'ai-gateway/assistant/assistant.cost.service.ts:321' }, { purpose: 'AI_COST_ALERT', site: 'ai-gateway/assistant/assistant.cost.service.ts:336' },
+  { purpose: 'AI_ASSISTANT_REPLY', site: 'ai-gateway/assistant/assistant.orchestrator.ts:336' }, { purpose: 'AI_ASSISTANT_REPLY', site: 'ai-gateway/assistant/assistant.router.ts:45' }, { purpose: 'AI_ASSISTANT_REPLY', site: 'ai-gateway/assistant/assistant.router.ts:90' },
+  { purpose: 'OPS_LEAD_ALERT', site: 'partner-leads/lead-alerts.service.ts:143' },
+];
 
 const bad = (field: string) => new DirectSendInputError(400, DIRECT_SEND_ERROR.BAD_INPUT, `${field} is invalid`);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -107,33 +128,50 @@ function stringMap(v: unknown, f: string, maxKeys: number, maxLen: number): Reco
   for (const k of keys) { if (!DATA_KEY.test(k)) throw bad(f); const x = v[k]; if (typeof x !== 'string' || x.length > maxLen) throw bad(f); out[k] = x; }
   return out;
 }
+const exactKeys = (o: Record<string, unknown>, keys: string[], f: string) => { const k = Object.keys(o); if (k.length !== keys.length || !keys.every((x) => k.includes(x))) throw bad(f); };
+/** The data the owner accepts, per purpose: nothing else crosses (ids and opaque references only, never PHI). */
+function dataOf(kind: DataKind, v: unknown): Record<string, unknown> {
+  if (!isObj(v)) throw bad('data');
+  if (kind === 'push-link') { // buildLockScreenPayload: { i: opaque intent reference, v: 1 } plus the collapse id
+    exactKeys(v, ['i', 'v', 'collapseId'], 'data');
+    if (typeof v.i !== 'string' || !/^li_[A-Za-z0-9_-]{22}$/.test(v.i) || v.v !== 1 || typeof v.collapseId !== 'string' || !/^kx:[0-9a-f]{16}$/.test(v.collapseId)) throw bad('data');
+    return { i: v.i, v: 1, collapseId: v.collapseId };
+  }
+  exactKeys(v, ['buttons'], 'data'); // WhatsApp interactive buttons (max 3); `list` is closed until a call site uses it
+  if (!Array.isArray(v.buttons) || !v.buttons.length || v.buttons.length > 3) throw bad('data');
+  return { buttons: v.buttons.map((b) => { if (!isObj(b)) throw bad('data'); exactKeys(b, ['id', 'title'], 'data'); if (typeof b.id !== 'string' || !b.id.length || b.id.length > 256 || typeof b.title !== 'string' || !b.title.length || b.title.length > 24) throw bad('data'); return { id: b.id, title: b.title }; }) };
+}
 function common(i: Record<string, unknown>, purposes: readonly string[], kinds: readonly string[], channels: readonly string[]): Common {
   const purpose = oneOf(i.purpose, purposes, 'purpose');
   const templateId = i.templateId; if (typeof templateId !== 'string' || !SAFE_ID.test(templateId)) throw bad('templateId');
   const locale = oneOf(i.locale, LOCALES, 'locale');
   const market = i.market; if (typeof market !== 'string' || !/^[A-Z]{2}$/.test(market)) throw bad('market');
   const c: Common = { purpose, templateId, locale, market, ...recipientsOf(i, kinds, channels), variables: i.variables === undefined ? {} : stringMap(i.variables, 'variables', DIRECT_SEND_LIMITS.variablesMax, DIRECT_SEND_LIMITS.variableValueMax) };
-  if (i.body !== undefined) { if (!PURPOSE_RULES[purpose]?.body || typeof i.body !== 'string' || !i.body.length || i.body.length > DIRECT_SEND_LIMITS.bodyMax) throw bad('body'); c.body = i.body; }
+  if (i.body !== undefined) { if (typeof i.body !== 'string' || !i.body.length || i.body.length > DIRECT_SEND_LIMITS.bodyMax) throw bad('body'); c.body = i.body; }
+  if (i.subject !== undefined) { if (typeof i.subject !== 'string' || !i.subject.length || i.subject.length > 200) throw bad('subject'); c.subject = i.subject; }
+  if (i.sub !== undefined) { if (typeof i.sub !== 'string' || !SAFE_ID.test(i.sub)) throw bad('sub'); c.sub = i.sub; }
+  if (i.messageClass !== undefined) { const allowed = DIRECT_SEND_PURPOSE_CLASS[purpose as SendDirectPurpose]; if (typeof allowed === 'string' || typeof i.messageClass !== 'string' || !(allowed as readonly string[]).includes(i.messageClass)) throw bad('messageClass'); c.messageClass = i.messageClass; }
   return c;
 }
 
 /** Validates a `notify.sendDirect` request on BOTH sides of the wire. `issuedAt` is set once by the caller before any enqueue; the per-purpose age bounds the durable retry. */
 export function assertSendDirectInput(input: unknown, now: number = Date.now()): SendDirectInput {
   if (!isObj(input)) throw bad('request');
-  noUnknown(input, ['purpose', 'templateId', 'locale', 'market', 'recipient', 'targets', 'variables', 'body', 'data', 'issuedAt']);
+  noUnknown(input, ['purpose', 'templateId', 'locale', 'market', 'recipient', 'targets', 'variables', 'body', 'subject', 'sub', 'messageClass', 'data', 'issuedAt']);
   const c = common(input, SEND_DIRECT_PURPOSES, DIRECT_KINDS, CHANNELS) as Common & { purpose: SendDirectPurpose };
   const issued = typeof input.issuedAt === 'string' ? Date.parse(input.issuedAt) : NaN;
   if (Number.isNaN(issued) || issued > now + DIRECT_SEND_LIMITS.futureSkewMs) throw bad('issuedAt');
   if (now - issued > DIRECT_SEND_PURPOSE_MAX_AGE_MS[c.purpose]) throw new DirectSendInputError(400, DIRECT_SEND_ERROR.STALE, 'command is older than its purpose allows');
   const out: SendDirectInput = { ...c, issuedAt: input.issuedAt as string };
-  if (input.data !== undefined) { if (!PURPOSE_RULES[c.purpose]?.data) throw bad('data'); out.data = stringMap(input.data, 'data', DIRECT_SEND_LIMITS.dataKeysMax, DIRECT_SEND_LIMITS.dataValueMax); }
+  const kind = PURPOSE_RULES[c.purpose]?.data;
+  if (input.data !== undefined) { if (!kind) throw bad('data'); out.data = dataOf(kind, input.data); }
   return out;
 }
 
 /** Validates a `notify.sendSecure` request. No `issuedAt` (freshness is the signed transport timestamp), no `data`, no device token, no list. */
 export function assertSendSecureInput(input: unknown): SendSecureInput {
   if (!isObj(input)) throw bad('request');
-  noUnknown(input, ['purpose', 'templateId', 'locale', 'market', 'recipient', 'targets', 'variables', 'body']);
+  noUnknown(input, ['purpose', 'templateId', 'locale', 'market', 'recipient', 'targets', 'variables', 'body', 'subject', 'sub']);
   return common(input, SEND_SECURE_PURPOSES, SECURE_KINDS, ['WHATSAPP', 'SMS', 'EMAIL']) as SendSecureInput;
 }
 
