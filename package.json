@@ -43,6 +43,10 @@
       "types": "./dist/entry/share-token.d.ts",
       "default": "./dist/entry/share-token.js"
     },
+    "./audit-outbox": {
+      "types": "./dist/entry/audit-outbox.d.ts",
+      "default": "./dist/entry/audit-outbox.js"
+    },
     "./canonical-json": {
       "types": "./dist/entry/canonical-json.d.ts",
       "default": "./dist/entry/canonical-json.js"

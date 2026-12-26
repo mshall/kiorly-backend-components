@@ -1,6 +1,16 @@
 {
  "_doc": "Package-owned files: edited directly in this repository and never overwritten by tools/extract.mjs (the re-extract keeps the package copy and still lists the path in moved.json so consumers delete their copy). skip: files derived from a consumer's own schema or module tree; they stay in the consumer and are not extracted (the package reads them as JSON, see docs/EXTENDING.md).",
  "files": [
+  "audit-outbox/audit-event.contract.ts",
+  "audit-outbox/audit-row.ts",
+  "audit-outbox/with-audit-outbox.ts",
+  "audit-outbox/audit-owner-apply.ts",
+  "audit-outbox/audit-outbox-public.ts",
+  "audit-outbox/audit-fakes.testutil.ts",
+  "audit-outbox/audit-event.contract.unit.spec.ts",
+  "audit-outbox/audit-row.unit.spec.ts",
+  "audit-outbox/with-audit-outbox.unit.spec.ts",
+  "audit-outbox/audit-owner-apply.unit.spec.ts",
   "patient/consent/consent-port.ts",
   "patient/consent/consent-port.contract.unit.spec.ts",
   "wallet-issuance/vocabulary.ts",
