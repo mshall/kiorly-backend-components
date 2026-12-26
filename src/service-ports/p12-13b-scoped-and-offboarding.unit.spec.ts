@@ -1,6 +1,6 @@
 import { ZoneReads } from '../prisma/zone-reads';
 import { PrismaService } from '../prisma/prisma.service';
-import { createLocalScopedZoneReader } from './platform-model-reader';
+import { createLocalScopedZoneReader, registerLocalPlatformScopedReaders, PlatformScopedLocalReadsAdapter } from './platform-model-reader';
 import { revokeOffboardingRelationships } from './offboarding-relationship-store';
 import { PLATFORM_ZONE_READ_POLICY } from './platform-zone-read-policy';
 import { remoteZoneReader, OwnerPortRemote } from './owner-port-clients';
@@ -83,6 +83,48 @@ describe('P12-13b BC companion: scoped IdentityRelationship zoneRead wiring (red
       const callsBefore = findMany.mock.calls.length;
       await expect(reader.findFirst({ where: { sourceId: 'sub-1' } })).rejects.toMatchObject({ status: 403, code: 'OP_NOT_ALLOWED' });
       expect(findMany.mock.calls.length).toBe(callsBefore);
+    } finally {
+      if (prevServe === undefined) delete process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE; else process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE = prevServe;
+    }
+  });
+
+  it('registerLocalPlatformScopedReaders and PlatformScopedLocalReadsAdapter register local reader ONLY when owner-read-platform is NOT remote (kills guard-removal mutant)', async () => {
+    const fakePrisma = { identityRelationship: { findMany: async () => [{ ...ROW, reason: 'secret-reason' }] } } as unknown as PrismaService;
+    const remoteReads = new ZoneReads();
+    registerLocalPlatformScopedReaders(remoteReads, fakePrisma, { SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE: 'true' });
+    expect(remoteReads.has('IdentityRelationship')).toBe(false);
+
+    const localReads = new ZoneReads();
+    registerLocalPlatformScopedReaders(localReads, fakePrisma, {});
+    expect(localReads.has('IdentityRelationship')).toBe(true);
+    const okLocal: any = await localReads.of('IdentityRelationship').findMany({ where: { sourceId: 'sub-1' } }, { kind: 'ENTITY_SET', ids: ['sub-1'] });
+    expect(okLocal[0].reason).toBeUndefined();
+    await expect(localReads.of('IdentityRelationship').findMany({ where: { sourceId: 'sub-1' } }, { kind: 'ENTITY_SET', ids: ['other'] })).rejects.toMatchObject({ status: 403, code: 'TENANT_SCOPE_MISMATCH' });
+
+    const prevRemote = process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE;
+    try {
+      process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE = 'true';
+      const aRemote = new ZoneReads();
+      new PlatformScopedLocalReadsAdapter(aRemote, fakePrisma).onModuleInit();
+      expect(aRemote.has('IdentityRelationship')).toBe(false);
+      delete process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE;
+      const aLocal = new ZoneReads();
+      new PlatformScopedLocalReadsAdapter(aLocal, fakePrisma).onModuleInit();
+      expect(aLocal.has('IdentityRelationship')).toBe(true);
+    } finally {
+      if (prevRemote === undefined) delete process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE; else process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE = prevRemote;
+    }
+  });
+
+  it('served scoped branch answers typed 503 OWNER_BINDING_UNAVAILABLE when PrismaService binding is missing (moduleRef.get throws)', async () => {
+    const prevServe = process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE;
+    process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE = 'true';
+    try {
+      const registry = new PortRegistry();
+      new OwnerPortHandlers(registry, { get: () => { throw new Error('UnknownElementException'); } } as never, new ZoneReads()).onModuleInit();
+      const transport = { call: async (_def: unknown, _op: string, input: unknown) => (registry.get('owner-read-platform', 'zoneRead') as any)(input) };
+      const reader: any = remoteZoneReader(new OwnerPortRemote(transport as never), 'IdentityRelationship');
+      await expect(reader.findMany({ where: { sourceId: 'sub-1' } }, { kind: 'ENTITY_SET', ids: ['sub-1'] })).rejects.toMatchObject({ status: 503, code: 'OWNER_BINDING_UNAVAILABLE' });
     } finally {
       if (prevServe === undefined) delete process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE; else process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE = prevServe;
     }

@@ -17,7 +17,9 @@ type Delegates = { [K in keyof PrismaService as PrismaService[K] extends { findM
 export type ZoneReader<D extends keyof Delegates> = Pick<Delegates[D], Extract<keyof Delegates[D], ReadOp>>;
 /** Scoped findMany view (AH-C2 P12-13b): the optional scope is checked by the owner policy, never passed to Prisma as a filter. */
 type RelFindMany = PrismaService['identityRelationship']['findMany'];
-export interface ScopedZoneReader { findMany: (args?: Parameters<RelFindMany>[0], scope?: EntitySetScope) => Promise<Awaited<ReturnType<RelFindMany>>>; }
+/** The 14 policy columns (`PLATFORM_ZONE_READ_POLICY.IdentityRelationship.selectFields`): the owner never returns `reason`, `market`, `version` or other unlisted columns, so the type must not promise them. */
+type ScopedRelRow = Pick<Awaited<ReturnType<RelFindMany>>[number], 'id' | 'type' | 'sourceKind' | 'sourceId' | 'targetKind' | 'targetId' | 'branchId' | 'allBranches' | 'permissions' | 'restrictions' | 'status' | 'validFrom' | 'validTo' | 'evidenceRef'>;
+export interface ScopedZoneReader { findMany: (args?: Parameters<RelFindMany>[0], scope?: EntitySetScope) => Promise<ScopedRelRow[]>; }
 
 /** Model name -> read-only view. Add a model here only together with an adapter in its owner's module. */
 export interface ZoneReadCatalogue {

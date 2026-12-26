@@ -52,7 +52,8 @@ export class OwnerPortHandlers implements OnModuleInit {
           if (!isZoneReadOpAllowed(String(model), op)) throw refuse(`${op} is not a read operation of ${String(model)}`);
           if (zone === 'PLATFORM' && PLATFORM_ZONE_READ_POLICY[String(model)]?.scoped) {
             // AH-C2 P12-13b: scoped policy read runs directly on the raw delegate (never through the policy-wrapped local reader, which would sanitise twice)
-            const prisma = this.moduleRef.get<PrismaService>(PrismaService, { strict: false });
+            let prisma: PrismaService | undefined;
+            try { prisma = this.moduleRef.get(PrismaService, { strict: false }); } catch { prisma = undefined; } // Nest throws UnknownElementException when unbound
             if (!prisma) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
             const rows = await runScopedPlatformRead((a) => rawPlatformModelFindMany(prisma, String(model), a), String(model), op, argsOf(i.args), i?.scope);
             return encodeWire(rows);
