@@ -142,7 +142,15 @@
   "service-ports/patient-identity-read-ops.unit.spec.ts",
   "common/ports/direct-send-port.ts",
   "service-ports/direct-send-budget.ts",
-  "service-ports/direct-send-port.contract.unit.spec.ts"
+  "service-ports/direct-send-port.contract.unit.spec.ts",
+  "service-ports/op-remote-and-queue.unit.spec.ts",
+  "service-ports/receive-inbound.contract.unit.spec.ts",
+  "service-ports/direct-send-sites.contract.unit.spec.ts",
+  "service-ports/notify-direct-handlers.ts",
+  "service-ports/notify-direct-handlers.unit.spec.ts",
+  "messaging/hub-logbody.unit.spec.ts",
+  "engagement/notifier-hub-type.unit.spec.ts",
+  "common/rate-limit.limiter-db.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
