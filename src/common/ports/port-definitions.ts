@@ -47,6 +47,20 @@ export const PORT_DEFS = {
       createPayLink: { mutating: true, timeoutMs: 8000 },
     },
   },
+  // AH-C2 Phase B W1 G2 (W771, CommsOwnerPort): a service whose database does not hold Message and NotificationPreference reads the inbox, switches, counts and delivery status, and changes a switch, through the comms owner. Callee SHARED. Reads fail closed (typed 503, never a default); commands need one key per logical call.
+  'comms-owner': {
+    name: 'comms-owner', callee: 'SHARED', description: 'CommsOwnerPort: inbox, channel switches, frequency counts, delivery status and switch changes of the comms owner; subject scoped, fail closed, one-way consent ratchet, never an address or a body',
+    ops: {
+      getPreferences: { mutating: false, timeoutMs: 3000 },
+      listInApp: { mutating: false, timeoutMs: 4000 },
+      countRecent: { mutating: false, timeoutMs: 3000 },
+      marketingSentSince: { mutating: false, timeoutMs: 3000 },
+      messageStatus: { mutating: false, timeoutMs: 3000 },
+      setPreference: { mutating: true, timeoutMs: 8000 },
+      markRead: { mutating: true, timeoutMs: 5000 },
+      requeueFailed: { mutating: true, timeoutMs: 10000 },
+    },
+  },
   notify: {
     name: 'notify', callee: 'SHARED', description: 'NotifyPort: the single communication layer stays the only sender; callers queue a notification request',
     ops: { send: { mutating: true, timeoutMs: 5000, durable: true } },

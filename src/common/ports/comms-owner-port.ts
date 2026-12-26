@@ -1,0 +1,172 @@
+/**
+ * CommsOwnerPort (AH-C2 Phase B wave W1, task G2, W771). The comms owner keeps the `Message` and `NotificationPreference` tables. A service whose OWN database does not hold them (the Marketplace after the
+ * split) reads the inbox, the channel switches, the frequency counts and the delivery status, and changes a channel switch, through this port instead of through its own Prisma client. Sends stay on the
+ * `notify` port. Pure types and rules (no Nest, no Prisma, no imports) so `service-ports` and the implementations in `comms-owner-port` depend on it without a cycle.
+ *
+ * Rules of every call (enforced by `assertCommsOwnerCall`, on BOTH sides of the wire):
+ *  - subject scoped: `sub` is required (a subject id is not an address and carries no PHI); there is no list-all and no cross-subject read;
+ *  - fail closed: an owner that does not answer is a typed 503 `COMMS_OWNER_UNAVAILABLE`; the REMOTE client never answers a default, an empty list, a zero count or "enabled". The caller helper
+ *    `readPreferenceFailClosed` turns that failure into "not enabled, not known", so a send that needs the switch is not sent;
+ *  - one-way consent ratchet: only `source: 'PATIENT'` may send `enabled: true`; `STOP_KEYWORD` and `SYSTEM` may only disable or change quiet hours (no read-before-write, so no race);
+ *  - a state change needs an idempotency key, one per LOGICAL call (never a digest of the values: ON, OFF, ON must be three effects);
+ *  - bounded: windows, template sets, page sizes and the requeue prefix allow-list are closed; nothing else is accepted (unknown fields are dropped by the wire handler).
+ */
+export const COMMS_OWNER_PORT = Symbol('COMMS_OWNER_PORT');
+export const COMMS_OWNER_PORT_NAME = 'comms-owner' as const;
+
+export const COMMS_CHANNELS = ['WHATSAPP', 'PUSH', 'SMS', 'EMAIL'] as const;
+export type CommsChannel = (typeof COMMS_CHANNELS)[number];
+export const COMMS_PREFERENCE_SOURCES = ['PATIENT', 'STOP_KEYWORD', 'SYSTEM'] as const;
+export type CommsPreferenceSource = (typeof COMMS_PREFERENCE_SOURCES)[number];
+/** Closed allow-list of the dedupe-key prefixes `requeueFailed` may touch. Adding a prefix is a reviewed change of this file. */
+export const COMMS_REQUEUE_PREFIXES: readonly string[] = ['LAB_RESULT_RELEASED:'];
+export const COMMS_LIMITS = { inbox: 100, windows: 4, templates: 50, statusPage: 20, maxWindowMs: 31 * 86_400_000 } as const;
+
+export interface PreferenceView { channel: CommsChannel; enabled: boolean; quietStart: number | null; quietEnd: number | null; /** ROW: stored by the person or the system; DEFAULT: no row, the owner's default applies */ source: 'ROW' | 'DEFAULT' }
+export interface PreferencesAnswer { items: PreferenceView[]; asOf: string }
+export interface InboxAnswer { items: Array<Record<string, unknown>>; asOf: string }
+export interface CountAnswer { counts: number[]; asOf: string }
+export interface SentSinceAnswer { sentAt: string[]; asOf: string }
+export interface MessageStatusView { id: string; status: string; channel: string; createdAt: string; sentAt: string | null; /** only the keys `kind`, `ref`, `refType` of the message params, never a body or an address */ noticeParams?: { kind?: string; ref?: string; refType?: string } }
+export interface MessageStatusAnswer { items: MessageStatusView[]; asOf: string }
+
+export interface PreferenceQuery { sub: string; channel?: CommsChannel }
+export interface InboxQuery { sub: string; limit?: number }
+export interface CountQuery { sub: string; windowsMs: number[]; templateIds: string[]; excludeChannel?: 'INAPP'; statuses: Array<'SENT' | 'SCHEDULED'> }
+export interface SentSinceQuery { sub: string; since: string; excludeDedupeKey?: string }
+export type MessageStatusQuery = { sub?: string } & ({ id: string } | { dedupeKey: string } | { dedupeKeyPrefix: string; limit?: number });
+export interface SetPreferenceCommand { sub: string; channel: CommsChannel; enabled?: boolean; quietStart?: number | null; quietEnd?: number | null; source: CommsPreferenceSource; idempotencyKey: string }
+export interface MarkReadCommand { sub: string; id: string; idempotencyKey: string }
+export interface RequeueFailedCommand { dedupeKeyPrefix: string; idempotencyKey: string }
+export interface RequeueFailedView { retried: number; delivered: number }
+
+/** The one interface. LOCAL: in this process, on the database that owns the tables. REMOTE: a signed call to the comms owner service. */
+export interface CommsOwnerPort {
+  readonly mode: 'LOCAL' | 'REMOTE';
+  getPreferences(q: PreferenceQuery): Promise<PreferencesAnswer>;
+  listInApp(q: InboxQuery): Promise<InboxAnswer>;
+  countRecent(q: CountQuery): Promise<CountAnswer>;
+  marketingSentSince(q: SentSinceQuery): Promise<SentSinceAnswer>;
+  messageStatus(q: MessageStatusQuery): Promise<MessageStatusAnswer>;
+  setPreference(c: SetPreferenceCommand): Promise<PreferenceView>;
+  markRead(c: MarkReadCommand): Promise<{ ok: true }>;
+  requeueFailed(c: RequeueFailedCommand): Promise<RequeueFailedView>;
+}
+
+/** Operations of the port: which are state-changing (an idempotency key is required on the wire). */
+export const COMMS_OWNER_OPS = { getPreferences: false, listInApp: false, countRecent: false, marketingSentSince: false, messageStatus: false, setPreference: true, markRead: true, requeueFailed: true } as const;
+export type CommsOwnerOp = keyof typeof COMMS_OWNER_OPS;
+
+export type CommsOwnerPortMode = 'LOCAL' | 'REMOTE';
+/** `COMMS_OWNER_PORT_REMOTE`: unset or false = LOCAL (today's behaviour, the default); true = REMOTE. Anything else is a start-up error (a typo must never silently keep or drop the routing). */
+export function commsOwnerPortMode(env: Record<string, string | undefined> = process.env): CommsOwnerPortMode {
+  const v = (env.COMMS_OWNER_PORT_REMOTE ?? '').trim().toLowerCase();
+  if (!v || v === 'false') return 'LOCAL';
+  if (v === 'true') return 'REMOTE';
+  throw new Error(`COMMS_OWNER_PORT_REMOTE must be true or false (got "${v}")`);
+}
+
+/** A typed failure of the port. `retrySameKey` is true when the outcome is UNKNOWN (timeout, network, 5xx): the caller retries with the SAME key. */
+export class CommsOwnerPortError extends Error {
+  constructor(public readonly status: number, public readonly code: string, message?: string, public readonly retrySameKey = false, public readonly extra?: Record<string, unknown>) { super(message ?? code); }
+}
+export const COMMS_OWNER_ERROR = { BAD_INPUT: 'COMMS_OWNER_BAD_INPUT', UNAVAILABLE: 'COMMS_OWNER_UNAVAILABLE', RATCHET: 'COMMS_OWNER_RATCHET', NOT_LOCAL: 'COMMS_OWNER_NOT_LOCAL' } as const;
+
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9:_.\-@]{0,119}$/;
+const bad = (m: string) => new CommsOwnerPortError(400, COMMS_OWNER_ERROR.BAD_INPUT, m);
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const safeId = (c: Record<string, unknown>, f: string, optional = false): string | undefined => {
+  const v = c[f];
+  if (v === undefined || v === null) { if (optional) return undefined; throw bad(`${f} is required`); }
+  if (typeof v !== 'string' || !SAFE_ID.test(v)) throw bad(`${f} is malformed`);
+  return v;
+};
+const oneOf = (c: Record<string, unknown>, f: string, allowed: readonly string[], optional = false) => {
+  const v = c[f];
+  if (v === undefined && optional) return;
+  if (typeof v !== 'string' || !allowed.includes(v)) throw bad(`${f} must be one of ${allowed.join(', ')}`);
+};
+const hour = (c: Record<string, unknown>, f: string) => { const v = c[f]; if (v === undefined || v === null) return; if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 23) throw bad(`${f} must be an hour 0 to 23 or null`); };
+const iso = (c: Record<string, unknown>, f: string) => { const v = c[f]; if (typeof v !== 'string' || Number.isNaN(Date.parse(v))) throw bad(`${f} must be an ISO date-time`); };
+
+/** Validates a call BEFORE any state is touched (caller side and owner side both run it). Throws a CommsOwnerPortError (400). Returns the same object so it composes. */
+export function assertCommsOwnerCall<T extends object>(op: CommsOwnerOp, input: T): T {
+  if (!isObj(input)) throw bad('the call must be an object');
+  const c = input as Record<string, unknown>;
+  if (COMMS_OWNER_OPS[op]) { const k = c.idempotencyKey; if (typeof k !== 'string' || k.length < 8 || k.length > 120 || !SAFE_ID.test(k)) throw bad('idempotencyKey (8 to 120 safe characters) is required'); }
+  switch (op) {
+    case 'getPreferences': safeId(c, 'sub'); oneOf(c, 'channel', COMMS_CHANNELS, true); break;
+    case 'listInApp': {
+      safeId(c, 'sub');
+      if (c.limit !== undefined && (typeof c.limit !== 'number' || !Number.isInteger(c.limit) || c.limit < 1 || c.limit > COMMS_LIMITS.inbox)) throw bad(`limit must be an integer 1 to ${COMMS_LIMITS.inbox}`);
+      break;
+    }
+    case 'countRecent': {
+      safeId(c, 'sub');
+      const w = c.windowsMs;
+      if (!Array.isArray(w) || w.length < 1 || w.length > COMMS_LIMITS.windows || w.some((x) => typeof x !== 'number' || !Number.isInteger(x) || x < 1 || x > COMMS_LIMITS.maxWindowMs)) throw bad(`windowsMs must be 1 to ${COMMS_LIMITS.windows} integers of 1 to ${COMMS_LIMITS.maxWindowMs} ms`);
+      const t = c.templateIds;
+      if (!Array.isArray(t) || t.length < 1 || t.length > COMMS_LIMITS.templates || t.some((x) => typeof x !== 'string' || !SAFE_ID.test(x))) throw bad(`templateIds must be 1 to ${COMMS_LIMITS.templates} safe ids`);
+      oneOf(c, 'excludeChannel', ['INAPP'], true);
+      const s = c.statuses;
+      if (!Array.isArray(s) || s.length < 1 || s.length > 2 || s.some((x) => x !== 'SENT' && x !== 'SCHEDULED')) throw bad('statuses must be SENT and or SCHEDULED');
+      break;
+    }
+    case 'marketingSentSince': { safeId(c, 'sub'); iso(c, 'since'); if (c.excludeDedupeKey !== undefined && c.excludeDedupeKey !== null && (typeof c.excludeDedupeKey !== 'string' || c.excludeDedupeKey.length > 190)) throw bad('excludeDedupeKey is malformed'); break; }
+    case 'messageStatus': {
+      safeId(c, 'sub', true);
+      const forms = ['id', 'dedupeKey', 'dedupeKeyPrefix'].filter((f) => c[f] !== undefined);
+      if (forms.length !== 1) throw bad('exactly one of id, dedupeKey and dedupeKeyPrefix is required');
+      if (c.id !== undefined) { safeId(c, 'id'); if (c.sub === undefined) throw bad('sub is required with id'); }
+      if (c.dedupeKey !== undefined && (typeof c.dedupeKey !== 'string' || !c.dedupeKey || c.dedupeKey.length > 190)) throw bad('dedupeKey is malformed');
+      if (c.dedupeKeyPrefix !== undefined) {
+        if (typeof c.dedupeKeyPrefix !== 'string' || c.dedupeKeyPrefix.length > 190 || !COMMS_REQUEUE_PREFIXES.some((p) => (c.dedupeKeyPrefix as string).startsWith(p))) throw bad('dedupeKeyPrefix is not on the allow-list');
+        if (c.limit !== undefined && (typeof c.limit !== 'number' || !Number.isInteger(c.limit) || c.limit < 1 || c.limit > COMMS_LIMITS.statusPage)) throw bad(`limit must be an integer 1 to ${COMMS_LIMITS.statusPage}`);
+      }
+      break;
+    }
+    case 'setPreference': {
+      safeId(c, 'sub'); oneOf(c, 'channel', COMMS_CHANNELS); oneOf(c, 'source', COMMS_PREFERENCE_SOURCES);
+      if (c.enabled !== undefined && typeof c.enabled !== 'boolean') throw bad('enabled must be a boolean');
+      if (c.enabled === undefined && c.quietStart === undefined && c.quietEnd === undefined) throw bad('nothing to change');
+      hour(c, 'quietStart'); hour(c, 'quietEnd');
+      if (c.enabled === true && c.source !== 'PATIENT') throw new CommsOwnerPortError(403, COMMS_OWNER_ERROR.RATCHET, 'only the person can turn a channel on');
+      break;
+    }
+    case 'markRead': safeId(c, 'sub'); safeId(c, 'id'); break;
+    case 'requeueFailed': {
+      const p = c.dedupeKeyPrefix;
+      if (typeof p !== 'string' || p.length > 190 || !COMMS_REQUEUE_PREFIXES.some((x) => p.startsWith(x))) throw bad('dedupeKeyPrefix is not on the allow-list');
+      break;
+    }
+  }
+  return input;
+}
+
+/**
+ * Caller helper for a send that needs the channel switch. Any failure of the owner (not only a CommsOwnerPortError) means the switch is UNKNOWN: the answer is `{ enabled: false, known: false }`
+ * and the caller does not send. A row-less answer from the owner is `known: true` with the owner's default; only the owner may say that.
+ */
+export async function readPreferenceFailClosed(port: Pick<CommsOwnerPort, 'getPreferences'>, q: { sub: string; channel: CommsChannel }): Promise<{ enabled: boolean; known: boolean; quietStart: number | null; quietEnd: number | null }> {
+  try {
+    const a = await port.getPreferences(q);
+    const p = a?.items?.find((i) => i.channel === q.channel);
+    if (!p || typeof p.enabled !== 'boolean') return { enabled: false, known: false, quietStart: null, quietEnd: null };
+    return { enabled: p.enabled, known: true, quietStart: p.quietStart ?? null, quietEnd: p.quietEnd ?? null };
+  } catch { return { enabled: false, known: false, quietStart: null, quietEnd: null }; }
+}
+
+/** Counts for a frequency cap, or `null` when the owner did not answer: the cap is then UNKNOWN and the caller defers (a zero is never invented). */
+export async function countRecentFailClosed(port: Pick<CommsOwnerPort, 'countRecent'>, q: CountQuery): Promise<number[] | null> {
+  try {
+    const a = await port.countRecent(q);
+    return Array.isArray(a?.counts) && a.counts.length === q.windowsMs.length && a.counts.every((n) => Number.isInteger(n) && n >= 0) ? a.counts : null;
+  } catch { return null; }
+}
+
+/** Keys for the commands: one per LOGICAL call (the random nonce comes first, so the 120 character cut never drops it), a transport retry reuses the same key. The owner methods are upserts, so a second logical call converges. */
+export const commsOwnerKey = {
+  setPreference: (sub: string, channel: string, nonce: string) => `comms-pref:${nonce}:${sub}:${channel}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
+  markRead: (sub: string, id: string, nonce: string) => `comms-read:${nonce}:${sub}:${id}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
+  requeueFailed: (prefix: string, nonce: string) => `comms-requeue:${nonce}:${prefix}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
+} as const;

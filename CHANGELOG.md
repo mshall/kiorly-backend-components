@@ -2,6 +2,16 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.38.1 (patch-level slot, additive new entry; CommsOwnerPort, the comms read and preference port for a service whose database does not hold Message and NotificationPreference, AH-C2 Phase B W1 task G2, W771)
+
+- New `@kiorly/platform/comms-owner-port` (`src/comms-owner-port/**`, types and rules in `src/common/ports/comms-owner-port.ts`, `docs/COMMS_OWNER_PORT.md`): `CommsOwnerPort` with reads `getPreferences`, `listInApp`, `countRecent`, `marketingSentSince`, `messageStatus` and commands `setPreference`, `markRead`, `requeueFailed`. Subject scoped, bounded, no address or message body on the wire.
+- Fail closed: REMOTE answers `503 COMMS_OWNER_UNAVAILABLE` on any failure, never a default; caller helpers `readPreferenceFailClosed` and `countRecentFailClosed`. One-way consent ratchet: only `source: 'PATIENT'` may send `enabled: true` (`403 COMMS_OWNER_RATCHET`). Command keys are per logical call (`commsOwnerKey`).
+- `LocalCommsOwnerPort` wraps the owner's `EngagementService` (structural interface, no logic copied) plus `PrismaCommsOwnerStore` (the three queries moved from the Marketplace call sites); `RemoteCommsOwnerPort` over `HttpPortTransport`; `CommsOwnerPortHandlers` on the owner's `PortRegistry`; `CommsOwnerPortModule` (`COMMS_OWNER_PORT_REMOTE`, default LOCAL; REMOTE without URL and secret refuses to boot).
+- New service port `comms-owner` (`PORT_DEFS`, callee SHARED); served only where `SEPARATION_PORT_COMMS_OWNER_SERVE=true`. `PortName` gains `'comms-owner'` (additive).
+- Nothing is routed and no consumer changes: LOCAL is the default, no schema, no migration, no flag. The route step, the Marketplace swap and the owner wiring are separate tasks (see the doc).
+- Tests (FIXTURE_TESTED): `src/comms-owner-port/comms-owner-port.contract.unit.spec.ts` (40: one contract run against the LOCAL port and against the REMOTE client over the real `PortServerController`; fail-closed matrix over all 8 operations; ratchet; idempotent replay incl. a lost answer; count parity with the old query; data minimisation; module boot rules). Mutation run: 10 mutants, 9 killed, 1 equivalent (a redundant second subject filter; both removed is killed).
+- Version slot: merge order set by the coordinator (PR 187 took 0.37.2, PR 186 is 0.38.0); re-bump on merge. Not merged, deployed or registered by this entry.
+
 ## 0.37.2 (patch; two fail-closed hardening fixes in `decideConsentFailClosed`, reviewer W739 nits N1 and N2 on 0.37.0, W750)
 
 - N1, `opts` is read inside the guard: a throwing `timeoutMs` getter, a Proxy whose `get` throws and a revoked Proxy as the options argument made `decideConsentFailClosed` reject, against its "never throws" contract. Now each is a deny `INVALID_INPUT` with code `CONSENT_INPUT_INVALID` (an unusable call is not retried with a default), and the port is not called. `null`, `undefined` and ordinary options behave as before.
