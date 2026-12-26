@@ -143,6 +143,20 @@ describe('PLATFORM owner zone: owner side handler', () => {
     await expect(call(registry, {})).rejects.toBeDefined();
     expect(seen).toHaveLength(1);
   });
+  /**
+   * KNOWN GAP (reviewer W787 finding F1, condition C1): the owner handler forwards `args` VERBATIM to the local reader. This test PINS that
+   * behaviour so P12-10 has a regression anchor. When P12-10 adds a select allow-list, no include, a take cap, a where allow-list, owner-verified
+   * tenant scoping and a non-empty allowedCallers, this test MUST be changed to assert the narrowing. Until then the serve flag
+   * SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE MUST stay OFF in every environment.
+   */
+  it('KNOWN GAP (P12-10): args reach the local reader unchanged (include, select, unbounded take, arbitrary where); serve flag must stay OFF until narrowed', async () => {
+    const seen: unknown[] = [];
+    const registry = build(true, { PatientProfile: { findMany: async (a: unknown) => { seen.push(a); return []; } } });
+    const args = { include: { anything: true }, select: { anyScalar: true }, take: 100000000, where: { arbitrary: { contains: 'x' } } };
+    await call(registry, { model: 'PatientProfile', op: 'findMany', args });
+    expect(seen).toEqual([args]);
+    expect(isPortServed('owner-read-platform' as PortName, {})).toBe(false); // the default stays OFF
+  });
   it('fails closed with a typed 503 (never an empty answer) when the owner has no local reader', async () => {
     const registry = build(true);
     await expect(call(registry, { model: 'PatientProfile', op: 'findMany', args: undefined })).rejects.toMatchObject({ status: 503, code: 'ZONE_READ_UNAVAILABLE' });

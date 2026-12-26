@@ -3,7 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { Public } from '../common/auth';
 import { hasInternalHealthAccess } from '../common/internal-access';
 import { ModulesContainer } from '@nestjs/core';
-import { roleOfContainer, selectRoots, ServiceRouteGuard, type ServiceRole } from './service-profile';
+import { exclusionsOfContainer, roleOfContainer, selectRoots, ServiceRouteGuard, type ServiceRole } from './service-profile';
 
 /**
  * GET /api/v1/health/service: what this process is (role, zone modules loaded, dependency-only foreign modules) and the state of the PEER service.
@@ -18,10 +18,12 @@ export class ServiceHealthController {
     const role: ServiceRole = roleOfContainer(this.container);
     const base = { status: 'ok', service: role, independentReadiness: true };
     if (!hasInternalHealthAccess(req)) return base;
-    const sel = selectRoots(role);
+    const exclusions = exclusionsOfContainer(this.container);
+    const sel = selectRoots(role, undefined, undefined, exclusions);
     return {
       ...base,
       zoneModules: sel.own, sharedModules: sel.shared, dependencyOnlyRoots: sel.dependencyRoots.length, excludedRoots: sel.otherZone.length,
+      ...(exclusions.length ? { unmountedRoots: exclusions.map((e) => ({ module: e.module, servedBy: e.servedBy })) } : {}), // present only when a service opted in, so the default body is unchanged
       note: 'ready/live depend on this service database only; the peer service is never consulted',
       peer: role === 'marketplace' ? 'provider' : role === 'provider' ? 'marketplace' : null,
     };
