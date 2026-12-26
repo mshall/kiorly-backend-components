@@ -22,7 +22,7 @@ describe('P3-3', () => {
     expect(t.hub.send).toHaveBeenCalledTimes(2);
   });
   it('terminal failures, suppression and a dead token stay final answers', async () => {
-    for (const r of [{ ok: false, id: 'l', retryable: false, error: 'BAD' }, { ok: false, id: 'l', retryable: false, error: 'ADDRESS_SUPPRESSED' }, { ok: false, id: 'l', retryable: false, invalidToken: true, error: 'INVALID_TOKEN' }]) {
+    for (const r of [{ ok: false, id: 'l', retryable: false, error: 'BAD' }, { ok: false, id: 'l', retryable: false, error: 'ADDRESS_SUPPRESSED' }, { ok: false, id: 'l', retryable: false, invalidToken: true, error: 'INVALID_TOKEN' }, { ok: false, id: 'l', retryable: true, invalidToken: true, error: 'INVALID_TOKEN' }]) {
       const t = mk([r]);
       const a1 = await t.call(); const a2 = await t.call();
       expect(a2.replayed).toBe(true); expect(a1.body).toMatchObject({ outcome: expect.stringMatching(/FAILED|SUPPRESSED/) });
