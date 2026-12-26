@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.37.1 (patch, additive data; the `kiorly` snapshot carries the other-product keys the Marketplace reads, W688)
+
+- Re-versioned from 0.36.1 after PR 183 took 0.37.0 (coordinator decision, W747).
+- New `SNAPSHOT_EXTRA_KEYS` (`flag-catalogue.ts`): `{ kiorly: [clinic.kiorly_listing, clinic.record_share_patient_app, nurse.care_plans, dental.marketplace, dental.patient_app] }`, added to the `kiorly` product snapshot by `FlagsService.snapshot` (with their dependencies). Found by the key audit of the Marketplace wiring: these keys are read there (the last two by `GET flags/effective`) but belong to other products, so the snapshot consumer answered the code default: an owner OFF on the two ordinary keys was invisible, a recorded gate on the three locked keys never opened them (strict, never permissive).
+- No definition changes its product, default, class or gate; no other product's snapshot changes (tested for all 6 other products); the catalogue disagreement on `clinic.migration_hub_v1`, `account.passkeys`, `kiorly.provider_applicant_portal`, `kiorly.onboarding_document_intelligence` is untouched (catalogue owner). The `kiorly` snapshot grows by the 5 keys and their dependencies; consumers read it as before. Test: `snapshot-extra-keys.unit.spec.ts` (FIXTURE_TESTED), including a hard-coded assertion of the five keys (removing any one from the constant fails it; reviewer W735). Not deployed.
+
 ## 0.37.0 (minor, additive; consent read port contract, AH-C2 criterion 10 task T3, W703; re-versioned from 0.36.0 after PR 184 took it, W734)
 
 - New leaf module `src/patient/consent/consent-port.ts` (deep import `@kiorly/platform/patient/consent/consent-port`; no barrel or entry change, no Prisma, no Nest module): the typed contract of the one read a service that does not own the consent tables makes, "effective consent of `(sub, purpose)`".
