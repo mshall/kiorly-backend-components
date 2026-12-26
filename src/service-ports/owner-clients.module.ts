@@ -16,7 +16,7 @@ import type { PortName } from './port-contract';
 
 const TOKENS = { PROVIDER: { reads: PROVIDER_OWNED_READS, access: PROVIDER_OWNED_ACCESS }, MARKETPLACE: { reads: MARKETPLACE_OWNED_READS, access: MARKETPLACE_OWNED_ACCESS } } as const;
 const OWNER_CLIENTS_ENV = Symbol('OWNER_CLIENTS_ENV');
-const ZONES: OwnerZone[] = ['PROVIDER', 'MARKETPLACE'];
+const ZONES: Array<Exclude<OwnerZone, 'PLATFORM'>> = ['PROVIDER', 'MARKETPLACE']; // PLATFORM has no owned tokens (read-only ZoneReads zone)
 
 /**
  * Stage 4 client bindings (default OFF: the service entry points add this module only when a port is remote). Where an owner zone is another service, this
@@ -65,6 +65,7 @@ export class OwnerClientsModule implements OnModuleInit {
     const cache = new Map<string, unknown>();
     this.zoneReads.useRemote((model: ZoneReadModel) => {
       const owner = ZONE_READ_OWNER[model];
+      if (!owner) return undefined; // an unknown model has no owner: ZoneReads.of answers the typed 503, never an empty read
       if (!isPortRemote(`owner-read-${zoneSlug(owner)}` as PortName, this.env)) return undefined;
       let r = cache.get(model); if (!r) cache.set(model, (r = remoteZoneReader(this.remote!, model)));
       return r;

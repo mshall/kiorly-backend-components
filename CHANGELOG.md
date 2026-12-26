@@ -2,6 +2,15 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.39.0 (minor, additive; AH-C2 P12-09 W776: PLATFORM owner zone for ZoneReads, read only, default OFF)
+
+- `OwnerZone` gains `PLATFORM`; `ZONE_READ_OWNER.PatientProfile` is `PLATFORM` and `ZoneReadCatalogue` gains `PatientProfile` so `ZoneReads.of('PatientProfile')` can be served remotely. `OWNED_DELEGATES.PLATFORM` is `[]` and `ACCESS_OPS.PLATFORM` is `{}` (no owned tables, no access ops).
+- New per-model read allow-list `PLATFORM_ZONE_READ_ALLOW` (`PatientProfile`: `findUnique`, `findFirst`, `findMany`, `count`) and `isZoneReadOpAllowed(model, op)`: never a wildcard, own keys only, a PLATFORM model without an entry allows nothing. PROVIDER and MARKETPLACE models keep the whole read set, unchanged.
+- New port `owner-read-platform` (op `zoneRead`, callee `SHARED`); flags `SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE` and `_SERVE`, default OFF. No write and no handle port for PLATFORM. The owner handler registers `zoneRead` only for it.
+- Fail closed: a refused op is a 403 `OP_NOT_ALLOWED` (client side before any wire call, owner side again); a model with no owner makes `ZoneReads.of` answer the typed 503 `ZONE_READ_UNAVAILABLE` (the resolver used to throw a `TypeError`); an owner without a local reader answers 503, never an empty read.
+- Consumers need no code change. The owner adapter that registers a `PatientProfile` reader and the field subset are P12-10, the Marketplace wiring is P12-11.
+- Tests (FIXTURE_TESTED): `src/service-ports/platform-zone-read.unit.spec.ts`. Not merged, deployed or registered by this entry. Version is provisional: PR 185 (0.37.1) and PR 186 (0.38.0) merge first; re-version on merge if the order differs.
+
 ## 0.37.2 (patch; two fail-closed hardening fixes in `decideConsentFailClosed`, reviewer W739 nits N1 and N2 on 0.37.0, W750)
 
 - N1, `opts` is read inside the guard: a throwing `timeoutMs` getter, a Proxy whose `get` throws and a revoked Proxy as the options argument made `decideConsentFailClosed` reject, against its "never throws" contract. Now each is a deny `INVALID_INPUT` with code `CONSENT_INPUT_INVALID` (an unusable call is not retried with a default), and the port is not called. `null`, `undefined` and ordinary options behave as before.

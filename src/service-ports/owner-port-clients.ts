@@ -6,7 +6,7 @@ import type { ZoneReadCatalogue, ZoneReadModel } from '../prisma/zone-reads';
 import { HttpPortTransport } from './http-port-transport';
 import { PortError, PortUnavailableError, type PortName } from './port-contract';
 import { PORT_DEFS } from './port-definitions';
-import { ACCESS_OPS, OWNED_DELEGATES, SERVICE_HANDLE_EXPOSURE, ZONE_READ_OPS, ZONE_READ_OWNER, isReadOp, zoneSlug, type OwnerZone } from './owner-port-catalogue';
+import { ACCESS_OPS, OWNED_DELEGATES, SERVICE_HANDLE_EXPOSURE, ZONE_READ_OPS, ZONE_READ_OWNER, isReadOp, isZoneReadOpAllowed, zoneSlug, type OwnerZone } from './owner-port-catalogue';
 import { ownerAccessScope, type OwnerAccessScope } from './owner-access-flow';
 import type { OwnerAccessCompensationRunner, OwnerAccessCompensationStep } from './owner-access-outbox';
 import { decodeWire, encodeWire } from './port-wire-codec';
@@ -49,7 +49,12 @@ const handlePort = (z: OwnerZone) => `service-handle-${zoneSlug(z)}` as PortName
 export function remoteZoneReader<K extends ZoneReadModel>(remote: OwnerPortRemote, model: K): ZoneReadCatalogue[K] {
   const zone = ZONE_READ_OWNER[model];
   const out: Record<string, unknown> = {};
-  for (const op of ZONE_READ_OPS) out[op] = (args?: unknown) => remote.call(readPort(zone), 'zoneRead', { model, op, args: encodeWire(args) });
+  for (const op of ZONE_READ_OPS) {
+    // AH-C2 P12-09: an operation outside the model's allow-list is refused HERE (403, no wire call); for a PROVIDER/MARKETPLACE model every op stays allowed, exactly as before
+    out[op] = isZoneReadOpAllowed(model, op)
+      ? (args?: unknown) => remote.call(readPort(zone), 'zoneRead', { model, op, args: encodeWire(args) })
+      : () => Promise.reject(new ApiError(403, 'OP_NOT_ALLOWED', `${model}.${op} is not a remote read operation`, { port: readPort(zone) }));
+  }
   return out as ZoneReadCatalogue[K];
 }
 
