@@ -9,7 +9,7 @@ import { isPortServed } from './port-config';
 import { PortRegistry } from './port-registry';
 import { ACCESS_OPS, OWNED_DELEGATES, OWNER_TOKEN_PORTS, SERVICE_HANDLE_EXPOSURE, ZONE_READ_OWNER, isReadOp, isZoneReadOpAllowed, zoneSlug, type OwnerTokenPortSpec, type OwnerZone } from './owner-port-catalogue';
 import { decodeWire, encodeWire } from './port-wire-codec';
-import { projectPlatformRow, sanitizePlatformZoneRead } from '../common/ports/platform-zone-read-policy';
+import { projectPlatformRow, sanitizePlatformZoneRead } from './platform-zone-read-policy';
 
 const TOKENS = { PROVIDER: { reads: PROVIDER_OWNED_READS, access: PROVIDER_OWNED_ACCESS }, MARKETPLACE: { reads: MARKETPLACE_OWNED_READS, access: MARKETPLACE_OWNED_ACCESS } } as const;
 const str = (v: unknown, f: string) => { if (typeof v !== 'string' || !v) throw new PortError(400, 'INVALID_INPUT', `${f} is required`); return v; };

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
-import { PLATFORM_ZONE_READ_POLICY, projectPlatformRow, sanitizePlatformZoneRead } from '../common/ports/platform-zone-read-policy';
+import { PLATFORM_ZONE_READ_POLICY, projectPlatformRow, sanitizePlatformZoneRead } from './platform-zone-read-policy';
 import { PORT_DEFS } from '../common/ports/port-definitions';
 import { ZONE_READ_OWNER } from './owner-port-catalogue';
 import { OwnerPortHandlers } from './owner-port-handlers';

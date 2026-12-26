@@ -9,7 +9,7 @@
  * national id ciphertext and hash, counters, ids, timestamps) is NOT in the subset: it needs its own class F decision and is refused here, in `select`
  * and in `where` (a `where` on a column that is not returned would be an existence oracle for it).
  */
-import { PortError } from '../../service-ports/service-ports-public';
+import { PortError } from './port-contract';
 
 export type PlatformReadOp = 'findUnique' | 'findFirst' | 'findMany' | 'count';
 

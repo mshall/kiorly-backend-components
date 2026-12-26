@@ -133,7 +133,7 @@
   "pay/pay-counsel-boot.unit.spec.ts",
   "commissions/counsel-snapshot-builder.ts",
   "commissions/counsel-snapshot-builder.unit.spec.ts",
-  "common/ports/platform-zone-read-policy.ts",
+  "service-ports/platform-zone-read-policy.ts",
   "service-ports/patient-identity-read-ops.unit.spec.ts"
  ],
  "skip": [
