@@ -175,6 +175,39 @@ function contract(impl: Impl): Check[] {
       const d = await impl.decideConsentFailClosed(ok, flip);
       assert.equal(d.allowed, false); assert.equal(d.reason, 'INVALID_INPUT');
     }],
+    ['fail closed: options with a throwing getter, a throwing Proxy or a revoked Proxy deny INVALID_INPUT and never reject, the port is not called (W739 N1)', async () => {
+      let calls = 0;
+      const ok: ConsentReadPort = { effectiveConsent: async () => { calls += 1; return { known: true, granted: true, version: 'v1', asOf: new Date(0).toISOString() }; } };
+      const getter = { get timeoutMs(): number { throw new Error(CANARY); } };
+      const proxy = new Proxy({}, { get: () => { throw new Error(CANARY); } });
+      const rev = Proxy.revocable({}, {}); rev.revoke();
+      for (const bad of [getter, proxy, rev.proxy]) {
+        const d = await impl.decideConsentFailClosed(ok, input(), bad as unknown as { timeoutMs?: number });
+        assert.equal(d.allowed, false); assert.equal(d.reason, 'INVALID_INPUT'); assert.equal(d.code, CONSENT_ERROR_CODES.INPUT_INVALID);
+        assert.doesNotMatch(JSON.stringify(d), /PHI_CANARY/);
+      }
+      assert.equal(calls, 0);
+      const fine = await impl.decideConsentFailClosed(ok, input(), { timeoutMs: 1000 });
+      assert.equal(fine.allowed, true); assert.equal(calls, 1); // ordinary options are unaffected
+    }],
+    ['fail closed: an answer whose getters flip after the first read cannot change the decision, each field is read once (W739 N2)', async () => {
+      const flipping = (first: unknown, later: unknown) => { let n = 0; return { get: () => (n++ === 0 ? first : later) }; };
+      const asOf = new Date(0).toISOString();
+      const mk = (known: { get: () => unknown }, granted: { get: () => unknown }, version: { get: () => unknown }): ConsentReadPort => ({
+        effectiveConsent: async () => Object.defineProperties({}, { known: { ...known, enumerable: true }, granted: { ...granted, enumerable: true }, version: { ...version, enumerable: true }, asOf: { value: asOf, enumerable: true } }) as EffectiveConsentAnswer,
+      });
+      const steady = (v: unknown) => ({ get: () => v });
+      const a = await impl.decideConsentFailClosed(mk(steady(true), flipping(false, true), steady('v1')), input()); // granted: false, then true
+      assert.equal(a.allowed, false); assert.equal(a.reason, 'NO_GRANT');
+      const b = await impl.decideConsentFailClosed(mk(flipping(false, true), steady(false), steady(null)), input()); // known: false, then true
+      assert.equal(b.allowed, false); assert.equal(b.reason, 'UNKNOWN_SUBJECT');
+      const c = await impl.decideConsentFailClosed(mk(steady(true), steady(true), flipping('v1', 'v2-unvalidated')), input()); // the version in the decision is the validated one
+      assert.equal(c.allowed, true); assert.equal(c.version, 'v1');
+      const thrower = { effectiveConsent: async () => new Proxy({}, { ownKeys: () => { throw new Error(CANARY); } }) as unknown as EffectiveConsentAnswer } as ConsentReadPort;
+      const d = await impl.decideConsentFailClosed(thrower, input());
+      assert.equal(d.allowed, false); assert.equal(d.reason, 'MALFORMED_ANSWER');
+      assert.throws(() => parseEffectiveConsentAnswer(new Proxy({}, { ownKeys: () => { throw new Error(CANARY); } })), (e: unknown) => e instanceof ConsentPortError && e.consentCode === CONSENT_ERROR_CODES.ANSWER_MALFORMED);
+    }],
     ['allow only on a known, granted answer; the decision carries the version and nothing else of the row', async () => {
       const grantedSub = fx.stated.find((c) => c.expect.granted)!;
       const d = await impl.decideConsentFailClosed(port(), { sub: grantedSub.sub, purpose: grantedSub.purpose });
@@ -229,15 +262,23 @@ const MUTANTS: [string, Impl][] = [
   ['answer leaks a field outside the contract (row id)', { ...REAL, createConsentReadPort: portFactory({ leakField: true }) }],
   ['error message echoes the subject', { ...REAL, createConsentReadPort: portFactory({ echoSubInError: true }) }],
   ['timeout answers allowed', { ...REAL, decideConsentFailClosed: async (port, input, opts) => { const r = await Promise.race([port.effectiveConsent(input).then(() => null, () => null), new Promise<'t'>((res) => setTimeout(() => res('t'), opts?.timeoutMs ?? 10))]); return r === 't' ? { allowed: true, reason: 'GRANTED', version: null, code: null } : REAL.decideConsentFailClosed(port, input, opts); } }],
+  ['options read outside the guard (throwing getter or revoked Proxy rejects)', { ...REAL, decideConsentFailClosed: async (port, input, opts) => { const read = opts?.timeoutMs; return REAL.decideConsentFailClosed(port, input, read === undefined ? {} : { timeoutMs: read }); } }],
+  ['answer re-read after validation (flipping getter allows)', {
+    ...REAL,
+    decideConsentFailClosed: async (port, input, opts) => {
+      const d = await REAL.decideConsentFailClosed({ effectiveConsent: async (i) => { const raw = (await port.effectiveConsent(i)) as unknown as EffectiveConsentAnswer; parseEffectiveConsentAnswer(raw); return { known: raw.known, granted: raw.granted, version: raw.version, asOf: raw.asOf }; } }, input, opts);
+      return d;
+    },
+  }],
 ];
 
 describe('consent port contract (real implementation)', () => {
   for (const [name, fn] of contract(REAL)) it(name, async () => { await fn(); });
-  it('has 16 checks (guards against a silently emptied contract)', () => { expect(contract(REAL).length).toBe(16); });
+  it('has 18 checks (guards against a silently emptied contract)', () => { expect(contract(REAL).length).toBe(18); });
 });
 
 describe('consent port contract (mutants must turn a check red)', () => {
-  it('has 9 mutants', () => { expect(MUTANTS.length).toBe(9); });
+  it('has 11 mutants', () => { expect(MUTANTS.length).toBe(11); });
   for (const [mutant, impl] of MUTANTS) {
     it(`RED for mutant: ${mutant}`, async () => {
       const failed: string[] = [];

@@ -2,6 +2,14 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.37.1 (patch; two fail-closed hardening fixes in `decideConsentFailClosed`, reviewer W739 nits N1 and N2 on 0.37.0, W750)
+
+- N1, `opts` is read inside the guard: a throwing `timeoutMs` getter, a Proxy whose `get` throws and a revoked Proxy as the options argument made `decideConsentFailClosed` reject, against its "never throws" contract. Now each is a deny `INVALID_INPUT` with code `CONSENT_INPUT_INVALID` (an unusable call is not retried with a default), and the port is not called. `null`, `undefined` and ordinary options behave as before.
+- N2, every answer field is read exactly once: `parseEffectiveConsentAnswer` validated `o.known`, `o.granted`, `o.version` and `o.asOf` and then read them again for the returned object, so a getter that answered `false` during validation and `true` at return yielded `allowed: true`. The four fields (and the key list) are now read once into locals inside one guard and the returned object is built only from those locals; a throwing getter or Proxy trap on the answer is `CONSENT_ANSWER_MALFORMED` (deny `MALFORMED_ANSWER`) instead of a raw exception from the exported parser.
+- No export, type or contract-field change; version bump only. A consumer needs no code change.
+- Tests (FIXTURE_TESTED): contract 16 to 18 checks (throwing getter, throwing Proxy and revoked Proxy options; flipping `granted`, `known` and `version` answers, throwing `ownKeys` trap), mutants 9 to 11 (options read outside the guard; answer re-read after validation). Each fix was also mutated in the source and turned the new check red (N1 guard removed; N2 re-read of `granted`, of `version`, of `known`; `Object.keys` outside the guard).
+- Not merged, deployed or registered by this entry. PR 185 (0.36.1) and PR 186 (0.37.0) were cut against an older main and must re-version after the merge order is set (main is 0.37.1 once this lands).
+
 ## 0.37.0 (minor, additive; consent read port contract, AH-C2 criterion 10 task T3, W703; re-versioned from 0.36.0 after PR 184 took it, W734)
 
 - New leaf module `src/patient/consent/consent-port.ts` (deep import `@kiorly/platform/patient/consent/consent-port`; no barrel or entry change, no Prisma, no Nest module): the typed contract of the one read a service that does not own the consent tables makes, "effective consent of `(sub, purpose)`".
