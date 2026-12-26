@@ -132,7 +132,12 @@
   "commissions/counsel-source-pr2.unit.spec.ts",
   "pay/pay-counsel-boot.unit.spec.ts",
   "commissions/counsel-snapshot-builder.ts",
-  "commissions/counsel-snapshot-builder.unit.spec.ts"
+  "commissions/counsel-snapshot-builder.unit.spec.ts",
+  "common/config-snapshot-allowlist.ts",
+  "pay/orchestration/pay-control-plane-snapshot.ts",
+  "pay/orchestration/pay-control-plane-snapshot.unit.spec.ts",
+  "market/market-profile-snapshot.ts",
+  "market/market-profile-snapshot.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
