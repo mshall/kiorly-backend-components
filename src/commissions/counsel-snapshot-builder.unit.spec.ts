@@ -9,7 +9,7 @@ const AS_OF = new Date('2026-06-01T00:00:00.000Z');
 const d = (iso: string) => new Date(iso);
 const row = (version: number, over: Partial<CounselSourceRow> = {}): CounselSourceRow => ({ version, status: 'ACTIVE', effectiveFrom: d('2026-01-01T00:00:00.000Z'), effectiveTo: null, record: rec(), ...over });
 const build = (rows: readonly CounselSourceRow[], market = 'EG') => buildCounselSnapshot({ market, asOf: AS_OF, rows });
-const causeOf = (fn: () => unknown): string => { try { fn(); } catch (e) { if (e instanceof CounselSnapshotBuildError) return e.cause; throw e; } return 'NO_THROW'; };
+const causeOf = (fn: () => unknown): string => { try { fn(); } catch (e) { if (e instanceof CounselSnapshotBuildError) return e.code; throw e; } return 'NO_THROW'; };
 
 describe('buildCounselSnapshot: shape and allow-list', () => {
   it('emits exactly { market, asOf, rows } with exactly the five row keys', () => {
@@ -129,7 +129,7 @@ describe('round trip: the output always passes parseCounselSnapshot', () => {
       const rows: CounselSourceRow[] = Array.from({ length: count }, (_, i) => ({ version: i + 1, status: pick(statuses), effectiveFrom: pick(dates), effectiveTo: pick(dates), record: rec({ documentId: `F-${n}-${i}` }), createdBy: 'x', reason: 'y' } as CounselSourceRow));
       const at = new Date(base + Math.floor(rnd() * 400) * 86_400_000);
       let snap: ReturnType<typeof buildCounselSnapshot>;
-      try { snap = buildCounselSnapshot({ market: 'EG', asOf: at, rows }); } catch (e) { expect(e).toBeInstanceOf(CounselSnapshotBuildError); expect((e as CounselSnapshotBuildError).cause).toBe('TOO_MANY_ROWS'); refused++; continue; }
+      try { snap = buildCounselSnapshot({ market: 'EG', asOf: at, rows }); } catch (e) { expect(e).toBeInstanceOf(CounselSnapshotBuildError); expect((e as CounselSnapshotBuildError).code).toBe('TOO_MANY_ROWS'); refused++; continue; }
       built++;
       const wire = JSON.parse(JSON.stringify(snap));
       const p = parseCounselSnapshot(wire, 'EG');
@@ -146,6 +146,64 @@ describe('round trip: the output always passes parseCounselSnapshot', () => {
     }
     expect(built).toBeGreaterThan(2000);
     expect(refused).toBeGreaterThan(0);
+  });
+});
+
+describe('C1 deep forbidden-key scan (case, snake/camel, nesting, arrays, toJSON)', () => {
+  const bad = (record: unknown) => causeOf(() => build([row(1, { record })]));
+  it.each([['CreatedBy'], ['created_by'], ['CREATED_BY'], ['created-by'], ['Approved_By'], ['TICKET'], ['History'], ['Reason'], ['Checksum'], ['AUDIT']])('top-level %s is refused', (k) => { expect(bad({ ...rec(), [k]: 'x' })).toBe('FORBIDDEN_RECORD_KEY'); });
+  it('a nested key is refused', () => {
+    expect(bad({ ...rec(), meta: { inner: { createdBy: 'u' } } })).toBe('FORBIDDEN_RECORD_KEY');
+    expect(bad({ ...rec(), meta: { Approved_By: 'u' } })).toBe('FORBIDDEN_RECORD_KEY');
+  });
+  it('a key inside an array of records is refused', () => {
+    expect(bad({ ...rec(), items: [{ ok: 1 }, { ticket: 'T' }] })).toBe('FORBIDDEN_RECORD_KEY');
+    expect(bad([{ reason: 'x' }])).toBe('FORBIDDEN_RECORD_KEY');
+  });
+  it('a toJSON() that returns a forbidden key is caught (the scan runs on the serialised form)', () => {
+    expect(bad({ ...rec(), toJSON: () => ({ createdBy: 'u' }) })).toBe('FORBIDDEN_RECORD_KEY');
+    expect(bad({ nested: { toJSON: () => ({ created_by: 'u' }) } })).toBe('FORBIDDEN_RECORD_KEY');
+  });
+  it('a getter returning a forbidden key is caught', () => {
+    const r = { ...rec(), get meta() { return { History: [] }; } };
+    expect(bad(r)).toBe('FORBIDDEN_RECORD_KEY');
+  });
+  it('legitimate names that merely contain a forbidden word are NOT refused (exact normalised match only)', () => {
+    expect(bad({ ...rec(), showOverrideReason: true, ticketing: 1, historyNote: 'x', reasoning: 'y' })).toBe('NO_THROW');
+  });
+  it('values are not scanned, only keys', () => { expect(bad({ ...rec(), conditions: 'createdBy ticket history' })).toBe('NO_THROW'); });
+});
+
+describe('C2 JSON-safe, frozen output built once', () => {
+  it('BigInt in the record throws CounselSnapshotBuildError, not a raw TypeError', () => { expect(causeOf(() => build([row(1, { record: { n: BigInt(1) } })]))).toBe('BAD_ROW'); });
+  it('a cycle throws CounselSnapshotBuildError', () => { const a: Record<string, unknown> = {}; a.self = a; expect(causeOf(() => build([row(1, { record: a })]))).toBe('BAD_ROW'); });
+  it('a throwing toJSON or getter throws CounselSnapshotBuildError', () => {
+    expect(causeOf(() => build([row(1, { record: { toJSON() { throw new Error('boom'); } } })]))).toBe('BAD_ROW');
+    expect(causeOf(() => build([row(1, { record: { get x(): never { throw new Error('boom'); } } })]))).toBe('BAD_ROW');
+  });
+  it('a record that serialises to nothing (function, symbol, toJSON undefined) is refused', () => {
+    expect(causeOf(() => build([row(1, { record: () => 1 })]))).toBe('BAD_ROW');
+    expect(causeOf(() => build([row(1, { record: { toJSON: () => undefined } })]))).toBe('BAD_ROW');
+  });
+  it('the record is a copy, not the input by reference; later mutation of the input does not change the snapshot', () => {
+    const r = rec(); const s = build([row(1, { record: r })]);
+    expect(s.rows[0].record).not.toBe(r);
+    (r as { reviewerName: string }).reviewerName = 'changed';
+    expect((s.rows[0].record as { reviewerName: string }).reviewerName).toBe('Fixture Reviewer');
+  });
+  it('a getter is evaluated once: the published value is what was validated', () => {
+    let n = 0; const r = { ...rec(), get documentId() { n++; return n === 1 ? 'FIRST' : 'createdBy'; } };
+    const s = build([row(1, { record: r })]);
+    expect((s.rows[0].record as { documentId: string }).documentId).toBe('FIRST');
+    expect(n).toBe(1);
+  });
+  it('the snapshot is deeply frozen', () => {
+    const s = build([row(1)]);
+    expect(Object.isFrozen(s)).toBe(true); expect(Object.isFrozen(s.rows)).toBe(true); expect(Object.isFrozen(s.rows[0])).toBe(true); expect(Object.isFrozen(s.rows[0].record)).toBe(true);
+  });
+  it('the error code does not shadow Error.cause', () => {
+    try { build([row(1), row(1)]); } catch (e) { expect((e as Error).cause).toBeUndefined(); expect((e as CounselSnapshotBuildError).code).toBe('DUPLICATE_VERSION'); return; }
+    throw new Error('expected throw');
   });
 });
 
