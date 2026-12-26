@@ -21,7 +21,7 @@ export const PORT_DEFS = {
   },
   'patient-identity': {
     name: 'patient-identity', callee: 'SHARED', description: 'PatientIdentityPort: identity, consent and guardian checks (identity core stays SHARED)',
-    ops: { resolveSubject: { mutating: false, timeoutMs: 3000 }, consentCheck: { mutating: false, timeoutMs: 3000 }, guardianCheck: { mutating: false, timeoutMs: 3000 } },
+    ops: { resolveSubject: { mutating: false, timeoutMs: 3000 }, resolveSubjects: { mutating: false, timeoutMs: 5000 }, consentCheck: { mutating: false, timeoutMs: 3000 }, guardianCheck: { mutating: false, timeoutMs: 3000 } },
   },
   pay: {
     name: 'pay', callee: 'SHARED', description: 'PayPort: deposit, capture, release and refund commands with business-derived idempotency keys (deposit:<bookingId>, capture:<bookingId>, release:<bookingId>:<kind>, refund-order:<paymentId>:<reason>)',

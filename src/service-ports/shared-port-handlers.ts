@@ -12,6 +12,8 @@ const requiredString = (v: unknown, field: string): string => {
   if (typeof v !== 'string' || !v.trim()) throw badRequest('INVALID_INPUT', `${field} is required`);
   return v.trim();
 };
+/** Upper bound of one resolveSubjects call (the owner reads one row per subject; the caller chunks). */
+export const RESOLVE_SUBJECTS_MAX = 50;
 const optionalString = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
 /**
@@ -26,15 +28,26 @@ const optionalString = (v: unknown): string | undefined => (typeof v === 'string
 @Injectable()
 export class SharedPortHandlers implements OnModuleInit {
   constructor(private readonly registry: PortRegistry, private readonly patients: PatientService, private readonly pay: PayService, private readonly flags: FlagsService, private readonly engagement: EngagementService, @Optional() @Inject(PATIENT_IDENTITY_MARKET_RESOLVER) private readonly marketOf?: PatientIdentityMarketResolver) {}
+  /** The one rule of resolveSubject and resolveSubjects: only fields the port contract already names (exists, sub, locale, profileComplete, market). `locale` is the profile's `preferredLocale` (it read a column that does not exist before 0.47.0 and was always null). */
+  private async resolveOne(sub: string | undefined): Promise<Record<string, unknown>> {
+    const p = sub ? await this.patients.profileBySub(sub) : null;
+    if (!p) return { exists: false };
+    const base = { exists: true, sub: p.sub, locale: (p as { preferredLocale?: string | null }).preferredLocale ?? null, profileComplete: !!(p.phone && p.nameEn) };
+    // W577: additive `market` (the owner's profile market, see patient-identity-market.ts). A failing resolver never breaks the read: nothing is stated and the caller fails closed.
+    let market: string | undefined;
+    try { market = await (this.marketOf ?? defaultPatientIdentityMarket)({ sub: p.sub, market: (p as { market?: unknown }).market }); } catch { market = undefined; }
+    return market ? { ...base, market } : base;
+  }
   onModuleInit() {
-    this.registry.register('patient-identity', 'resolveSubject', async (i: { sub: string }) => {
-      const p = i?.sub ? await this.patients.profileBySub(String(i.sub)) : null;
-      if (!p) return { exists: false };
-      const base = { exists: true, sub: p.sub, locale: (p as { locale?: string }).locale ?? null, profileComplete: !!(p.phone && p.nameEn) };
-      // W577: additive `market` (the owner's profile market, see patient-identity-market.ts). A failing resolver never breaks the read: nothing is stated and the caller fails closed.
-      let market: string | undefined;
-      try { market = await (this.marketOf ?? defaultPatientIdentityMarket)({ sub: p.sub, market: (p as { market?: unknown }).market }); } catch { market = undefined; }
-      return market ? { ...base, market } : base;
+    this.registry.register('patient-identity', 'resolveSubject', async (i: { sub: string }) => this.resolveOne(i?.sub ? String(i.sub) : undefined));
+    // AH-C2 P12-10 (additive): the same answer as resolveSubject for up to RESOLVE_SUBJECTS_MAX subjects in one call (the Marketplace's `where sub in [...]` reads). Same fields, one rule: an unknown subject
+    // is { exists: false }, a blank or non-string entry is { exists: false } without a read, duplicates are answered once per position. A bad shape or too many subjects is a 400, never a partial answer.
+    this.registry.register('patient-identity', 'resolveSubjects', async (i: { subs?: unknown } = {}) => {
+      const subs = i?.subs;
+      if (!Array.isArray(subs) || subs.length === 0 || subs.length > RESOLVE_SUBJECTS_MAX) throw badRequest('INVALID_INPUT', `subs must hold 1 to ${RESOLVE_SUBJECTS_MAX} subjects`);
+      const items = [];
+      for (const s of subs) items.push(await this.resolveOne(typeof s === 'string' && s.trim() && s.length <= 200 ? s.trim() : undefined));
+      return { items };
     });
     // consentCheck: the existing PatientService.hasConsent (latest append-only ConsentRecord per purpose). Fail closed: a missing/blank subject, an unknown
     // purpose (not in ALL_CONSENT_PURPOSES) or no granted record all answer { allowed: false }; only a definite granted record answers { allowed: true }.

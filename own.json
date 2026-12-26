@@ -132,7 +132,9 @@
   "commissions/counsel-source-pr2.unit.spec.ts",
   "pay/pay-counsel-boot.unit.spec.ts",
   "commissions/counsel-snapshot-builder.ts",
-  "commissions/counsel-snapshot-builder.unit.spec.ts"
+  "commissions/counsel-snapshot-builder.unit.spec.ts",
+  "common/ports/platform-zone-read-policy.ts",
+  "service-ports/patient-identity-read-ops.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
