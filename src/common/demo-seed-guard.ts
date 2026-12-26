@@ -42,6 +42,16 @@ function databaseLooksProduction(url: string | undefined): string | null {
   return null;
 }
 
+function databaseIsLoopback(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    const h = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return h === "localhost" || h === "127.0.0.1" || h === "::1";
+  } catch {
+    return false;
+  }
+}
+
 /** Pure check (no logging): returns the environment name it accepted or throws DemoSeedRefusedError. */
 export function checkDemoSeedAllowed(env: SeedEnv = process.env): string {
   if (env.DEMO_SEED_ALLOWED !== "true") throw new DemoSeedRefusedError("DEMO_SEED_ALLOWED=true is not set");
@@ -49,7 +59,11 @@ export function checkDemoSeedAllowed(env: SeedEnv = process.env): string {
   if (declared && PROD_NAMES.has(declared)) throw new DemoSeedRefusedError(`environment is "${declared}" (production)`);
   if (env.ALLOW_PRODUCTION_DEMO_SEED || env.ALLOW_DEMO_SEED === "prod") throw new DemoSeedRefusedError("there is no override that allows demo data in production");
   if (declared === null) {
-    if ((env.NODE_ENV ?? "").toLowerCase() === "production") throw new DemoSeedRefusedError("NODE_ENV=production and no KIORLY_ENV/ENV_TAG declares a non-production environment");
+    // W598 A-03: allow-list, not deny-list. An undeclared environment is accepted only when NODE_ENV is explicitly development or test, or the database is on this machine.
+    const nodeEnv = (env.NODE_ENV ?? "").toLowerCase();
+    if (!(nodeEnv === "development" || nodeEnv === "test" || databaseIsLoopback(env.DATABASE_URL))) {
+      throw new DemoSeedRefusedError("no KIORLY_ENV/ENV_TAG declares a non-production environment, NODE_ENV is not development or test, and DATABASE_URL is not a loopback database");
+    }
   } else if (!NON_PROD_NAMES.has(declared)) {
     throw new DemoSeedRefusedError(`unknown environment "${declared}" (allowed: ${[...NON_PROD_NAMES].join(", ")})`);
   }
