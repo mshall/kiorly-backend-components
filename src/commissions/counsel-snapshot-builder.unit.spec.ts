@@ -1,7 +1,7 @@
 import { COUNSEL_DEFAULT, type CounselSignoff } from './commission-policy';
 import * as publicEntry from './commission-policy-public';
 import { MAX_SNAPSHOT_ROWS, SNAPSHOT_STATUSES, parseCounselSnapshot, rowInForceFrom } from './counsel-record-source';
-import { COUNSEL_SNAPSHOT_FORBIDDEN_RECORD_KEYS, CounselSnapshotBuildError, buildCounselSnapshot, type CounselSourceRow } from './counsel-snapshot-builder';
+import { COUNSEL_SNAPSHOT_FORBIDDEN_RECORD_KEYS, COUNSEL_SNAPSHOT_MAX_RECORD_DEPTH, CounselSnapshotBuildError, buildCounselSnapshot, type CounselSourceRow } from './counsel-snapshot-builder';
 
 // P12-22 PR-2b: the publisher-side allow-list, written once next to the parser. FIXTURE values only (test data, not a legal record).
 const rec = (over: Partial<CounselSignoff> = {}): CounselSignoff => ({ ...COUNSEL_DEFAULT, status: 'APPROVED', reviewerName: 'Fixture Reviewer', documentId: 'FIXTURE-1', reviewedOn: '2026-01-01', collectionModes: ['INVOICE_AND_COLLECT'], payoutRoutes: ['PAYMOB'], ...over });
@@ -205,6 +205,51 @@ describe('C2 JSON-safe, frozen output built once', () => {
     try { build([row(1), row(1)]); } catch (e) { expect((e as Error).cause).toBeUndefined(); expect((e as CounselSnapshotBuildError).code).toBe('DUPLICATE_VERSION'); return; }
     throw new Error('expected throw');
   });
+});
+
+describe('W881 R1 bounded record depth (typed error at every depth, no stack overflow)', () => {
+  const nest = (depth: number): unknown => { let v: unknown = { leaf: 1 }; for (let i = 1; i < depth; i++) v = { n: v }; return v; };
+  it('the bound is 32', () => { expect(COUNSEL_SNAPSHOT_MAX_RECORD_DEPTH).toBe(32); });
+  it('depth 32 is accepted, 33 is BAD_ROW', () => {
+    expect(causeOf(() => build([row(1, { record: nest(32) })]))).toBe('NO_THROW');
+    expect(causeOf(() => build([row(1, { record: nest(33) })]))).toBe('BAD_ROW');
+  });
+  it.each([[100], [3000], [5000], [7000], [200000]])('depth %i gives the typed BAD_ROW error, never a RangeError', (n) => {
+    expect(causeOf(() => build([row(1, { record: nest(n) })]))).toBe('BAD_ROW');
+  });
+  it.each([[3000], [7000]])('arrays nested to depth %i give the same typed error', (n) => {
+    let v: unknown = [1]; for (let i = 1; i < n; i++) v = [v];
+    expect(causeOf(() => build([row(1, { record: v })]))).toBe('BAD_ROW');
+  });
+});
+
+describe('W881 R2 canonical key order of record', () => {
+  it('{a,b} and {b,a} serialise identically at every level', () => {
+    const x = build([row(1, { record: { a: 1, b: { y: 1, x: [{ q: 1, p: 2 }] } } })]);
+    const y = build([row(1, { record: { b: { x: [{ p: 2, q: 1 }], y: 1 }, a: 1 } })]);
+    expect(JSON.stringify(x)).toBe(JSON.stringify(y));
+    expect(Object.keys(x.rows[0].record as object)).toEqual(['a', 'b']);
+  });
+  it('a __proto__ key stays an own data key (no prototype pollution) and is not lost', () => {
+    const rcd = JSON.parse('{"__proto__":{"polluted":1},"z":1}');
+    const out = build([row(1, { record: rcd })]).rows[0].record as Record<string, unknown>;
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    expect(Object.keys(out)).toEqual(['__proto__', 'z']);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});
+
+describe('W881 R3 asOf and market validation', () => {
+  const asOfCause = (asOf: Date) => causeOf(() => buildCounselSnapshot({ market: 'EG', asOf, rows: [row(1)] }));
+  it.each([['year 10000', new Date(Date.UTC(10000, 0, 1))], ['year 0', new Date('0000-01-01T00:00:00.000Z')], ['negative year', new Date(Date.UTC(-1, 0, 1))]])('asOf %s is BAD_AS_OF', (_n, dt) => { expect(asOfCause(dt)).toBe('BAD_AS_OF'); });
+  it('asOf at the 0001 and 9999 edges is accepted and round-trips', () => {
+    expect(asOfCause(new Date('0001-01-01T00:00:00.000Z'))).toBe('NO_THROW');
+    expect(asOfCause(new Date('9999-12-31T23:59:59.999Z'))).toBe('NO_THROW');
+  });
+  it.each([['eg'], ['EG '], [' EG'], ['EG\n'], ['E'], ['EGY'], ['E G'], ['E1'], ['ÉG'], ['EG\u200b']])('market %j is BAD_MARKET', (m) => {
+    expect(causeOf(() => buildCounselSnapshot({ market: m, asOf: AS_OF, rows: [row(1)] }))).toBe('BAD_MARKET');
+  });
+  it('a two-letter uppercase code is accepted', () => { expect(causeOf(() => build([row(1)], 'SA'))).toBe('NO_THROW'); });
 });
 
 describe('public entry point', () => {
