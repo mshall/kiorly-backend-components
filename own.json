@@ -1,6 +1,8 @@
 {
  "_doc": "Package-owned files: edited directly in this repository and never overwritten by tools/extract.mjs (the re-extract keeps the package copy and still lists the path in moved.json so consumers delete their copy). skip: files derived from a consumer's own schema or module tree; they stay in the consumer and are not extracted (the package reads them as JSON, see docs/EXTENDING.md).",
  "files": [
+  "patient/consent/consent-port.ts",
+  "patient/consent/consent-port.contract.unit.spec.ts",
   "wallet-issuance/vocabulary.ts",
   "wallet-issuance/types.ts",
   "wallet-issuance/config.ts",
