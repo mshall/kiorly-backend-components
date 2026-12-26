@@ -2,13 +2,21 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
-## 0.33.0 (minor, CONTRACT step of the vertical booking move: the MARKETPLACE lists drop `verticalBooking`, P5 of D09 wave 6, W566)
+## 0.34.0 (minor, CONTRACT step of the vertical booking move: the MARKETPLACE lists drop `verticalBooking`, P5 of D09 wave 6, W566)
 
 - BREAKING for a consumer that still binds the table through the MARKETPLACE tokens: `verticalBooking` is removed from `MARKETPLACE_OWNED_DELEGATES` and from `MARKETPLACE_OWNED_ACCESS_OPS` (`src/common/ports/owner-reads.port.ts`). The PROVIDER entry in `PROVIDER_OWNED_DELEGATES` and `ZONE_READ_OWNER.VerticalBooking = 'PROVIDER'` stay. `PROVIDER_OWNED_ACCESS_OPS` is NOT extended (no new remote write surface).
 - Migration note: release order is provider first (its OFF path and mirror removed), then THIS release, then the Marketplace pin with the model, registers, seeds and the reviewed rename migration (P5a); the permanent drop (P5b) follows the intensive validation gate. A Marketplace on an older pin keeps serving the table until it moves: expand was 0.27.0, so the lists were the only thing keeping the Marketplace a second owner.
 - Why it is safe to read the lists as late-bound (CODE-READ): `readViews` and `buildAccess` resolve the delegate at CALL time (`readOnlyView`), so a list entry for a delegate a client no longer has does not fail at boot; it fails only when an operation is called. Removing the entry first is still the right order.
 - Needs a hand release on the 0.17 line for a Marketplace that stays on it (W526/W528 method); this entry is mainline only.
 - Test: `src/common/ports/vertical-booking-owner.unit.spec.ts` (the transition assertion became the contract assertion). Draft until the P5 intensive validation gate passes; never merged by the author.
+- Version note (W579): this release was first drafted as 0.33.0; 0.33.0 was published from PR 179 (W577, patient market), so this contract step takes 0.34.0 and carries that release too.
+
+## 0.33.0 (minor, additive; the identity owner states the patient market in `patient-identity.resolveSubject`, W577)
+
+- The shared `SharedPortHandlers` answer of `patient-identity.resolveSubject` gains one additive field, `market` (exact two-letter code of the owner's profile market), only for a subject that exists. Moved here from the Marketplace's bootstrap wrapper `apps/api/src/common/patient-identity-market.handler.ts` (W573, marketplace PR 585), which is deleted by the consumer: one copy. Behaviour is identical: never a default (unknown or unusable market is not stated, the provider then refuses), `KIORLY_BOOKING_SEND_PATIENT_MARKET=false|0|off|no` states nothing (the previous answer), a failing resolver states nothing and never breaks the read, an older consumer ignores the field. The provider-side switch `PROVIDER_PATIENT_MARKET_OWNER_READ` is unchanged (not in this package).
+- Extension point: optional DI token `PATIENT_IDENTITY_MARKET_RESOLVER` (type `PatientIdentityMarketResolver`); unbound = `defaultPatientIdentityMarket`. New exports from `service-ports-public`: `PATIENT_IDENTITY_MARKET_RESOLVER`, `PATIENT_MARKET_SIGNAL_VAR`, `asMarketCode`, `defaultPatientIdentityMarket`, `isPatientMarketSignalOff`, `PatientIdentityMarketResolver`.
+- Migration step: a consumer that wrapped the handler (the Marketplace) repins and deletes its wrapper and module; nothing else changes. Any other service that serves `SharedPortHandlers` now also states `market` unless the switch is off.
+- Test: `src/service-ports/patient-identity-market.unit.spec.ts`. FIXTURE_TESTED; not deployed. Note: draft PR 177 is also versioned 0.33.0 and must take the next free minor when it merges.
 
 ## 0.32.1 (patch; the `pay-owner` port handlers are registered on the owner's PortRegistry, W552)
 
