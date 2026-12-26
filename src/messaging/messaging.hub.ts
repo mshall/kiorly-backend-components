@@ -178,7 +178,7 @@ export class MessagingHub implements OnModuleInit, OnModuleDestroy {
       if (!r.ok) {
         const failed = await this.prisma.messageLog.update({ where: { id: row.id }, data: { status: 'FAILED', error: (r.error ?? 'SEND_FAILED').slice(0, 200), failedAt: new Date() } });
         this.log.warn(`[${m.channel}] ${m.templateId} log=${row.id} FAILED ${r.error ?? ''}`);
-        return { ...failed, ok: false, retryable: r.retryable ?? classifyTransportError(r.error).retryable };
+        return { ...failed, ok: false, retryable: r.retryable ?? classifyTransportError(r.error).retryable, invalidToken: r.invalidToken === true };
       }
       const sent = await this.prisma.messageLog.update({ where: { id: row.id }, data: { status: 'SENT', providerRef: r.providerRef, sentAt: new Date() } });
       this.log.log(`[${m.channel}] ${m.templateId} log=${row.id} SENT${r.provider ? ` via ${r.provider}` : ''}`);

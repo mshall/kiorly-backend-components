@@ -52,6 +52,14 @@ export const isOpRemote = (port: PortName, op: string, env: Env = process.env): 
   const flag = OP_REMOTE_FLAGS[`${port}.${op}`];
   return flag ? opFlag(flag, env) : isPortRemote(port, env);
 };
+/** Owner-side per-op serve flags of the three new notify ops: unset = NOT served (the registry answers 501 PORT_OP_NOT_WIRED); any value but true/false is a start-up error. */
+export const OP_SERVE_FLAGS: Record<string, string> = {
+  'notify.sendDirect': 'SEPARATION_PORT_NOTIFY_SENDDIRECT_SERVE', 'notify.sendSecure': 'SEPARATION_PORT_NOTIFY_SENDSECURE_SERVE', 'notify.receiveInbound': 'SEPARATION_PORT_NOTIFY_RECEIVEINBOUND_SERVE',
+};
+export const isOpServed = (port: PortName, op: string, env: Env = process.env): boolean => {
+  const flag = OP_SERVE_FLAGS[`${port}.${op}`];
+  return flag ? opFlag(flag, env) : false;
+};
 export const isPortServed = (port: PortName, env: Env = process.env) => on(env[`SEPARATION_PORT_${envName(port)}_SERVE`]);
 export const peerUrl = (zone: string, env: Env = process.env) => (env[`SEPARATION_PEER_${zone}_URL`] ?? '').trim().replace(/\/$/, '') || undefined;
 export const portSecrets = (env: Env = process.env) => [env.SEPARATION_PORT_SECRET, env.SEPARATION_PORT_SECRET_PREVIOUS].map((s) => (s ?? '').trim()).filter((s) => s.length >= 32);

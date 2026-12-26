@@ -1,0 +1,132 @@
+import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
+import { PgRateLimiter, SlidingWindowLimiter, type RateLimiter } from '../common/rate-limit';
+import { addressHash } from '../common/privacy-hash';
+import { PrismaService } from '../prisma/prisma.service';
+import { MessagingHub } from '../messaging/messaging.hub';
+import { failoverOrderFor, type FailoverClass } from '../messaging/messaging-config';
+import type { MsgChannel, OutboundMessage } from '../messaging/messaging.types';
+import { isStopKeyword } from '../messaging/messaging.hub';
+import {
+  DIRECT_SEND_ERROR, DIRECT_SEND_PURPOSE_CLASS, DirectSendInputError, assertReceiveInboundInput, assertSendDirectInput, assertSendSecureInput, maskSecurityBody,
+  toReceiveInboundAnswer, toSendDirectAnswer, toSendSecureAnswer, type DirectSendOp, type SendDirectInput, type SendSecureInput,
+} from '../common/ports/direct-send-port';
+import { isOpServed, type Env } from '../common/ports/port-config';
+import { PortError, type PortCallContext } from './port-contract';
+import { PortRegistry } from './port-registry';
+import { spendDirectSendBudget } from './direct-send-budget';
+
+export const DIRECT_SEND_LIMITER = 'DIRECT_SEND_LIMITER';
+export const DIRECT_SEND_ENV = 'DIRECT_SEND_ENV';
+
+type Addr = { channel: MsgChannel; value: string };
+type Walk = { outcome: 'SENT' | 'FAILED' | 'SUPPRESSED'; channel: MsgChannel | null; messageLogId: string | null; retryable: boolean; invalidToken: boolean };
+const KIND_CHANNEL = { PHONE_E164: 'WHATSAPP', EMAIL: 'EMAIL', DEVICE_TOKEN: 'PUSH' } as const;
+const bad = (field: string) => new DirectSendInputError(400, DIRECT_SEND_ERROR.BAD_INPUT, `invalid ${field}`);
+
+/** A typed contract refusal becomes the same status and code on the wire; anything else is left to the port server (a bare 500 with no detail). */
+function mapInput<T>(f: () => T): T {
+  try { return f(); } catch (e) { if (e instanceof DirectSendInputError) throw new PortError(e.status, e.code, e.message); throw e; }
+}
+function addressesOf(i: { recipient?: { kind: string; value: string }; targets?: Array<{ channel: string; value: string }> }): Addr[] {
+  if (i.targets) return i.targets.map((t) => ({ channel: t.channel as MsgChannel, value: t.value }));
+  const ch = KIND_CHANNEL[i.recipient?.kind as keyof typeof KIND_CHANNEL];
+  if (!ch || !i.recipient) throw bad('recipient'); // a bare SUB cannot be resolved by the owner: the caller sends a target
+  return [{ channel: ch, value: i.recipient.value }];
+}
+
+/**
+ * Owner handlers of notify.sendDirect, notify.sendSecure and notify.receiveInbound (P12-02-4a part 3, design sections 2 to 4). Each op is registered ONLY when its own owner flag
+ * `SEPARATION_PORT_NOTIFY_<OP>_SERVE` is true; otherwise the registry answers 501 `PORT_OP_NOT_WIRED` (default). The hub stays the only sender and the only MessageLog writer: consent,
+ * quiet hours and templates are decided upstream by the caller's own layer (the contract carries a rendered body), and a dead push token is reported (`invalidToken`) so the CALLER revokes its own row.
+ * Secrecy: no recipient, body, code or token is logged or returned; a SECURITY purpose keeps a masked body in the mock log.
+ */
+@Injectable()
+export class NotifyDirectHandlers implements OnModuleInit {
+  private readonly limiter: RateLimiter;
+  private readonly env: Env;
+  constructor(
+    private readonly registry: PortRegistry,
+    @Optional() private readonly hub?: MessagingHub,
+    @Optional() prisma?: PrismaService,
+    @Optional() @Inject(DIRECT_SEND_LIMITER) limiter?: RateLimiter,
+    @Optional() @Inject(DIRECT_SEND_ENV) env?: Env,
+  ) {
+    this.env = env ?? process.env;
+    this.limiter = limiter ?? (this.env.RATE_LIMIT_STORE === 'memory' || !prisma ? new SlidingWindowLimiter() : new PgRateLimiter(prisma as never));
+  }
+
+  onModuleInit() {
+    if (isOpServed('notify', 'sendDirect', this.env)) this.registry.register('notify', 'sendDirect', (i, ctx) => this.sendDirect(i, ctx));
+    if (isOpServed('notify', 'sendSecure', this.env)) this.registry.register('notify', 'sendSecure', (i, ctx) => this.sendSecure(i, ctx));
+    if (isOpServed('notify', 'receiveInbound', this.env)) this.registry.register('notify', 'receiveInbound', (i) => this.receiveInbound(i));
+  }
+
+  private hubOrThrow(): MessagingHub {
+    if (!this.hub) throw new PortError(503, DIRECT_SEND_ERROR.UNAVAILABLE, 'messaging unavailable');
+    return this.hub;
+  }
+
+  private classOf(purpose: string, requested?: string): FailoverClass {
+    const fixed = DIRECT_SEND_PURPOSE_CLASS[purpose as keyof typeof DIRECT_SEND_PURPOSE_CLASS];
+    if (typeof fixed === 'string') return fixed as FailoverClass;
+    return (fixed as readonly string[]).includes(requested ?? '') ? (requested as FailoverClass) : ((fixed as readonly string[])[0] as FailoverClass);
+  }
+
+  /** Walks the configured failover order for the class over the given addresses. The deadline (owner clock) is checked before every attempt: a late call never starts another send. */
+  private async walk(i: SendDirectInput | SendSecureInput, addrs: Addr[], cls: FailoverClass, deadlineAtMs: number | undefined, logBody: string | undefined): Promise<Walk> {
+    const hub = this.hubOrThrow();
+    const byChannel = new Map(addrs.map((a) => [a.channel, a.value] as const));
+    const configured = failoverOrderFor(await hub.config(i.market), cls);
+    // PUSH is addressed by a device token, not by a person's phone or e-mail: it is not part of the person-channel failover order, so an explicit PUSH target is always tried (first, as the caller named it).
+    const order = [...(byChannel.has('PUSH') && !configured.includes('PUSH') ? ['PUSH' as MsgChannel] : []), ...configured].filter((c) => byChannel.has(c));
+    let last: Walk = { outcome: 'FAILED', channel: null, messageLogId: null, retryable: false, invalidToken: false };
+    let suppressed = 0, tried = 0;
+    for (const channel of order) {
+      if (deadlineAtMs !== undefined && Date.now() >= deadlineAtMs) return { ...last, outcome: 'FAILED', retryable: true };
+      const msg: OutboundMessage = {
+        channel, to: byChannel.get(channel)!, templateId: i.templateId, locale: i.locale, market: i.market, body: i.body ?? '', variables: i.variables, messageClass: cls,
+        ...(i.subject ? { subject: i.subject } : {}), ...(i.sub ? { sub: i.sub } : {}), ...(logBody !== undefined ? { logBody } : {}),
+        ...('data' in i && i.data ? { data: i.data } : {}),
+      };
+      const r = await hub.send(msg) as { ok: boolean; id?: string; error?: string | null; retryable?: boolean; invalidToken?: boolean };
+      tried++;
+      const id = typeof r.id === 'string' ? r.id : null;
+      if (r.ok) return { outcome: 'SENT', channel, messageLogId: id, retryable: false, invalidToken: false };
+      if (r.error === 'ADDRESS_SUPPRESSED') suppressed++;
+      last = { outcome: 'FAILED', channel, messageLogId: id, retryable: r.retryable === true, invalidToken: r.invalidToken === true };
+    }
+    return tried > 0 && suppressed === tried ? { ...last, outcome: 'SUPPRESSED', retryable: false } : last;
+  }
+
+  private async spend(op: DirectSendOp, purpose: string, caller: string | undefined, addrs: Addr[]) {
+    await spendDirectSendBudget(this.limiter, { op, purpose, caller: caller ?? 'all', recipientHash: addressHash(addrs[0]!.value) });
+  }
+
+  async sendDirect(raw: unknown, ctx?: PortCallContext) {
+    const input = mapInput(() => assertSendDirectInput(raw));
+    const addrs = mapInput(() => addressesOf(input));
+    await this.spend('sendDirect', input.purpose, ctx?.caller, addrs);
+    const w = await this.walk(input, addrs, this.classOf(input.purpose, input.messageClass), undefined, undefined);
+    return toSendDirectAnswer({ ...w, retryable: w.retryable });
+  }
+
+  async sendSecure(raw: unknown, ctx?: PortCallContext) {
+    const input = mapInput(() => assertSendSecureInput(raw));
+    const addrs = mapInput(() => addressesOf(input));
+    await this.spend('sendSecure', input.purpose, ctx?.caller, addrs);
+    const w = await this.walk(input, addrs, this.classOf(input.purpose, input.messageClass), ctx?.deadlineAtMs, maskSecurityBody(input.body, input.variables));
+    if (w.outcome === 'FAILED' && w.retryable) throw new PortError(502, DIRECT_SEND_ERROR.RETRYABLE_FAILURE, 'send failed, retry later');
+    return toSendSecureAnswer(w);
+  }
+
+  async receiveInbound(raw: unknown) {
+    const input = mapInput(() => assertReceiveInboundInput(raw));
+    const row = await this.hubOrThrow().receive({
+      channel: input.channel, from: input.from,
+      ...(input.text !== undefined ? { text: input.text } : {}), ...(input.buttonPayload !== undefined ? { buttonPayload: input.buttonPayload } : {}),
+      ...(input.providerRef !== undefined ? { providerRef: input.providerRef } : {}), ...(input.kind !== undefined ? { kind: input.kind } : {}),
+      ...(input.contextRef !== undefined ? { contextRef: input.contextRef } : {}), ...(input.market !== undefined ? { market: input.market } : {}),
+    }) as { id: string; duplicate?: boolean };
+    return toReceiveInboundAnswer({ logId: row.id, duplicate: row.duplicate === true, stopHandled: isStopKeyword(input.text) });
+  }
+}

@@ -39,7 +39,7 @@ export class PortServerController {
     try {
       const hash = opDef.hashBody ? opDef.hashBody(input, raw, { secret: secrets[v.secretIndex], idempotencyKey: key }) : bodyHash(raw); // default = today's plain sha256; an op with a secret in its body supplies a keyed hash
       const deadlineAtMs = portDeadlineAt(req.headers[PORT_DEADLINE_HEADER], receivedAtMs);
-      const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? key : undefined, hash, async () => this.registry.get(port as PortName, op)(input, { port: port as PortName, op, idempotencyKey: key, remote: true, receivedAtMs, deadlineAtMs }), opDef.idempotency?.(input));
+      const r = await execIdempotent(this.store, `${port}.${op}`, opDef.mutating ? key : undefined, hash, async () => this.registry.get(port as PortName, op)(input, { port: port as PortName, op, idempotencyKey: key, remote: true, caller: v.caller, receivedAtMs, deadlineAtMs }), opDef.idempotency?.(input));
       res.setHeader('x-idempotent-replay', r.replayed ? 'true' : 'false');
       return send(200, { result: wire(r.body) });
     } catch (e) {

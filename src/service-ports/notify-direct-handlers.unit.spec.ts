@@ -111,7 +111,7 @@ describe('sendSecure handler', () => {
   it('no code, recipient or body in an error', async () => {
     const s = setup();
     for (let n = 0; n < 3; n++) await s.call('sendSecure', secure());
-    const e: any = await s.call('sendSecure', secure()).catch((x) => x);
+    const e: any = await (s.call('sendSecure', secure()) as Promise<unknown>).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(PortError);
     expect(JSON.stringify([e.message, e.extra, e.code])).not.toMatch(/482913|\+2010/);
   });

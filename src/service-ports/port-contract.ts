@@ -34,6 +34,8 @@ export interface PortCallContext {
   port: PortName; op: string; idempotencyKey?: string; remote: boolean;
   /** callee clock: when the request reached this process (LOCAL: the call time). With `deadlineAtMs` it lets a handler stop work the caller has given up on (one clock, never the caller's). */
   receivedAtMs?: number;
+  /** the verified caller name of a remote call (from the signed request), or the local caller name; budgets are per caller. */
+  caller?: string;
   /** callee clock: `receivedAtMs + min(PORT_DEADLINE_CAP_MS, the relative x-kiorly-deadline-ms header)`; no header (and LOCAL) = the cap. */
   deadlineAtMs?: number;
 }
