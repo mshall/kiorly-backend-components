@@ -11,5 +11,6 @@
   "sync-contract": ["sync-contract"],
   "wallet-issuance": ["wallet-issuance"],
   "pay-owner-port": ["pay-owner-port"],
+  "canonical-json": ["canonical-json"],
   "identity": ["patient", "passport", "passport-v2-g1", "relationships", "organization-registry", "address", "family-hub", "providers", "partners", "reliability", "empi", "qualification", "enterprise-ops"]
 }
