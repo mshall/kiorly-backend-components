@@ -69,6 +69,8 @@ export type { FinanceAccess, FinanceGrant, FinanceScope } from './finance-scopes
 // Control Center helpers consumed by ops through this facade (no deep ops -> auth imports).
 export * from './control-center-enablement';
 export * from './control-center-jit';
+// A0G-06 P1a: the jit-grant-owner envelope verifier needs the elevatable-role predicate (additive, no deep auth import).
+export { isElevatableRole } from './break-glass';
 export * from './control-center-p12-core';
 export { isControlCenterKillSwitchPath } from './control-center-kill-switch-path';
 export { allowedMarketsForAssignmentsEnv } from './control-center-markets-env';
