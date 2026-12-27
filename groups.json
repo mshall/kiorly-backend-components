@@ -13,6 +13,7 @@
   "wallet-issuance": ["wallet-issuance"],
   "admin-runtime": ["admin-runtime"],
   "pay-owner-port": ["pay-owner-port"],
+  "jit-grant-port": ["jit-grant-port"],
   "comms-owner-port": ["comms-owner-port"],
   "product-key-owner-port": ["product-key-owner-port"],
   "canonical-json": ["canonical-json"],
