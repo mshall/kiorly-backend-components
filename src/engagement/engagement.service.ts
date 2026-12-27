@@ -135,7 +135,9 @@ export class EngagementService implements OnModuleInit, OnModuleDestroy {
       const dedupeKey = `${o.dedupeKey}:${channel}`;
       const exists = await this.prisma.message.findUnique({ where: { dedupeKey } });
       if (exists) continue;
-      const m = await this.prisma.message.create({ data: { sub, bookingId: o.bookingId, channel, templateId: t.templateId, locale, params: { kind: o.kind, ...humanizeTimes(o.params ?? {}, locale), ...rawTimesOf(o.params ?? {}) } as any, scheduledFor: o.scheduledFor ?? new Date(), dedupeKey } });
+      // NT-03 flake: the lookup above and this insert are not atomic; a concurrent delivery of the same event (webhook replay, outbox retry) may insert first. The unique dedupeKey makes that a no-op, not an error.
+      const m = await this.prisma.message.create({ data: { sub, bookingId: o.bookingId, channel, templateId: t.templateId, locale, params: { kind: o.kind, ...humanizeTimes(o.params ?? {}, locale), ...rawTimesOf(o.params ?? {}) } as any, scheduledFor: o.scheduledFor ?? new Date(), dedupeKey } }).catch((e: any) => { if (e?.code === 'P2002' && String(e?.meta?.target ?? 'dedupeKey').includes('dedupeKey')) return null; throw e; });
+      if (!m) continue;
       created.push(m.id);
       if (m.scheduledFor <= new Date()) await this.deliver(m.id);
     }
