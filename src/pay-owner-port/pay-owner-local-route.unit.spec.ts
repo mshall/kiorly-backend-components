@@ -221,6 +221,7 @@ describe('getPaymentTenant on LocalPayOwnerPort and through the routed money pat
       if (id === 'pay_order') return { id, clinicId: 'lab:l1', orderRef: 'o1', sub: null, status: 'CREATED', amountMinor: 999, currency: 'EGP', purpose: 'LAB' } as IntentRow;
       if (id === 'pay_down') throw new Error('database connection refused');
       if (id === 'pay_badrow') return { id, clinicId: '', bookingId: 'bk_bad', sub: null, status: 'CREATED', amountMinor: 100, currency: 'EGP' } as IntentRow;
+      if (id === 'pay_refunded') return { id, clinicId: 'clinic_r', bookingId: 'bk_r', sub: 'sub_1', status: 'REFUNDED', amountMinor: 500, currency: 'EGP' } as IntentRow;
       throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
     };
     const p = LocalPayOwnerPort.over(pay);
@@ -230,6 +231,7 @@ describe('getPaymentTenant on LocalPayOwnerPort and through the routed money pat
     expect(Object.keys(v!).sort()).toEqual(['bookingId', 'tenantRef']);
     for (const k of ['amountMinor', 'status', 'sub', 'purpose', 'currency', 'psp', 'checkoutUrl']) expect(v).not.toHaveProperty(k);
     expect(await gpt(p, { product: 'marketplace', paymentId: 'pay_order' })).toEqual({ tenantRef: 'lab:l1', bookingId: null });
+    expect(await gpt(p, { product: 'marketplace', paymentId: 'pay_refunded' })).toEqual({ tenantRef: 'clinic_r', bookingId: 'bk_r' }); // terminal REFUNDED status still resolves tenant for refund routing
     expect(await gpt(p, { product: 'marketplace', paymentId: 'pay_missing' })).toBeNull();
     expect(await code(gpt(p, { product: 'marketplace', paymentId: 'pay_down' }))).toBe('503 PAY_OWNER_UNAVAILABLE');
     await expect(gpt(p, { product: 'marketplace', paymentId: 'pay_badrow' })).rejects.toMatchObject({ status: 503, code: 'PAY_OWNER_UNAVAILABLE' }); // existing row with empty clinicId is a data failure, never null

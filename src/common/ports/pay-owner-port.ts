@@ -32,7 +32,7 @@ export type PayOwnerHoldCommand = PayOwnerEnvelope & { bookingId: string; reason
 export type PayOwnerPayoutRequestCommand = PayOwnerEnvelope & { currency?: string };
 export type PayOwnerPayLinkCommand = PayOwnerEnvelope & { token: string; amountMinor: number; currency?: string; externalRef?: string; expiresAt?: string };
 export type PayOwnerIntentQuery = Omit<PayOwnerEnvelope, 'idempotencyKey'> & { paymentId?: string; bookingId?: string };
-/** F4 tenant lookup by payment id alone: no `tenantRef` on input (the caller does not know it yet), no `idempotencyKey` (pure read). `product` is the calling product scope, as on every command. */
+/** F4 tenant lookup by payment id alone: no `tenantRef` on input (the caller does not know it yet), no `idempotencyKey` (pure read). Option A product scope: `product` is required caller envelope scope (`SAFE_ID`), not matched against nullable `PaymentIntent.product` (legacy rows have null); authorization boundary is the signed-port HMAC and caller allow-list plus knowledge of the payment id. */
 export type PayOwnerPaymentTenantQuery = { product: string; paymentId: string };
 /** Minimal tenant scope of a payment: never amounts, currency, status, recipient or card fields. */
 export interface PayOwnerPaymentTenantView { tenantRef: string; bookingId: string | null }
