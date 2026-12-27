@@ -288,6 +288,34 @@ describe('AH-C2 P12-12d: Dependant write commands on patient-identity + DW4 insi
       expect(h2.registry.has('patient-identity' as never, 'profileFacts')).toBe(true);
       expect(h2.registry.has('patient-identity' as never, 'guardianFacts')).toBe(true);
     });
+
+    it('per-handler re-check: a handler registered while served refuses 404 PORT_NOT_SERVED after the flag flips off, before any command runs or writes', async () => {
+      const h = harness(); seedProfile(h);
+      seedDependant(h, { id: 'dep-recheck', guardianSub: 'sub-g', relationship: 'CHILD' });
+      const ops = ['addDependant', 'updateDependant', 'removeDependant'] as const;
+      for (const op of ops) expect(h.registry.has('patient-identity' as never, op)).toBe(true);
+      const spies = ['addDependantCommand', 'updateDependantCommand', 'removeDependantCommand'].map((m) => jest.spyOn(h.patients as any, m));
+      const inputs: Array<[typeof ops[number], unknown]> = [
+        ['addDependant', { sub: 'sub-g', callId: 'call-recheck', principal: PRINCIPAL, dependant: CHILD }],
+        ['updateDependant', { sub: 'sub-g', dependantId: 'dep-recheck', patch: { relationship: 'Sibling' } }],
+        ['removeDependant', { sub: 'sub-g', dependantId: 'dep-recheck' }],
+      ];
+      setEnv(E, 'false');
+      try {
+        for (const [op, input] of inputs) {
+          // the handler stays registered after the flip; the handler itself must re-check the flag on every call
+          expect(h.registry.has('patient-identity' as never, op)).toBe(true);
+          const handler = h.registry.get('patient-identity' as never, op);
+          const r = await refusal(async () => handler(input, { port: 'patient-identity' as never, op, remote: false }));
+          expect(r.status).toBe(404); expect(r.code).toBe('PORT_NOT_SERVED');
+        }
+        for (const s of spies) expect(s).not.toHaveBeenCalled();
+        expect(h.db.ops).toHaveLength(0);
+        expect(h.db.state.dependants).toHaveLength(1);
+        expect(h.db.state.dependants[0]).toMatchObject({ id: 'dep-recheck', guardianSub: 'sub-g', relationship: 'CHILD', deletedAt: null });
+        expect(h.db.state.kv.size).toBe(0);
+      } finally { setEnv(E, 'true'); for (const s of spies) s.mockRestore(); }
+    });
   });
 
   // ───────────────────────────── addDependant ─────────────────────────────
@@ -520,12 +548,12 @@ describe('AH-C2 P12-12d: Dependant write commands on patient-identity + DW4 insi
       let row = h.db.state.dependants[0]!;
       expect(row.gender).toBeNull(); expect(row.nameAr).toBeNull();
       expect(h.db.ops.filter((o) => o.name === 'dependant.updateMany')[0]!.args.data).toEqual({ gender: null, nameAr: null });
-      // DependantPatch has no IsIn on relationship (legacy DTO quirk): any bounded string is written, '' included
-      out = await h.call('updateDependant', { sub: 'sub-g', dependantId: 'dep-u', patch: { nameAr: '', relationship: 'CUSTOM_REL' } }, 'dependant-update:sub-g:dep-u:c2');
+      // DependantPatch has no IsIn and no case normalisation on relationship (legacy DTO quirk): a mixed-case non-enum value is written exactly as sent
+      out = await h.call('updateDependant', { sub: 'sub-g', dependantId: 'dep-u', patch: { nameAr: '', relationship: 'Sibling' } }, 'dependant-update:sub-g:dep-u:c2');
       expect(out).toEqual({ updated: true, dependantId: 'dep-u' });
       row = h.db.state.dependants[0]!;
-      expect(row.nameAr).toBe(''); expect(row.relationship).toBe('CUSTOM_REL');
-      expect(h.db.ops.filter((o) => o.name === 'dependant.updateMany')[1]!.args.data).toEqual({ nameAr: '', relationship: 'CUSTOM_REL' });
+      expect(row.nameAr).toBe(''); expect(row.relationship).toBe('Sibling');
+      expect(h.db.ops.filter((o) => o.name === 'dependant.updateMany')[1]!.args.data).toEqual({ nameAr: '', relationship: 'Sibling' });
       out = await h.call('updateDependant', { sub: 'sub-g', dependantId: 'dep-u', patch: {} }, 'dependant-update:sub-g:dep-u:c3');
       expect(out).toEqual({ updated: true, dependantId: 'dep-u' });
       expect(h.db.ops.filter((o) => o.name === 'dependant.updateMany')[2]!.args.data).toEqual({});
