@@ -105,4 +105,10 @@ describe('legacy broad workspace exception', () => {
     expect(canAccessWorkspace(['support'], 'global', env)).toBe(false);
     expect(canAccessWorkspace(['growth_admin'], 'business', env)).toBe(false);
   });
+
+  it('classifies the Admin runtime endpoints GLOBAL (E2-T3) and keeps unlisted admin surfaces fail-closed', () => {
+    expect(classifyAdminRoute('admin/runtime/status')).toEqual({ class: 'GLOBAL', workspace: 'global' });
+    expect(classifyAdminRoute('admin/runtime/dependencies')).toEqual({ class: 'GLOBAL', workspace: 'global' });
+    expect(classifyAdminRoute('admin/never-listed/status')).toBeNull();
+  });
 });
