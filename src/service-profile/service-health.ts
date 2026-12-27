@@ -3,7 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { Public } from '../common/auth';
 import { hasInternalHealthAccess } from '../common/internal-access';
 import { ModulesContainer } from '@nestjs/core';
-import { exclusionsOfContainer, roleOfContainer, selectRoots, ServiceRouteGuard, type ServiceRole } from './service-profile';
+import { exclusionsOfContainer, PEERS_OF_ROLE, roleOfContainer, selectRoots, ServiceRouteGuard, type ServiceRole } from './service-profile';
 
 /**
  * GET /api/v1/health/service: what this process is (role, zone modules loaded, dependency-only foreign modules) and the state of the PEER service.
@@ -25,7 +25,9 @@ export class ServiceHealthController {
       zoneModules: sel.own, sharedModules: sel.shared, dependencyOnlyRoots: sel.dependencyRoots.length, excludedRoots: sel.otherZone.length,
       ...(exclusions.length ? { unmountedRoots: exclusions.map((e) => ({ module: e.module, servedBy: e.servedBy })) } : {}), // present only when a service opted in, so the default body is unchanged
       note: 'ready/live depend on this service database only; the peer service is never consulted',
-      peer: role === 'marketplace' ? 'provider' : role === 'provider' ? 'marketplace' : null,
+      // marketplace and provider keep the single `peer` field (byte-compatible body); admin has two peers, so it names a `peers` list and a null `peer`
+      peer: role === 'admin' || role === 'all' ? null : PEERS_OF_ROLE[role][0],
+      ...(role === 'admin' ? { peers: [...PEERS_OF_ROLE.admin] } : {}),
     };
   }
 }
