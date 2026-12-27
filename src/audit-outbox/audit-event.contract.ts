@@ -1,4 +1,5 @@
 import type { DatabaseName } from '../common/consumer-inputs';
+import { AUDIT_RECORDED_EVENT } from '../common/audit-events';
 
 /**
  * Audit outbox event contract (P12-19, PR A). The audit write of a service that does not own the audit table becomes one outbox row
@@ -6,8 +7,8 @@ import type { DatabaseName } from '../common/consumer-inputs';
  * Pure types and functions: no Prisma, no Nest, no database.
  */
 
-/** Cross-database event type (must start with "xdb."): delivered by CrossDbEvents to the subscriber of the owner database. */
-export const AUDIT_RECORDED_EVENT = 'xdb.audit.recorded.v1';
+/** Cross-database event type (must start with "xdb."): delivered by CrossDbEvents to the subscriber of the owner database. One literal in common/audit-events, shared with the P12-30 owner chain drain gate. */
+export { AUDIT_RECORDED_EVENT };
 export const AUDIT_AGGREGATE_TYPE = 'AuditLog';
 export const AUDIT_EVENT_VERSION = 1;
 /** Default logical consumer name of the owner side (unique key of the inbox is consumer + event id). */

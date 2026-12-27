@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CommsAuditChain } from './comms-audit';
+import { AUDIT_CHAIN_OWNER, type AuditChainOwnerLike } from '../outbox/audit-chain/audit-chain-public';
 import { COMMS_OPS_REGISTERED_PURPOSES, COMMS_PURPOSES, COMMS_VARIABLE_TYPES, templateOfKey } from '@kiorly/contracts';
 import { PhiGuard } from '@kiorly/contracts/notify';
 import { ApiError } from '../common/errors';
@@ -22,11 +23,11 @@ const PURPOSE_CODES = new Set<string>(COMMS_PURPOSES.map((p) => p.code));
  */
 @Injectable()
 export class CommsAdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, @Optional() @Inject(AUDIT_CHAIN_OWNER) private readonly chainOwner?: AuditChainOwnerLike) {}
 
   private chain?: CommsAuditChain;
-  /** E48: hash chain over the comms.* audit rows (comms-audit.ts). */
-  get auditChain(): CommsAuditChain { return (this.chain ??= new CommsAuditChain(this.prisma)); }
+  /** E48 / P12-30: hash chain over the comms.* audit rows (comms-audit.ts). Uses the owner chain bound by AuditChainOwnerModule.forRoot({ producers }); unbound = fail-closed local owner (seal DRAIN_UNAVAILABLE). */
+  get auditChain(): CommsAuditChain { return (this.chain ??= new CommsAuditChain(this.prisma, this.chainOwner)); }
 
   private audit(actor: string, action: string, id: string, metadata: Record<string, unknown> = {}) {
     return this.prisma.auditLog.create({ data: { actor, action: `comms.${action}`, resource: 'Comms', resourceId: id, metadata: metadata as never } });
