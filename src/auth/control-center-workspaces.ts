@@ -11,6 +11,8 @@ export const CONTROL_WORKSPACES = ['global', 'marketplace', 'business'] as const
 const API_PREFIX: ReadonlyArray<readonly [string, ControlWorkspace]> = [
   // Global governance (flags/gates intentionally untagged: ownership is flagOwner console, not workspace)
   ['admin/products', 'global'],
+  // Admin runtime endpoints (status, dependencies): platform runtime, permission runtime.read (src/admin-runtime). Longest prefix; nothing else lives here.
+  ['admin/runtime', 'global'],
   ['admin/payments/control-center', 'global'],
   ['admin/payments/control-plane', 'global'],
   ['admin/insurance-control', 'global'],
