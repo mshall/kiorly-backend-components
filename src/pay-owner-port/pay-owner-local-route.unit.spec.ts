@@ -223,6 +223,7 @@ describe('getPaymentTenant on LocalPayOwnerPort and through the routed money pat
     const p = LocalPayOwnerPort.over(pay);
     const v = await gpt(p, { product: 'marketplace', paymentId: 'pay_found' });
     expect(v).toEqual({ tenantRef: 'clinic_a', bookingId: 'bk_9' });
+    expect(await gpt(p, { product: 'marketplace', paymentId: 'pay_found', tenantRef: 'clinic_attacker' })).toEqual({ tenantRef: 'clinic_a', bookingId: 'bk_9' }); // spoofed caller tenantRef never overrides owner clinicId on LocalPayOwnerPort
     expect(Object.keys(v!).sort()).toEqual(['bookingId', 'tenantRef']);
     for (const k of ['amountMinor', 'status', 'sub', 'purpose', 'currency', 'psp', 'checkoutUrl']) expect(v).not.toHaveProperty(k);
     expect(await gpt(p, { product: 'marketplace', paymentId: 'pay_order' })).toEqual({ tenantRef: 'lab:l1', bookingId: null });
@@ -257,6 +258,16 @@ describe('getPaymentTenant on LocalPayOwnerPort and through the routed money pat
     expect((PAY_OWNER_OPS as Record<string, boolean>).getPaymentTenant).toBe(false);
     const { PORT_DEFS } = await import('../common/ports/port-definitions');
     expect((PORT_DEFS['pay-owner'].ops as Record<string, { mutating: boolean }>).getPaymentTenant?.mutating).toBe(false);
+  });
+
+  it('RemotePayOwnerPort projects only the 2 tenant keys from a chatty answer and fails closed 503 on a malformed tenantRef answer', async () => {
+    const mk = (answer: unknown) => new RemotePayOwnerPort({ call: async () => answer } as unknown as ConstructorParameters<typeof RemotePayOwnerPort>[0]);
+    const v = await gpt(mk({ tenantRef: 'clinic_a', bookingId: null, amountMinor: 777, status: 'CAPTURED' }), { product: 'marketplace', paymentId: 'pay_x' });
+    expect(v).toEqual({ tenantRef: 'clinic_a', bookingId: null });
+    expect(Object.keys(v!).sort()).toEqual(['bookingId', 'tenantRef']);
+    expect(await code(gpt(mk({ tenantRef: '', amountMinor: 777 }), { product: 'marketplace', paymentId: 'pay_x' }))).toBe('503 PAY_OWNER_UNAVAILABLE');
+    expect(await code(gpt(mk(null), { product: 'marketplace', paymentId: 'pay_x' }))).toBe('OK');
+    expect(await gpt(mk(null), { product: 'marketplace', paymentId: 'pay_x' })).toBeNull();
   });
 
   it('route integration: tenantOfPayment from getPaymentTenant routes refund by real owner tenant, null gives 404 PAY_OWNER_NOT_FOUND with 0 refund calls, 503 stops before refund', async () => {

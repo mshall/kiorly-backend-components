@@ -4,7 +4,7 @@
  * imports), so `pay`, `service-ports` and the implementations in `pay-owner-port` can all depend on it without a cycle.
  *
  * Rules of every command (enforced by `assertPayOwnerCommand`, on BOTH sides of the wire):
- *  - tenant scoped: `product` and `tenantRef` are required; the owner answers a payment of another tenant exactly like a missing one (404 PAY_OWNER_NOT_FOUND);
+ *  - tenant scoped: `product` is required on every call and `tenantRef` on every command and `getIntent` (only `getPaymentTenant` omits `tenantRef` because it resolves it); the owner answers a payment of another tenant exactly like a missing one (404 PAY_OWNER_NOT_FOUND);
  *  - idempotent: `idempotencyKey` is required; one key is one money effect, a retry (also after a timeout) replays the first answer, never a second movement;
  *  - never carries card data: no card number, security code, track data, PIN or expiry key, and no Luhn-valid 13 to 19 digit string in any value (PAY_OWNER_CARD_DATA_REFUSED);
  *  - integer minor units, ISO currency, bounded text; nothing else is accepted (unknown fields are dropped by the wire handler).
@@ -32,6 +32,10 @@ export type PayOwnerHoldCommand = PayOwnerEnvelope & { bookingId: string; reason
 export type PayOwnerPayoutRequestCommand = PayOwnerEnvelope & { currency?: string };
 export type PayOwnerPayLinkCommand = PayOwnerEnvelope & { token: string; amountMinor: number; currency?: string; externalRef?: string; expiresAt?: string };
 export type PayOwnerIntentQuery = Omit<PayOwnerEnvelope, 'idempotencyKey'> & { paymentId?: string; bookingId?: string };
+/** F4 tenant lookup by payment id alone: no `tenantRef` on input (the caller does not know it yet), no `idempotencyKey` (pure read). `product` is the calling product scope, as on every command. */
+export type PayOwnerPaymentTenantQuery = { product: string; paymentId: string };
+/** Minimal tenant scope of a payment: never amounts, currency, status, recipient or card fields. */
+export interface PayOwnerPaymentTenantView { tenantRef: string; bookingId: string | null }
 
 export interface PayOwnerIntentView {
   paymentId: string; bookingId: string | null; orderRef: string | null; tenantRef: string; sub: string | null; status: string; amountMinor: number; currency: string; refundedMinor: number;
@@ -57,10 +61,12 @@ export interface PayOwnerPort {
   createPayLink(c: PayOwnerPayLinkCommand): Promise<PayOwnerPayLinkView>;
   /** read: the intent of a payment or a booking, or null when it does not exist for THIS tenant */
   getIntent(q: PayOwnerIntentQuery): Promise<PayOwnerIntentView | null>;
+  /** read: minimal tenant scope of a payment by its id alone (so a caller can route to the right tenant before it knows tenantRef); null when the payment does not exist; fail-closed 503 PAY_OWNER_UNAVAILABLE on owner read failure */
+  getPaymentTenant(q: PayOwnerPaymentTenantQuery): Promise<PayOwnerPaymentTenantView | null>;
 }
 
 /** Operations of the port: which are state-changing (an idempotency key is required on the wire). */
-export const PAY_OWNER_OPS = { createIntent: true, refund: true, release: true, capture: true, hold: true, requestPayout: true, createPayLink: true, getIntent: false } as const;
+export const PAY_OWNER_OPS = { createIntent: true, refund: true, release: true, capture: true, hold: true, requestPayout: true, createPayLink: true, getIntent: false, getPaymentTenant: false } as const;
 export type PayOwnerOp = keyof typeof PAY_OWNER_OPS;
 
 export type PayOwnerPortMode = 'LOCAL' | 'REMOTE';
@@ -117,7 +123,7 @@ export function assertPayOwnerCommand<T extends object>(op: PayOwnerOp, input: T
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw bad('the command must be an object');
   if (carriesCardData(input)) throw new PayOwnerPortError(400, PAY_OWNER_ERROR.CARD_DATA, 'card data never crosses the Pay owner port');
   const c = input as Record<string, unknown>;
-  idField(c, 'product'); idField(c, 'tenantRef');
+  idField(c, 'product'); if (op !== 'getPaymentTenant') idField(c, 'tenantRef');
   if (PAY_OWNER_OPS[op]) { const k = c.idempotencyKey; if (typeof k !== 'string' || k.length < 8 || k.length > 120 || !SAFE_ID.test(k)) throw bad('idempotencyKey (8 to 120 safe characters) is required'); }
   switch (op) {
     case 'createIntent': {
@@ -142,6 +148,7 @@ export function assertPayOwnerCommand<T extends object>(op: PayOwnerOp, input: T
     case 'requestPayout': currencyOf(c, true); break;
     case 'createPayLink': { idField(c, 'token'); minor(c, 'amountMinor'); currencyOf(c, true); if (c.externalRef !== undefined) text(c, 'externalRef', 120); if (c.expiresAt !== undefined && (typeof c.expiresAt !== 'string' || Number.isNaN(Date.parse(c.expiresAt)))) throw bad('expiresAt must be an ISO date-time'); break; }
     case 'getIntent': { if (!c.paymentId === !c.bookingId) throw bad('exactly one of paymentId and bookingId is required'); idField(c, 'paymentId', true); idField(c, 'bookingId', true); break; }
+    case 'getPaymentTenant': idField(c, 'paymentId'); break;
   }
   return input;
 }
