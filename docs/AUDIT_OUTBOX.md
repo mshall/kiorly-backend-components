@@ -78,7 +78,7 @@ Condition C2 (open): the first Clinic consumer PR must add one test that runs `a
 4. Version: this stack is `0.67.0` in `CHANGELOG.md` (gate 1 follow-up: `0.68.0`); the coordinator re-assigns at merge if the queue moved.
    - Owner: claude-coordinator (assigns versions at merge). Closing condition: the merged `CHANGELOG.md` heading and `package.json` version agree and the version is not already taken on `origin/main`.
 
-## P12-30 owner audit chain (0.79.0): `AuditChainCheckpoint` moves to the owner — both chains, drain-gated, one transaction
+## P12-30 owner audit chain (0.80.0): `AuditChainCheckpoint` moves to the owner — both chains, drain-gated, one transaction
 
 Design: `_docs/separation/AH_C2_P12_30_AUDIT_CHAIN_CHECKPOINT_DESIGN_2026-12-27.md` (Clinic, merged). This is P12-30-A (backend-components library slice); P12-30-B owner app wiring, P12-30-C Marketplace cleanup/routing, P12-30-D backfill and P12-30-E evidence are separate PRs. No schema change: one `AuditChainCheckpoint` table, two chain labels (`orgId` = `kiorly` whole log, `comms` only `comms.*` rows), unique `(orgId, seq)`.
 
