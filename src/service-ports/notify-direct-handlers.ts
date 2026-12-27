@@ -109,7 +109,7 @@ export class NotifyDirectHandlers implements OnModuleInit {
       if (r.error === 'ADDRESS_SUPPRESSED') suppressed++;
       last = { outcome: 'FAILED', channel, messageLogId: id, retryable: r.retryable === true, invalidToken: r.invalidToken === true };
     }
-    return tried > 0 && suppressed === tried ? { ...last, outcome: 'SUPPRESSED', retryable: false } : last;
+    return suppressed === tried ? { ...last, outcome: 'SUPPRESSED', retryable: false } : last;
   }
 
   /** Every DISTINCT recipient of the request is budgeted (peek all, then spend all): extra targets are never sent unbudgeted. */
