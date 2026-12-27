@@ -236,6 +236,7 @@
   "service-ports/patient-dependant-write-ops.unit.spec.ts",
   "audit-outbox/audit-actor-profile.unit.spec.ts",
   "audit-outbox/audit-owner-apply.outbox-db.spec.ts",
+  "audit-outbox/audit-clinic-schema-real-client.outbox-db.spec.ts",
   "audit-outbox/audit-outbox.module.unit.spec.ts",
   "comms/reply-routing.ts",
   "comms/reply-routing.unit.spec.ts",
