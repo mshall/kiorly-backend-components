@@ -1,5 +1,5 @@
 export { OutboxService, OUTBOX_MAX_ATTEMPTS, backoffMs, backoffJitteredMs, OUTBOX_LEASE_COLUMNS, outboxRelayConfig } from './outbox.service';
-export { NonRetryableOutboxError, registerOutboxRetryPolicy, retryPolicyFor, outboxAttemptCaps } from './outbox-retry-policy';
+export { NonRetryableOutboxError, OutboxCancelledError, registerOutboxRetryPolicy, retryPolicyFor, outboxAttemptCaps } from './outbox-retry-policy';
 export type { OutboxRetryPolicy } from './outbox-retry-policy';
 export type { OutboxHandler, EnqueueInput, OutboxClaimMode, OutboxRelayConfig, OutboxRelayStats, OutboxTargetFilter } from './outbox.service';
 export { claimBatch, completeClaimSent, completeClaimFailed, extendOutboxLease, expireExhaustedOutboxLeases, probeOutboxLeaseColumns, newOutboxOwnerId, outboxLeaseSchemaError, isSplitDataMode } from './outbox-claim';

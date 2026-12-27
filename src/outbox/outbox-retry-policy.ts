@@ -67,3 +67,15 @@ export class NonRetryableOutboxError extends Error {
     this.name = 'NonRetryableOutboxError';
   }
 }
+
+/**
+ * P12-02-6: thrown by a handler that completes an obsolete event as a cancel (for example `ROUTER_CLAIMED` on a HELD inbound relay row).
+ * The relay marks the row DEAD with `reason`, burns NO failed attempt (claim mode off keeps `attempts` unchanged; lease mode decrements the
+ * attempt the claim incremented) and logs a count-only line. `reason` is a short code, never a recipient, body or payload.
+ */
+export class OutboxCancelledError extends Error {
+  constructor(public readonly reason: string) {
+    super(reason);
+    this.name = 'OutboxCancelledError';
+  }
+}

@@ -18,6 +18,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PgRateLimiter } from '../common/rate-limit';
 import { checkVariables, render, TEMPLATE_PREFIX, withLinks, type CommsTemplate } from './comms-templates';
 import { CommsAdminService } from './comms-admin.service';
+import { wouldRoute } from './reply-routing';
+import { InboundRelayService, INBOUND_RELAY_TYPE, MESSAGING_INBOUND_RECEIVED, isInboundRelayEnabled, type InboundRelayMessage } from './inbound-relay';
 import { parseSecretRef } from '../channel-config/channel-config-public';
 import { purposeClass, route, type Suppression } from './comms-routing';
 import { WebPushSender, type WebPushSubscription } from './web-push.sender';
@@ -66,9 +68,23 @@ export class CommsService implements OnModuleInit, OnModuleDestroy {
   private webPushSender?: WebPushSender;
   /** Simulated-only Web Push sender (ADR-101, contracts 1.40.0); see web-push.sender.ts. */
   private get webPush(): WebPushSender { return (this.webPushSender ??= new WebPushSender(this.prisma)); }
+  /** P12-02-6: owner-side HELD inbound relay (created in onModuleInit; the hub and the outbox handler both call it). */
+  private inboundRelay!: InboundRelayService;
 
   onModuleInit() {
     this.outbox.register(CALLBACK, (e) => this.deliverCallback(e.payload));
+    // F2: explicit bc-side switch, default OFF. Only `COMMS_INBOUND_RELAY=true` registers the hub participant; otherwise receive() keeps the
+    // old direct-create path (no transaction, no HELD row) even when the marketplace product already has a callbackUrl.
+    const relayEnabled = isInboundRelayEnabled();
+    this.inboundRelay = new InboundRelayService({
+      prisma: this.prisma as never,
+      modeOf: (channel) => this.hub.channelMode(channel as never),
+      post: (m, meta) => this.postInboundRelay(m, meta),
+      enabled: () => relayEnabled,
+      logger: this.log,
+    });
+    if (relayEnabled) this.hub.setInboundRelay(this.inboundRelay);
+    this.outbox.register(INBOUND_RELAY_TYPE, (e) => this.inboundRelay.deliver(e));
     this.hub.onSuppressed((e) => this.fanOutOptOut({ ...e, lifted: false }));
     this.hub.onReply((m) => this.routeReply(m as never));
     this.hub.onStatusChanged((messageLogId) => this.onMessageStatus(messageLogId));
@@ -124,6 +140,7 @@ export class CommsService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.communication.updateMany({ where: { finalAt: { lt: new Date(now.getTime() - 7 * 86400_000) }, purgedAt: null }, data: { contactEnc: null, variablesEnc: null, purgedAt: now } });
     // OTP codes are never kept: an OTP communication's variables (the code) are purged once it is final or expired; the fallback channel needs them until then
     await this.prisma.communication.updateMany({ where: { purpose: 'OTP', variablesEnc: { not: null }, OR: [{ finalAt: { not: null } }, { expiresAt: { lt: now } }] }, data: { variablesEnc: null } });
+    if (this.inboundRelay) await this.inboundRelay.scrubDead(now).catch((e) => this.log.warn(`comms inbound relay scrub: ${(e as Error).message}`));
     if (now.getTime() - this.lastSealAt >= 3600_000) { this.lastSealAt = now.getTime(); await this.admin.auditChain.seal('system:comms').catch((e) => this.log.warn(`comms audit seal: ${(e as Error).message}`)); } // E48, hourly
   }
   private lastSealAt = 0;
@@ -377,6 +394,21 @@ export class CommsService implements OnModuleInit, OnModuleDestroy {
     if (!res.ok) throw new Error(`callback ${res.status}`); // the outbox retries with backoff, DEAD after 8
   }
 
+  /**
+   * P12-02-6: posts one signed `MessagingInboundReceived` event to the product's base callbackUrl (the transport of CommunicationReply: per-product
+   * secret, `X-Kiorly-Event-Id`, timestamp signature). Called by the relay at delivery time with the message already decrypted at the owner; the
+   * Marketplace never holds the field key. The body is never logged.
+   */
+  private async postInboundRelay(m: InboundRelayMessage, meta: { eventId: string; product: string }): Promise<void> {
+    const conf = await this.prisma.commsProductConfig.findUnique({ where: { product: meta.product } });
+    const cbSecret = secretFrom(conf?.callbackSecretRef, conf?.callbackSecretEnc);
+    if (!conf?.callbackUrl || !cbSecret) throw new Error('inbound relay callback not configured');
+    const raw = JSON.stringify({ eventId: meta.eventId, type: MESSAGING_INBOUND_RECEIVED, aggregateType: 'MessageLog', aggregateId: m.logId, occurredAt: new Date().toISOString(), data: m });
+    const s = signWebhook({ secret: cbSecret, body: raw, eventType: MESSAGING_INBOUND_RECEIVED, eventId: meta.eventId });
+    const res = await fetch(conf.callbackUrl, { method: 'POST', headers: { ...s.headers, 'X-Kiorly-Event-Id': meta.eventId }, body: raw, signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error(`inbound relay callback ${res.status}`);
+  }
+
   // ─────────────── step 6: async path (CommunicationRequested) ───────────────
 
   /**
@@ -443,16 +475,14 @@ export class CommsService implements OnModuleInit, OnModuleDestroy {
    * own inbound handler is skipped. The latest product communication to that address wins. Anything else stays with Kiorly.
    */
   async routeReply(m: { channel: string; from: string; text?: string; buttonPayload?: string; providerRef?: string }): Promise<boolean> {
-    if (m.channel !== 'WHATSAPP' && m.channel !== 'SMS') return false;
-    const since = new Date(Date.now() - 24 * 3600_000);
-    const c = await this.prisma.communication.findFirst({ where: { contactHashes: { has: addressHash(m.from) }, product: { not: 'kiorly' }, dryRun: false, attempts: { some: { channel: m.channel, status: { not: 'FAILED' }, at: { gte: since } } } }, orderBy: { createdAt: 'desc' } });
-    if (!c) return false;
-    const conf = await this.prisma.commsProductConfig.findUnique({ where: { product: c.product } });
-    if (!conf?.callbackUrl) return false; // nowhere to send it: Kiorly keeps it
-    if (!conf.replyRouting) { // the product has not declared a reply endpoint ({callbackUrl}/replies): forwarding would only retry into DEAD, so Kiorly keeps it
-      await this.audit('system:comms', 'reply_not_forwarded_no_reply_endpoint', c.id, { product: c.product, channel: m.channel });
+    const decision = await wouldRoute(this.prisma, m); // P12-02-6: shared read-only decision (also used by the HELD relay sweeper)
+    if (!decision.claim) {
+      if (decision.reason === 'NO_REPLY_ENDPOINT' && decision.communicationId && decision.product) { // the product has not declared a reply endpoint ({callbackUrl}/replies): forwarding would only retry into DEAD, so Kiorly keeps it
+        await this.audit('system:comms', 'reply_not_forwarded_no_reply_endpoint', decision.communicationId, { product: decision.product, channel: m.channel });
+      }
       return false;
     }
+    const c = decision.communication;
     const data = { communicationId: c.id, orgId: c.orgId, recipientRef: c.recipientRef, channel: m.channel, ...(m.buttonPayload ? { buttonPayload: m.buttonPayload.slice(0, 256) } : {}), ...(m.text ? { text: m.text.slice(0, 4096) } : {}), from: m.from, receivedAt: new Date().toISOString() };
     await this.outbox.enqueue(this.prisma, { type: CALLBACK, aggregateType: 'Communication', aggregateId: c.id, target: `PRODUCT:${c.product}`, payload: { product: c.product, eventId: randomUUID(), type: 'CommunicationReply', data: {}, dataEnc: encryptField(JSON.stringify(data)), pathSuffix: '/replies' }, dedupeKey: `reply:${c.id}:${m.providerRef ?? randomUUID()}`.slice(0, 190) });
     // contact data and text travel encrypted in the outbox row (dataEnc), decrypted only when signed and sent
