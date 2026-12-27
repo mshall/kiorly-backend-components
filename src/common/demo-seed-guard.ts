@@ -62,7 +62,7 @@ export function checkDemoSeedAllowed(env: SeedEnv = process.env): string {
   if (env.ALLOW_PRODUCTION_DEMO_SEED || env.ALLOW_DEMO_SEED === "prod") throw new DemoSeedRefusedError("there is no override that allows demo data in production");
   if (declared === null) {
     // W598 A-03: allow-list, not deny-list. An undeclared environment is accepted only when NODE_ENV is explicitly development or test, or the database is on this machine AND NODE_ENV is not production.
-    const nodeEnv = (env.NODE_ENV ?? "").toLowerCase();
+    const nodeEnv = (env.NODE_ENV ?? "").trim().toLowerCase();
     if (!(nodeEnv === "development" || nodeEnv === "test" || (nodeEnv !== "production" && databaseIsLoopback(env.DATABASE_URL)))) {
       throw new DemoSeedRefusedError("no KIORLY_ENV/ENV_TAG declares a non-production environment, NODE_ENV is not development or test, and DATABASE_URL is not a loopback database");
     }

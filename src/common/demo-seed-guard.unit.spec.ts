@@ -36,6 +36,9 @@ describe("demo seed guard (Q10)", () => {
     refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "production", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" }, /no KIORLY_ENV/);
     refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "production", DATABASE_URL: "postgresql://u:p@127.0.0.1:5432/dev" }, /no KIORLY_ENV/);
     refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "Production", DATABASE_URL: "postgresql://u:p@[::1]:5432/dev" }, /no KIORLY_ENV/);
+    refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "production ", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" }, /no KIORLY_ENV/);
+    refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: " Production", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" }, /no KIORLY_ENV/);
+    refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "PRODUCTION\t", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" }, /no KIORLY_ENV/);
     refuses({ DEMO_SEED_ALLOWED: "true", KIORLY_ENV: "production", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" }, /production/);
   });
   it("allows local dev and staging (also with NODE_ENV=production inside the container)", () => {
