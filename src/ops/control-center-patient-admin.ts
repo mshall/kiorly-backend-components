@@ -17,32 +17,8 @@ export function canAccessPatientAccountAdmin(roles: readonly string[]): boolean 
   return roles.some((r) => (PATIENT_ACCOUNT_ADMIN_ROLES as readonly string[]).includes(r));
 }
 
-/** Mask phone for ops display — never return the full number. */
-export function maskPhoneAdmin(phone: string | null | undefined): string | null {
-  if (!phone) return null;
-  const p = phone.trim();
-  if (!p) return null;
-  return p.length > 6 ? `${p.slice(0, 4)}****${p.slice(-3)}` : '***';
-}
-
-/** Mask email for ops display. */
-export function maskEmailAdmin(email: string | null | undefined): string | null {
-  if (!email) return null;
-  const e = email.trim();
-  if (!e) return null;
-  const [u, d] = e.split('@');
-  if (!d) return '***';
-  return `${(u || '?').slice(0, 1)}***@${d}`;
-}
-
-/** First token only + masked remainder — never a full legal name. */
-export function maskDisplayName(name: string | null | undefined): string | null {
-  if (!name) return null;
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return null;
-  if (parts.length === 1) return `${parts[0].slice(0, 1)}***`;
-  return `${parts[0]} ${parts.slice(1).map((w) => `${w.slice(0, 1)}•••`).join(' ')}`;
-}
+export { maskPhoneAdmin, maskEmailAdmin, maskDisplayName, contactVerificationOf, type ContactVerification } from '../common/contact-masks';
+import { contactVerificationOf, maskDisplayName, type ContactVerification } from '../common/contact-masks';
 
 export type AccountStatus = 'ACTIVE' | 'DELETED' | 'SUSPENDED' | 'RESTRICTED';
 
@@ -55,32 +31,6 @@ export function deriveAccountStatus(input: {
   if (input.activeSuspension) return 'SUSPENDED';
   if (input.activeWarning) return 'RESTRICTED';
   return 'ACTIVE';
-}
-
-export type ContactVerification = {
-  phonePresent: boolean;
-  emailPresent: boolean;
-  phoneMasked: string | null;
-  emailMasked: string | null;
-  /** Presence only — marketplace has no separate verified-phone flag on PatientProfile. */
-  phoneVerified: 'unknown' | 'present' | 'absent';
-  emailVerified: 'unknown' | 'present' | 'absent';
-};
-
-export function contactVerificationOf(profile: {
-  phone?: string | null;
-  email?: string | null;
-}): ContactVerification {
-  const phonePresent = !!profile.phone?.trim();
-  const emailPresent = !!profile.email?.trim();
-  return {
-    phonePresent,
-    emailPresent,
-    phoneMasked: maskPhoneAdmin(profile.phone),
-    emailMasked: maskEmailAdmin(profile.email),
-    phoneVerified: phonePresent ? 'present' : 'absent',
-    emailVerified: emailPresent ? 'present' : 'absent',
-  };
 }
 
 export type RestrictionSummary = {
@@ -193,6 +143,10 @@ export function buildMaskedPatientAccountCard(input: {
   phone?: string | null;
   email?: string | null;
   deletedAt?: Date | string | null;
+  /** P12-11b-bc: pre-masked profile inputs from the owner (`patient-identity.maskedAccountCard`). When sent they REPLACE the masking of nameEn/nameAr/phone/email/deletedAt (never masked twice). */
+  displayNameMasked?: string | null;
+  contact?: ContactVerification;
+  deleted?: boolean;
   sanctions: ReadonlyArray<{ id: string; kind: string; status: string; endsAt?: Date | string | null }>;
   activeSessionCount: number;
   revokedSessionCount: number;
@@ -203,6 +157,7 @@ export function buildMaskedPatientAccountCard(input: {
   now?: Date;
 }): MaskedPatientAccountCard {
   const now = input.now ?? new Date();
+  const deletedAt: Date | string | null | undefined = input.deleted === undefined ? input.deletedAt : input.deleted ? (input.deletedAt || new Date(0)) : null; // only truthiness is used below
   const restrictions = restrictionsOf(input.sanctions, now);
   const activeSuspension = restrictions.some((r) => r.kind === 'SUSPENSION');
   const activeWarning = restrictions.some((r) => r.kind === 'WARNING');
@@ -211,13 +166,13 @@ export function buildMaskedPatientAccountCard(input: {
     clinical: false,
     accountId: input.accountId,
     accountRef: input.accountRef,
-    status: deriveAccountStatus({ deletedAt: input.deletedAt, activeSuspension, activeWarning }),
+    status: deriveAccountStatus({ deletedAt: deletedAt, activeSuspension, activeWarning }),
     market: input.market ?? null,
-    displayNameMasked: maskDisplayName(input.nameEn || input.nameAr),
-    contact: contactVerificationOf({ phone: input.phone, email: input.email }),
+    displayNameMasked: input.displayNameMasked !== undefined ? input.displayNameMasked : maskDisplayName(input.nameEn || input.nameAr),
+    contact: input.contact ?? contactVerificationOf({ phone: input.phone, email: input.email }),
     restrictions,
     recovery: recoveryFlagsOf({
-      deletedAt: input.deletedAt,
+      deletedAt: deletedAt,
       activeSessionCount: input.activeSessionCount,
       revokedSessionCount: input.revokedSessionCount,
     }),

@@ -8,6 +8,7 @@ import { PortRegistry } from './port-registry';
 import { PortError, type PortCallContext } from './port-contract';
 import { PATIENT_IDENTITY_MARKET_RESOLVER, defaultPatientIdentityMarket, type PatientIdentityMarketResolver } from './patient-identity-market';
 import { isPortServed } from './port-config';
+import { maskedAccountCard } from './patient-account-card-op';
 import { PrismaService } from '../prisma/prisma.service';
 import { validateOffboardingRevokeInput } from './offboarding-revoke-contract';
 import { revokeOffboardingRelationships } from './offboarding-relationship-store';
@@ -80,6 +81,13 @@ export class SharedPortHandlers implements OnModuleInit {
     this.registry.register('patient-identity', 'guardianSummary', async (i: { sub?: unknown; since?: unknown } = {}) => this.patients.guardianSummary(i));
     this.registry.register('patient-identity', 'dependantsLive', async (i: { ids?: unknown } = {}) => this.patients.dependantsLive(i));
     this.registry.register('patient-identity', 'guardianDependantIds', async (i: { sub?: unknown } = {}) => this.patients.guardianDependantIds(i));
+    // AH-C2 P12-11b-bc (additive, read only): N1, R28, N4, N5, N6, N7 (rules in patient/profile-read-ops.ts and service-ports/patient-account-card-op.ts; nothing identifying crosses).
+    this.registry.register('patient-identity', 'profileFacts', async (i: { sub?: unknown } = {}) => this.patients.profileFacts(i));
+    this.registry.register('patient-identity', 'surgicalIntakeMissing', async (i: { sub?: unknown; required?: unknown } = {}) => this.patients.surgicalIntakeMissing(i));
+    this.registry.register('patient-identity', 'resolveSubByAccountId', async (i: { accountId?: unknown } = {}) => this.patients.resolveSubByAccountId(i));
+    this.registry.register('patient-identity', 'maskedAccountCard', async (i: { sub?: unknown } = {}) => maskedAccountCard({ findUnique: async (a) => this.patients.profileCardRow(a) }, i));
+    this.registry.register('patient-identity', 'scanProfiles', async (i: Record<string, unknown> = {}) => this.patients.scanProfiles(i));
+    this.registry.register('patient-identity', 'contactChannelState', async (i: Record<string, unknown> = {}) => this.patients.contactChannelState(i));
     if (isPortServed('patient-identity')) {
       // AH-C2 P12-13b (design section 4.4): a write command is registered ONLY on the serving owner. On Marketplace (SERVE false) PortRegistry never holds it.
       this.registry.register('patient-identity', 'offboardingRevokeRelationships', async (i: unknown) => {
