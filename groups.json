@@ -10,6 +10,7 @@
   "accounting-period": ["accounting-period"],
   "sync-contract": ["sync-contract"],
   "wallet-issuance": ["wallet-issuance"],
+  "admin-runtime": ["admin-runtime"],
   "pay-owner-port": ["pay-owner-port"],
   "comms-owner-port": ["comms-owner-port"],
   "canonical-json": ["canonical-json"],
