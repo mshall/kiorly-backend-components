@@ -24,13 +24,14 @@ function mk() {
   const hold = jest.fn(async (_tx: any, _m: any, row: any) => { calls.push(`hold:${row.id}`); });
   const afterRouters = jest.fn(async (_m: any, _row: any, claimed: boolean) => { calls.push(`afterRouters:${claimed}`); });
   const onDuplicate = jest.fn(async (_m: any, row: any) => { calls.push(`duplicate:${row.id}`); });
-  return { prisma, hub, rows, calls, hold, afterRouters, onDuplicate, setDup: (r: any) => { dupRow = r; }, failCreate: (e: any) => { nextCreateError = e; } };
+  const handles = jest.fn((_channel: string) => true);
+  return { prisma, hub, rows, calls, hold, afterRouters, onDuplicate, handles, setDup: (r: any) => { dupRow = r; }, failCreate: (e: any) => { nextCreateError = e; } };
 }
 
 describe('MessagingHub.receive with the inbound relay participant', () => {
   it('IN row and HELD relay row are written in ONE transaction; afterRouters(false) settles; the in-process handler runs', async () => {
     const t = mk();
-    t.hub.setInboundRelay({ hold: t.hold, afterRouters: t.afterRouters, onDuplicate: t.onDuplicate });
+    t.hub.setInboundRelay({ handles: t.handles, hold: t.hold, afterRouters: t.afterRouters, onDuplicate: t.onDuplicate });
     const handler = jest.fn(async () => undefined);
     t.hub.onInbound('SMS', handler);
     const row = await t.hub.receive(MSG);
@@ -42,7 +43,7 @@ describe('MessagingHub.receive with the inbound relay participant', () => {
 
   it('a router claim: afterRouters(true) is called and the in-process handler does NOT run', async () => {
     const t = mk();
-    t.hub.setInboundRelay({ hold: t.hold, afterRouters: t.afterRouters, onDuplicate: t.onDuplicate });
+    t.hub.setInboundRelay({ handles: t.handles, hold: t.hold, afterRouters: t.afterRouters, onDuplicate: t.onDuplicate });
     t.hub.onReply(async () => true);
     const handler = jest.fn(async () => undefined);
     t.hub.onInbound('SMS', handler);
@@ -55,7 +56,7 @@ describe('MessagingHub.receive with the inbound relay participant', () => {
   it('duplicate providerRef before the create: onDuplicate is called once, no create/hold/router/handler', async () => {
     const t = mk();
     t.setDup({ id: 'ml_dup', channel: 'SMS', direction: 'IN', providerRef: MSG.providerRef });
-    t.hub.setInboundRelay({ hold: t.hold, afterRouters: t.afterRouters, onDuplicate: t.onDuplicate });
+    t.hub.setInboundRelay({ handles: t.handles, hold: t.hold, afterRouters: t.afterRouters, onDuplicate: t.onDuplicate });
     const router = jest.fn(async () => true);
     t.hub.onReply(router);
     const handler = jest.fn(async () => undefined);
@@ -75,7 +76,7 @@ describe('MessagingHub.receive with the inbound relay participant', () => {
     const dup = { id: 'ml_dup2', channel: 'SMS', direction: 'IN', providerRef: MSG.providerRef };
     t.setDup(dup);
     t.prisma.messageLog.findFirst.mockImplementationOnce(async () => null); // the pre-create lookup misses; the unique index decides
-    t.hub.setInboundRelay({ hold: t.hold, afterRouters: t.afterRouters, onDuplicate: t.onDuplicate });
+    t.hub.setInboundRelay({ handles: t.handles, hold: t.hold, afterRouters: t.afterRouters, onDuplicate: t.onDuplicate });
     const handler = jest.fn(async () => undefined);
     t.hub.onInbound('SMS', handler);
     const row = await t.hub.receive(MSG);
@@ -90,6 +91,19 @@ describe('MessagingHub.receive with the inbound relay participant', () => {
     const row = await t.hub.receive(MSG);
     expect(row.direction).toBe('IN');
     expect(t.prisma.$transaction).not.toHaveBeenCalled();
+    expect(t.calls).toEqual(['create']);
+  });
+
+  it('F2 channel scope: a channel the participant does not handle (EMAIL) keeps the original direct create — no transaction, no hold, no settle', async () => {
+    const t = mk();
+    t.handles.mockImplementation((channel: string) => channel === 'WHATSAPP');
+    t.hub.setInboundRelay({ handles: t.handles, hold: t.hold, afterRouters: t.afterRouters, onDuplicate: t.onDuplicate });
+    const row = await t.hub.receive({ channel: 'EMAIL', from: 'synthetic@example.test', text: 'synthetic inbound e-mail', providerRef: 'ses.INBOUND.FIXTURE.9' });
+    expect(row.direction).toBe('IN');
+    expect(t.handles).toHaveBeenCalledWith('EMAIL');
+    expect(t.prisma.$transaction).not.toHaveBeenCalled();
+    expect(t.hold).not.toHaveBeenCalled();
+    expect(t.afterRouters).not.toHaveBeenCalled();
     expect(t.calls).toEqual(['create']);
   });
 });

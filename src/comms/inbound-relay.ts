@@ -23,6 +23,17 @@ export const INBOUND_RELAY_PRODUCT = 'marketplace';
 export const INBOUND_RELAY_HOLD_MS = 120_000;
 export const INBOUND_RELAY_DEAD_SCRUB_MS = 7 * 24 * 3600_000;
 export const ROUTER_CLAIMED_REASON = 'ROUTER_CLAIMED';
+/** F2: the explicit bc-side switch, default OFF. Only `true` enables the relay; any other value is a start-up error (value never echoed). */
+export const INBOUND_RELAY_ENABLED_FLAG = 'COMMS_INBOUND_RELAY';
+export function isInboundRelayEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const v = (env[INBOUND_RELAY_ENABLED_FLAG] ?? '').trim().toLowerCase();
+  if (v === '') return false;
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  throw new Error(`${INBOUND_RELAY_ENABLED_FLAG} must be true or false`);
+}
+/** F2 channel scope: the relay feeds the Marketplace booking handler, which listens on WHATSAPP only (`hub.onInbound('WHATSAPP', ...)`). */
+export const INBOUND_RELAY_CHANNELS: readonly string[] = ['WHATSAPP'];
 
 export interface InboundRelayMessage extends InboundMessage { logId: string }
 
@@ -94,6 +105,8 @@ export interface InboundRelayDeps {
   now?: () => number;
   holdMs?: number;
   deadScrubAfterMs?: number;
+  /** F2: creation gate, default ON inside the service; CommsService passes the `COMMS_INBOUND_RELAY` boot value and only registers the hub participant when it is true. */
+  enabled?: () => boolean;
   logger?: { warn(msg: string): void; log?(msg: string): void };
 }
 
@@ -101,15 +114,21 @@ export class InboundRelayService implements InboundRelayParticipant {
   private readonly now: () => number;
   private readonly holdMs: number;
   private readonly deadScrubAfterMs: number;
+  private readonly enabled: () => boolean;
+  /** F1: cursor carried across ticks so a long run of already-scrubbed DEAD rows can never starve the unscubbed ones behind it. */
+  private scrubCursor?: string;
   private warnedNoCallback = false;
 
   constructor(private readonly deps: InboundRelayDeps) {
     this.now = deps.now ?? Date.now;
     this.holdMs = deps.holdMs ?? INBOUND_RELAY_HOLD_MS;
     this.deadScrubAfterMs = deps.deadScrubAfterMs ?? INBOUND_RELAY_DEAD_SCRUB_MS;
+    this.enabled = deps.enabled ?? (() => true);
   }
 
   private get prisma() { return this.deps.prisma; }
+  /** F2: true only for the channels the Marketplace receiver handles (WHATSAPP). */
+  handles(channel: string): boolean { return INBOUND_RELAY_CHANNELS.includes(channel); }
   private decide(m: InboundMessage): Promise<{ claim: boolean }> {
     return this.deps.decide ? this.deps.decide(m) : wouldRoute(this.prisma, m, { now: this.now() });
   }
@@ -139,6 +158,7 @@ export class InboundRelayService implements InboundRelayParticipant {
 
   /** Inside receive's IN-row transaction. */
   async hold(tx: any, m: InboundMessage, row: { id: string }): Promise<void> {
+    if (!this.handles(m.channel) || !this.enabled()) return;
     if (!(await this.relayReady(tx))) return;
     await this.insertRelay(tx, m, row.id, true);
   }
@@ -168,6 +188,7 @@ export class InboundRelayService implements InboundRelayParticipant {
   }
 
   async onDuplicate(m: InboundMessage, row: { id: string }): Promise<void> {
+    if (!this.handles(m.channel) || !this.enabled()) return;
     const dedupeKey = inboundRelayDedupeKey(m, row.id);
     const relay = await this.prisma.outboxEvent.findUnique({ where: { dedupeKey } });
     if (relay) {
@@ -188,6 +209,10 @@ export class InboundRelayService implements InboundRelayParticipant {
     if (!payload || payload.scrubbed === true) return; // already delivered and scrubbed: a redelivery is a no-op
     const m = decodeInboundRelayPayload(payload);
     if (!m) throw new Error('inbound relay payload has no message');
+    if (!this.handles(m.channel)) { // F2: never post a channel the receiver does not handle (e.g. EMAIL) to the booking callback
+      await this.cancel(event.id, 'CHANNEL_NOT_RELAYED');
+      throw new OutboxCancelledError('CHANNEL_NOT_RELAYED');
+    }
     if (payload.held === true) {
       const decision = await this.decide(m);
       if (decision.claim) {
@@ -200,17 +225,36 @@ export class InboundRelayService implements InboundRelayParticipant {
     await this.prisma.outboxEvent.updateMany({ where: { id: event.id }, data: { payload: scrubInboundRelayPayload(payload) as any } });
   }
 
-  /** Periodic scrub of DEAD relay rows older than 7 days (called from CommsService.tick); returns the number scrubbed. */
+  /**
+   * Periodic scrub of DEAD relay rows older than 7 days (called from CommsService.tick); returns the number scrubbed.
+   * F1 (PII at rest): ROUTER_CLAIMED rows are already scrubbed and can dominate DEAD, so this pages over ALL old DEAD rows in
+   * `id` order with a cursor and a persistent cross-tick position; a 200-row page of already-scrubbed rows can never starve an
+   * unscubbed row behind it.
+   */
   async scrubDead(now: Date = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - this.deadScrubAfterMs);
-    const rows = await this.prisma.outboxEvent.findMany({ where: { type: INBOUND_RELAY_TYPE, status: 'DEAD', createdAt: { lt: cutoff } }, take: 200 });
+    const PAGE = 200;
+    const MAX_PAGES = 100; // up to 20k rows per tick; the cursor persists for the next tick when the cap is hit
+    let cursor = this.scrubCursor;
+    let exhausted = false;
     let n = 0;
-    for (const r of rows) {
-      const payload = r.payload as InboundRelayPayload;
-      if (payload?.scrubbed === true) continue;
-      await this.prisma.outboxEvent.updateMany({ where: { id: r.id, status: 'DEAD' }, data: { payload: scrubInboundRelayPayload(payload) as any } });
-      n++;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const rows = await this.prisma.outboxEvent.findMany({
+        where: { type: INBOUND_RELAY_TYPE, status: 'DEAD', createdAt: { lt: cutoff } },
+        orderBy: { id: 'asc' }, take: PAGE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      if (rows.length === 0) { exhausted = true; break; }
+      for (const r of rows) {
+        const payload = r.payload as InboundRelayPayload;
+        if (payload?.scrubbed === true) continue;
+        await this.prisma.outboxEvent.updateMany({ where: { id: r.id, status: 'DEAD' }, data: { payload: scrubInboundRelayPayload(payload) as any } });
+        n++;
+      }
+      cursor = rows[rows.length - 1].id;
+      if (rows.length < PAGE) { exhausted = true; break; }
     }
+    this.scrubCursor = exhausted ? undefined : cursor;
     return n;
   }
 }

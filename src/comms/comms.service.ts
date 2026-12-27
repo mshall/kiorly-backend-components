@@ -19,7 +19,7 @@ import { PgRateLimiter } from '../common/rate-limit';
 import { checkVariables, render, TEMPLATE_PREFIX, withLinks, type CommsTemplate } from './comms-templates';
 import { CommsAdminService } from './comms-admin.service';
 import { wouldRoute } from './reply-routing';
-import { InboundRelayService, INBOUND_RELAY_TYPE, MESSAGING_INBOUND_RECEIVED, type InboundRelayMessage } from './inbound-relay';
+import { InboundRelayService, INBOUND_RELAY_TYPE, MESSAGING_INBOUND_RECEIVED, isInboundRelayEnabled, type InboundRelayMessage } from './inbound-relay';
 import { parseSecretRef } from '../channel-config/channel-config-public';
 import { purposeClass, route, type Suppression } from './comms-routing';
 import { WebPushSender, type WebPushSubscription } from './web-push.sender';
@@ -73,13 +73,17 @@ export class CommsService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     this.outbox.register(CALLBACK, (e) => this.deliverCallback(e.payload));
+    // F2: explicit bc-side switch, default OFF. Only `COMMS_INBOUND_RELAY=true` registers the hub participant; otherwise receive() keeps the
+    // old direct-create path (no transaction, no HELD row) even when the marketplace product already has a callbackUrl.
+    const relayEnabled = isInboundRelayEnabled();
     this.inboundRelay = new InboundRelayService({
       prisma: this.prisma as never,
       modeOf: (channel) => this.hub.channelMode(channel as never),
       post: (m, meta) => this.postInboundRelay(m, meta),
+      enabled: () => relayEnabled,
       logger: this.log,
     });
-    this.hub.setInboundRelay(this.inboundRelay);
+    if (relayEnabled) this.hub.setInboundRelay(this.inboundRelay);
     this.outbox.register(INBOUND_RELAY_TYPE, (e) => this.inboundRelay.deliver(e));
     this.hub.onSuppressed((e) => this.fanOutOptOut({ ...e, lifted: false }));
     this.hub.onReply((m) => this.routeReply(m as never));

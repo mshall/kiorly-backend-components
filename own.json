@@ -236,6 +236,7 @@
   "comms/reply-routing.unit.spec.ts",
   "comms/inbound-relay.ts",
   "comms/inbound-relay.unit.spec.ts",
+  "comms/inbound-relay-gate.unit.spec.ts",
   "messaging/inbound-relay.contract.ts",
   "messaging/inbound-relay-hub.unit.spec.ts",
   "outbox/outbox-cancel.unit.spec.ts",

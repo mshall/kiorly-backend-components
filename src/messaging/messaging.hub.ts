@@ -234,7 +234,8 @@ export class MessagingHub implements OnModuleInit, OnModuleDestroy {
    */
   async receive(m: InboundMessage): Promise<Awaited<ReturnType<PrismaService['messageLog']['create']>> & { duplicate?: boolean }> {
     const market = m.market ?? 'EG';
-    const relay = this.inboundRelay;
+    // F2: only the channels the participant handles (WHATSAPP) take the transaction/HELD-row path; other channels stay byte-identical to the old path.
+    const relay = this.inboundRelay && this.inboundRelay.handles(m.channel) ? this.inboundRelay : undefined;
     const reconcileDuplicate = async (dup: any) => {
       if (relay) await relay.onDuplicate(m, dup).catch((e: Error) => this.log.warn(`inbound relay duplicate reconcile failed: ${e.message}`));
       return { ...dup, duplicate: true };

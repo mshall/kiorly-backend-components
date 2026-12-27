@@ -31,7 +31,13 @@ function mkStore(opts: { callbackUrl?: string | null } = {}) {
       return { count };
     }),
     findUnique: jest.fn(async ({ where }: any) => (where.dedupeKey !== undefined ? rows.find((r) => r.dedupeKey === where.dedupeKey) ?? null : rows.find((r) => r.id === where.id) ?? null)),
-    findMany: jest.fn(async ({ where }: any) => rows.filter((r) => (!where.type || r.type === where.type) && (!where.status || r.status === where.status) && (!where.createdAt?.lt || r.createdAt < where.createdAt.lt))),
+    findMany: jest.fn(async ({ where, orderBy, take, cursor, skip }: any) => {
+      let out = rows.filter((r) => (!where.type || r.type === where.type) && (!where.status || r.status === where.status) && (!where.createdAt?.lt || r.createdAt < where.createdAt.lt));
+      if (orderBy?.id === 'asc') out = [...out].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      if (cursor?.id) { const i = out.findIndex((r) => r.id === cursor.id); if (i >= 0) out = out.slice(i + (skip ?? 0)); }
+      if (take !== undefined) out = out.slice(0, take);
+      return out;
+    }),
     updateMany: jest.fn(async ({ where, data }: any) => {
       let count = 0;
       for (const r of rows) {
@@ -264,6 +270,55 @@ describe('scrubDead: DEAD relay rows are scrubbed after 7 days, never other type
     expect((young.payload as InboundRelayPayload).scrubbed).not.toBe(true);
     expect((other.payload as InboundRelayPayload).scrubbed).not.toBe(true);
     await expect(svc.scrubDead(new Date(now))).resolves.toBe(0);
+  });
+
+  it('F1 (PII at rest): more than 200 already-scrubbed DEAD rows ahead never starve an unscubbed row behind them', async () => {
+    const store = mkStore({ callbackUrl: 'https://product.example/cb' });
+    const { svc } = mkService(store);
+    const now = Date.now();
+    const old = new Date(now - INBOUND_RELAY_DEAD_SCRUB_MS - 60_000);
+    // 205 ROUTER_CLAIMED-style rows: already scrubbed, DEAD, old. Ids sort BEFORE the single unscrubbed row.
+    for (let i = 0; i < 205; i++) {
+      store.rows.push({ id: `dead_${String(i).padStart(3, '0')}`, type: INBOUND_RELAY_TYPE, aggregateType: 'MessageLog', aggregateId: `ml_${i}`, target: 'PRODUCT:marketplace', status: 'DEAD', attempts: 0, lastError: ROUTER_CLAIMED_REASON, createdAt: old, sentAt: null, dedupeKey: `wamid.DEAD.${i}`, nextAttemptAt: old, payload: { product: 'marketplace', eventId: `inbound:wamid.DEAD.${i}`, type: MESSAGING_INBOUND_RECEIVED, held: false, scrubbed: true } });
+    }
+    const raw = encodeInboundRelayPayload({ logId: 'ml_late', ...m({ providerRef: 'wamid.LATE.UNSCRUBBED' }) }, { held: false, mode: 'real' });
+    expect(JSON.stringify(raw)).not.toContain(PHONE); // ciphertext still holds PII at rest until scrubbed
+    store.rows.push({ id: 'zzz_unscrubbed', type: INBOUND_RELAY_TYPE, aggregateType: 'MessageLog', aggregateId: 'ml_late', target: 'PRODUCT:marketplace', status: 'DEAD', attempts: 8, lastError: 'callback 503', createdAt: old, sentAt: null, dedupeKey: 'wamid.LATE.UNSCRUBBED', nextAttemptAt: old, payload: raw });
+    const updateCallsBefore = store.outboxEvent.updateMany.mock.calls.length;
+    await expect(svc.scrubDead(new Date(now))).resolves.toBe(1);
+    const late = store.rows.find((r) => r.id === 'zzz_unscrubbed');
+    expect((late.payload as InboundRelayPayload).scrubbed).toBe(true);
+    expect((late.payload as InboundRelayPayload).dataEnc).toBeUndefined();
+    expect(JSON.stringify(late.payload)).not.toContain(PHONE);
+    expect(store.outboxEvent.updateMany.mock.calls.length - updateCallsBefore).toBe(1); // only the unscubbed row was updated; the 205 scrubbed rows were paged past
+    await expect(svc.scrubDead(new Date(now))).resolves.toBe(0);
+  });
+});
+
+describe('F2 channel scope and default-OFF gate of the relay service', () => {
+  it('handles only WHATSAPP: hold, afterRouters and onDuplicate create no relay row for EMAIL/SMS/PUSH even with a callbackUrl', async () => {
+    const store = mkStore({ callbackUrl: 'https://product.example/cb' });
+    const { svc, decide } = mkService(store);
+    expect(svc.handles('WHATSAPP')).toBe(true);
+    expect(svc.handles('EMAIL')).toBe(false);
+    expect(svc.handles('SMS')).toBe(false);
+    expect(svc.handles('PUSH')).toBe(false);
+    for (const [channel, from] of [['EMAIL', 'synthetic@example.test'], ['SMS', '+201000000333'], ['PUSH', 'tok-synthetic']] as const) {
+      const msg = m({ channel, from, providerRef: `inbound.${channel}.FIXTURE.1` });
+      await svc.hold(store.prisma, msg, { id: `ml_${channel}` });
+      await svc.onDuplicate(msg, { id: `ml_${channel}` });
+    }
+    expect(store.rows).toHaveLength(0);
+    expect(decide).not.toHaveBeenCalled();
+    expect(store.prisma.commsProductConfig.findUnique).not.toHaveBeenCalled();
+  });
+  it('an explicit enabled() gate returning false makes hold and onDuplicate no-ops (belt and braces with the CommsService boot gate)', async () => {
+    const store = mkStore({ callbackUrl: 'https://product.example/cb' });
+    const { svc, decide } = mkService(store, { enabled: () => false });
+    await svc.hold(store.prisma, m(), { id: 'ml_1' });
+    await svc.onDuplicate(m(), { id: 'ml_1' });
+    expect(store.rows).toHaveLength(0);
+    expect(decide).not.toHaveBeenCalled();
   });
 });
 
