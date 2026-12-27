@@ -1,6 +1,6 @@
 import { ApiError } from '../common/errors';
 import { HttpPortTransport, PortRegistry } from '../service-ports/service-ports-public';
-import { PAY_OWNER_OPS, PAY_OWNER_PORT_NAME, payOwnerKey, payOwnerPortMode, safeKey, type PayOwnerPort } from '../common/ports/pay-owner-port';
+import { PAY_OWNER_OPS, PAY_OWNER_PORT_NAME, PayOwnerPortError, payOwnerKey, payOwnerPortMode, safeKey, type PayOwnerPort } from '../common/ports/pay-owner-port';
 import { LocalPayOwnerPort, type IntentRow, type PayOwnerPayService, type RefundRow } from './local-pay-owner-port';
 import { PayOwnerPortHandlers } from './pay-owner-port-handlers';
 import { PayOwnerPortModule, assertPayOwnerPortConfig } from './pay-owner-port.module';
@@ -206,5 +206,93 @@ describe('the route: PayService money writes go to the owner, never to this data
   it('uninstall restores every original (rollback without a restart)', async () => {
     const { wire, svc, inst, local } = await setup();
     try { inst.uninstall(); expect(await svc.createDepositIntent()).toBe('LOCAL'); expect(await svc.reviewRelease()).toBe('LOCAL'); expect(local).toEqual(['createDepositIntent', 'reviewRelease']); expect(wire.requests).toHaveLength(0); } finally { await wire.close(); }
+  });
+});
+
+describe('getPaymentTenant on LocalPayOwnerPort and through the routed money path (F4 Option A)', () => {
+  const gpt = (p: PayOwnerPort, q: Record<string, unknown>) => (p as unknown as { getPaymentTenant(q: Record<string, unknown>): Promise<{ tenantRef: string; bookingId: string | null } | null> }).getPaymentTenant(q);
+
+  it('LOCAL PayService read: returns only the 2 tenant keys, maps 404 to null, and on owner read failure throws 503 PAY_OWNER_UNAVAILABLE without any money call', async () => {
+    const { pay, calls } = fakePay();
+    pay.getIntent = async (id: string) => {
+      if (id === 'pay_found') return { id, clinicId: 'clinic_a', bookingId: 'bk_9', sub: 'sub_secret', status: 'CAPTURED', amountMinor: 54321, currency: 'EGP', purpose: 'DEPOSIT' } as IntentRow;
+      if (id === 'pay_order') return { id, clinicId: 'lab:l1', orderRef: 'o1', sub: null, status: 'CREATED', amountMinor: 999, currency: 'EGP', purpose: 'LAB' } as IntentRow;
+      if (id === 'pay_down') throw new Error('database connection refused');
+      throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
+    };
+    const p = LocalPayOwnerPort.over(pay);
+    const v = await gpt(p, { product: 'marketplace', paymentId: 'pay_found' });
+    expect(v).toEqual({ tenantRef: 'clinic_a', bookingId: 'bk_9' });
+    expect(Object.keys(v!).sort()).toEqual(['bookingId', 'tenantRef']);
+    for (const k of ['amountMinor', 'status', 'sub', 'purpose', 'currency', 'psp', 'checkoutUrl']) expect(v).not.toHaveProperty(k);
+    expect(await gpt(p, { product: 'marketplace', paymentId: 'pay_order' })).toEqual({ tenantRef: 'lab:l1', bookingId: null });
+    expect(await gpt(p, { product: 'marketplace', paymentId: 'pay_missing' })).toBeNull();
+    expect(await code(gpt(p, { product: 'marketplace', paymentId: 'pay_down' }))).toBe('503 PAY_OWNER_UNAVAILABLE');
+    const moneyCalls = calls.filter((c) => !['getIntent', 'intentForBooking'].includes(c[0] as string));
+    expect(moneyCalls).toEqual([]);
+  });
+
+  it('wrong or missing product and malformed paymentId never reach PayService.getIntent (0 lookups, 0 money calls)', async () => {
+    const { pay } = fakePay();
+    let lookups = 0;
+    const orig = pay.getIntent;
+    pay.getIntent = async (id: string) => { lookups++; return orig(id); };
+    const p = LocalPayOwnerPort.over(pay);
+    for (const q of [
+      { paymentId: 'pay_1' },
+      { product: '', paymentId: 'pay_1' },
+      { product: 'not a safe id', paymentId: 'pay_1' },
+      { product: 'marketplace', paymentId: '' },
+      { product: 'marketplace', paymentId: 'bad/id' },
+    ]) {
+      expect(await code(gpt(p, q))).toBe('400 PAY_OWNER_BAD_INPUT');
+    }
+    expect(lookups).toBe(0);
+    // tenantRef is NOT required on input, unlike getIntent
+    expect(await gpt(p, { product: 'marketplace', paymentId: 'pay_x' })).toBeNull();
+    expect(lookups).toBe(1);
+  });
+
+  it('PAY_OWNER_OPS marks getPaymentTenant non-mutating and PORT_DEFS carries it as a non-mutating read', async () => {
+    expect((PAY_OWNER_OPS as Record<string, boolean>).getPaymentTenant).toBe(false);
+    const { PORT_DEFS } = await import('../common/ports/port-definitions');
+    expect((PORT_DEFS['pay-owner'].ops as Record<string, { mutating: boolean }>).getPaymentTenant?.mutating).toBe(false);
+  });
+
+  it('route integration: tenantOfPayment from getPaymentTenant routes refund by real owner tenant, null gives 404 PAY_OWNER_NOT_FOUND with 0 refund calls, 503 stops before refund', async () => {
+    const state = { tenant: { tenantRef: 'clinic_a', bookingId: 'bk_1' } as { tenantRef: string; bookingId: string | null } | null, down: false };
+    const refundCalls: unknown[] = [];
+    const port = {
+      mode: 'REMOTE' as const,
+      getPaymentTenant: async (q: { product: string; paymentId: string }) => {
+        if (state.down) throw new PayOwnerPortError(503, 'PAY_OWNER_UNAVAILABLE', 'owner down');
+        return state.tenant;
+      },
+      refund: async (c: unknown) => { refundCalls.push(c); return { outcome: 'REFUNDED', paymentId: 'pay_x', refundId: 'rf_1', amountMinor: 100, status: 'SUCCEEDED', reason: 'R' }; },
+    } as unknown as PayOwnerPort;
+    const localRan: string[] = [];
+    const svc: Record<string, unknown> = {};
+    for (const n of [...ROUTED_METHODS, ...DENIED_METHODS]) svc[n] = async () => { localRan.push(n); return 'LOCAL'; };
+    const inst = installPayOwnerRoute(svc, port, {
+      product: 'marketplace',
+      tenantOfBooking: async () => null,
+      tenantOfPayment: async (paymentId: string) => (await gpt(port, { product: 'marketplace', paymentId }))?.tenantRef ?? null,
+    });
+    try {
+      const callSvc = svc as Record<string, (...a: any[]) => Promise<any>>;
+      const ok = await callSvc.refund('pay_x', { reason: 'R', amountMinor: 100, idempotencyKey: 'refund-key:pay_x:1' });
+      expect(ok).toMatchObject({ status: 'SUCCEEDED' });
+      expect(refundCalls).toHaveLength(1);
+      expect((refundCalls[0] as { tenantRef: string }).tenantRef).toBe('clinic_a');
+
+      state.tenant = null;
+      await expect(callSvc.refund('pay_unknown', { reason: 'R', amountMinor: 100, idempotencyKey: 'refund-key:pay_unknown:1' })).rejects.toMatchObject({ status: 404, code: 'PAY_OWNER_NOT_FOUND' });
+      expect(refundCalls).toHaveLength(1); // no money call on unknown payment
+
+      state.down = true;
+      await expect(callSvc.refund('pay_x', { reason: 'R', amountMinor: 100, idempotencyKey: 'refund-key:pay_x:2' })).rejects.toMatchObject({ status: 503, code: 'PAY_OWNER_UNAVAILABLE' });
+      expect(refundCalls).toHaveLength(1); // no money call on owner down
+      expect(localRan).toEqual([]); // never fell back to local DB money code
+    } finally { inst.uninstall(); }
   });
 });

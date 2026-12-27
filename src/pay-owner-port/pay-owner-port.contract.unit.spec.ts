@@ -225,3 +225,67 @@ describe('PayOwnerPort REMOTE: failure, timeout and retry (no partial money stat
     expect(e).toMatchObject({ status: 400, code: 'PAY_OWNER_CARD_DATA_REFUSED' });
   });
 });
+
+type TenantLookupFn = (q: Record<string, unknown>) => Promise<{ tenantRef: string; bookingId: string | null } | null>;
+const lookupTenant = (port: PayOwnerPort, q: Record<string, unknown>) => (port as unknown as { getPaymentTenant: TenantLookupFn }).getPaymentTenant(q);
+
+describe('getPaymentTenant (F4 Option A): minimal tenant key by paymentId, fail closed, never a money effect', () => {
+  describe.each([['fixture', direct], ['remote', remote]] as const)('mode %s', (_n, make) => {
+    let r: Rig;
+    beforeEach(async () => { r = await make(); });
+    afterEach(async () => { await r.close(); });
+
+    it('returns exactly { tenantRef, bookingId } (no amount, card, status or sub fields), with no tenantRef or idempotency key required on input', async () => {
+      const d = await r.port.createIntent(deposit('clinic_a', 'bk_tenant_1'));
+      const o = await r.port.createIntent({ ...T('ph:p1', 'order-intent:PHARMACY:o_tenant_1'), kind: 'ORDER', reference: 'o_tenant_1', purpose: 'PHARMACY', sub: 'sub_1', amountMinor: 5_000, currency: 'EGP' });
+      const beforeLedger = r.owner.ledger.length;
+      const v1 = await lookupTenant(r.port, { product: 'marketplace', paymentId: d.paymentId });
+      expect(v1).toEqual({ tenantRef: 'clinic_a', bookingId: 'bk_tenant_1' });
+      expect(Object.keys(v1!).sort()).toEqual(['bookingId', 'tenantRef']);
+      const v2 = await lookupTenant(r.port, { product: 'marketplace', paymentId: o.paymentId });
+      expect(v2).toEqual({ tenantRef: 'ph:p1', bookingId: null });
+      expect(Object.keys(v2!).sort()).toEqual(['bookingId', 'tenantRef']);
+      expect(r.owner.ledger).toHaveLength(beforeLedger); // pure read, zero ledger movement
+      if (r.wire) {
+        const calls = r.wire.requests.filter((x) => x.op === 'getPaymentTenant');
+        expect(calls.length).toBeGreaterThanOrEqual(2);
+        expect(calls.every((x) => x.key === undefined)).toBe(true); // no idempotency header sent or demanded
+      }
+    });
+
+    it('unknown payment returns null; a spoofed tenantRef in the query never overrides the owner tenant', async () => {
+      expect(await lookupTenant(r.port, { product: 'marketplace', paymentId: 'pay_does_not_exist' })).toBeNull();
+      const d = await r.port.createIntent(deposit('clinic_a', 'bk_spoof_1'));
+      expect(await lookupTenant(r.port, { product: 'marketplace', paymentId: d.paymentId, tenantRef: 'clinic_attacker' })).toEqual({ tenantRef: 'clinic_a', bookingId: 'bk_spoof_1' });
+    });
+
+    it('wrong or missing product and malformed paymentId are refused 400 before the owner lookup, never a money call', async () => {
+      const d = await r.port.createIntent(deposit('clinic_a', 'bk_badprod_1'));
+      for (const badQ of [
+        { paymentId: d.paymentId },
+        { product: '', paymentId: d.paymentId },
+        { product: 'bad product with spaces', paymentId: d.paymentId },
+        { product: undefined, paymentId: d.paymentId },
+      ]) {
+        const codeVal = await lookupTenant(r.port, badQ).then(() => 'OK', (e) => `${(e as { status?: number }).status} ${(e as { code?: string }).code}`);
+        expect(codeVal).toBe('400 PAY_OWNER_BAD_INPUT');
+      }
+      for (const badPid of [undefined, '', 'has spaces', 'x'.repeat(121)]) {
+        const codeVal = await lookupTenant(r.port, { product: 'marketplace', paymentId: badPid }).then(() => 'OK', (e) => `${(e as { status?: number }).status} ${(e as { code?: string }).code}`);
+        expect(codeVal).toBe('400 PAY_OWNER_BAD_INPUT');
+      }
+      expect(r.owner.executed.createIntent).toBe(1); // no extra intent or money op ran
+      expect(await r.port.getIntent({ product: 'provider', tenantRef: 'clinic_a', paymentId: d.paymentId })).not.toBeNull();
+    });
+  });
+
+  it('REMOTE owner unreachable or down fails closed with 503 PAY_OWNER_UNAVAILABLE (never null, never a local fallback)', async () => {
+    const wire = await startFixturePayOwnerServer({ secret: SECRET });
+    const port = new RemotePayOwnerPort(new HttpPortTransport({ env: { SEPARATION_PEER_SHARED_URL: wire.url, SEPARATION_PORT_SECRET: SECRET, SEPARATION_PORT_CALLER: 'provider' }, retryBudget: false, random: () => 0, sleep: async () => undefined }));
+    await wire.close();
+    const e = await lookupTenant(port, { product: 'marketplace', paymentId: 'pay_any' }).then(() => 'OK', (x) => x);
+    expect(e).toBeInstanceOf(PayOwnerPortError);
+    expect((e as PayOwnerPortError).status).toBe(503);
+    expect((e as PayOwnerPortError).code).toBe('PAY_OWNER_UNAVAILABLE');
+  });
+});
