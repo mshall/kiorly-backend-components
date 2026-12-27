@@ -84,11 +84,18 @@ describe('jit-grant-port leaf contract', () => {
       const sites = walk(join(__dirname, '..', '..')).filter((f) => /Record<PortName\b/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(f.indexOf('src/')));
       expect(sites).toEqual(['src/common/ports/port-definitions.ts']);
     });
-    it('the leaf imports nothing (no Nest, no Prisma, no src/auth) and nothing in src outside tests imports it yet', () => {
+    it('the leaf imports nothing (no Nest, no Prisma, no src/auth); P1b wires only the intended consumers to it', () => {
       const leaf = readFileSync(join(__dirname, 'jit-grant-port.ts'), 'utf8');
       expect(/^\s*(import|export .* from)\b/m.test(leaf)).toBe(false);
-      const users = walk(join(__dirname, '..', '..')).filter((f) => !/jit-grant-port\.ts$|jit-grant-envelope\.ts$|jit-grant-port-public\.ts$/.test(f) && /jit-grant-port(-public)?['"]|jit-grant-envelope['"]/.test(readFileSync(f, 'utf8')));
-      expect(users).toEqual([]);
+      const users = walk(join(__dirname, '..', '..')).filter((f) => !/jit-grant-port\.ts$|jit-grant-envelope\.ts$|jit-grant-port-public\.ts$/.test(f) && /jit-grant-port(-public)?['"]|jit-grant-envelope['"]/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(f.indexOf('src/')));
+      expect(users.sort()).toEqual([
+        'src/auth/auth-public.ts',
+        'src/auth/jwt-auth.guard.ts',
+        'src/jit-grant-port/jit-grant-port-handlers.ts',
+        'src/jit-grant-port/jit-grant-port.module.ts',
+        'src/jit-grant-port/local-jit-grant-reader.ts',
+        'src/jit-grant-port/remote-jit-grant-reader.ts',
+      ].sort());
     });
   });
 });

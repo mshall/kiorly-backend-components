@@ -153,6 +153,14 @@
   "jit-grant-port/jit-grant-envelope.ts",
   "jit-grant-port/jit-grant-envelope.unit.spec.ts",
   "jit-grant-port/jit-grant-port-public.ts",
+  "jit-grant-port/local-jit-grant-reader.ts",
+  "jit-grant-port/local-jit-grant-reader.unit.spec.ts",
+  "jit-grant-port/remote-jit-grant-reader.ts",
+  "jit-grant-port/remote-jit-grant-reader.unit.spec.ts",
+  "jit-grant-port/jit-grant-port-handlers.ts",
+  "jit-grant-port/jit-grant-port.module.ts",
+  "jit-grant-port/jit-grant-port.module-graph.unit.spec.ts",
+  "jit-grant-port/jit-grant-guard.unit.spec.ts",
   "common/ports/pay-owner-port.ts",
   "pay-owner-port/fixture-pay-owner.ts",
   "pay-owner-port/local-pay-owner-port.ts",
@@ -257,7 +265,11 @@
   "service-ports/notify-route.ts",
   "service-ports/notify-route.unit.spec.ts",
   "patient/identity-readiness-op.ts",
-  "service-ports/patient-identity-readiness-op.unit.spec.ts"
+  "service-ports/patient-identity-readiness-op.unit.spec.ts",
+  "common/ports/product-key-owner-port.ts",
+  "product-key-owner-port/remote-product-key-owner-port.ts",
+  "product-key-owner-port/product-key-owner-port-public.ts",
+  "product-key-owner-port/product-key-owner-port.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
