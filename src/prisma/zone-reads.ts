@@ -1,5 +1,6 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import type { PrismaService } from './prisma.service';
+import type { EntitySetScope } from '../common/ports/entity-set-scope';
 
 /**
  * Boundary rule R4 (Docs/SERVICE_SEPARATION_DESIGN.md sections 5, 6 and 9): SHARED platform code must not touch a table owned by the MARKETPLACE or PROVIDER zone.
@@ -14,6 +15,11 @@ import type { PrismaService } from './prisma.service';
 type ReadOp = 'findMany' | 'findFirst' | 'findFirstOrThrow' | 'findUnique' | 'findUniqueOrThrow' | 'count' | 'aggregate' | 'groupBy';
 type Delegates = { [K in keyof PrismaService as PrismaService[K] extends { findMany: unknown } ? K : never]: PrismaService[K] };
 export type ZoneReader<D extends keyof Delegates> = Pick<Delegates[D], Extract<keyof Delegates[D], ReadOp>>;
+/** Scoped findMany view (AH-C2 P12-13b): the optional scope is checked by the owner policy, never passed to Prisma as a filter. */
+type RelFindMany = PrismaService['identityRelationship']['findMany'];
+/** The 14 policy columns (`PLATFORM_ZONE_READ_POLICY.IdentityRelationship.selectFields`): the owner never returns `reason`, `market`, `version` or other unlisted columns, so the type must not promise them. */
+type ScopedRelRow = Pick<Awaited<ReturnType<RelFindMany>>[number], 'id' | 'type' | 'sourceKind' | 'sourceId' | 'targetKind' | 'targetId' | 'branchId' | 'allBranches' | 'permissions' | 'restrictions' | 'status' | 'validFrom' | 'validTo' | 'evidenceRef'>;
+export interface ScopedZoneReader { findMany: (args?: Parameters<RelFindMany>[0], scope?: EntitySetScope) => Promise<ScopedRelRow[]>; }
 
 /** Model name -> read-only view. Add a model here only together with an adapter in its owner's module. */
 export interface ZoneReadCatalogue {
@@ -66,6 +72,7 @@ export interface ZoneReadCatalogue {
   PatientInsuranceMembership: ZoneReader<'patientInsuranceMembership'>;
   PartnerRegistration: ZoneReader<'partnerRegistration'>;
   PatientProfile: ZoneReader<'patientProfile'>; // AH-C2 P12-09: owned by the PLATFORM zone; a remote reader is allow-listed per operation (owner-port-catalogue)
+  IdentityRelationship: ScopedZoneReader; // AH-C2 P12-13b: scoped findMany only (14-column policy, ENTITY_SET scope)
 }
 export type ZoneReadModel = keyof ZoneReadCatalogue;
 

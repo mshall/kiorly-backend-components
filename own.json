@@ -63,6 +63,7 @@
   "service-profile/service-profile.ts",
   "service-profile/service-profile-public.ts",
   "service-profile/root-exclusion.unit.spec.ts",
+  "service-profile/admin-role.unit.spec.ts",
   "outbox/data-split/cross-db-events.ts",
   "prisma/data-split/data-clients.ts",
   "prisma/data-split/data-split-config.ts",
@@ -140,6 +141,13 @@
   "market/market-profile-snapshot.unit.spec.ts",
   "service-ports/platform-zone-read-policy.ts",
   "service-ports/patient-identity-read-ops.unit.spec.ts",
+  "patient/guardian-read-ops.ts",
+  "service-ports/guardian-read-ops.unit.spec.ts",
+  "service-ports/offboarding-relationship-store.ts",
+  "service-ports/platform-model-reader.ts",
+  "service-ports/offboarding-revoke-contract.ts",
+  "service-ports/p12-13b-scoped-and-offboarding.unit.spec.ts",
+  "common/ports/entity-set-scope.ts",
   "common/ports/direct-send-port.ts",
   "service-ports/direct-send-budget.ts",
   "service-ports/direct-send-port.contract.unit.spec.ts",
@@ -159,7 +167,8 @@
   "service-ports/ds-p3-1-caller-order.unit.spec.ts",
   "service-ports/ds-p3-2-budget-every-target.unit.spec.ts",
   "service-ports/ds-p3-3-retryable-not-final.unit.spec.ts",
-  "service-ports/ds-p3-4-body-required.unit.spec.ts"
+  "service-ports/ds-p3-4-body-required.unit.spec.ts",
+  "service-ports/ds-review-r5-w1002.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",

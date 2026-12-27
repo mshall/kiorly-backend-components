@@ -5,8 +5,12 @@ import { EngagementService, TEMPLATES, type NotifyKind } from '../engagement/eng
 import { ALL_CONSENT_PURPOSES, PatientService, type ConsentPurpose } from '../patient/patient-public';
 import { PayService } from '../pay/pay-public';
 import { PortRegistry } from './port-registry';
-import type { PortCallContext } from './port-contract';
+import { PortError, type PortCallContext } from './port-contract';
 import { PATIENT_IDENTITY_MARKET_RESOLVER, defaultPatientIdentityMarket, type PatientIdentityMarketResolver } from './patient-identity-market';
+import { isPortServed } from './port-config';
+import { PrismaService } from '../prisma/prisma.service';
+import { validateOffboardingRevokeInput } from './offboarding-revoke-contract';
+import { revokeOffboardingRelationships } from './offboarding-relationship-store';
 
 const requiredString = (v: unknown, field: string): string => {
   if (typeof v !== 'string' || !v.trim()) throw badRequest('INVALID_INPUT', `${field} is required`);
@@ -27,7 +31,7 @@ const optionalString = (v: unknown): string | undefined => (typeof v === 'string
  */
 @Injectable()
 export class SharedPortHandlers implements OnModuleInit {
-  constructor(private readonly registry: PortRegistry, private readonly patients: PatientService, private readonly pay: PayService, private readonly flags: FlagsService, private readonly engagement: EngagementService, @Optional() @Inject(PATIENT_IDENTITY_MARKET_RESOLVER) private readonly marketOf?: PatientIdentityMarketResolver) {}
+  constructor(private readonly registry: PortRegistry, private readonly patients: PatientService, private readonly pay: PayService, private readonly flags: FlagsService, private readonly engagement: EngagementService, @Optional() @Inject(PATIENT_IDENTITY_MARKET_RESOLVER) private readonly marketOf?: PatientIdentityMarketResolver, @Optional() private readonly prisma?: PrismaService) {}
   /** The one rule of resolveSubject and resolveSubjects: only fields the port contract already names (exists, sub, locale, profileComplete, market). `locale` is the profile's `preferredLocale` (it read a column that does not exist before 0.47.0 and was always null). */
   private async resolveOne(raw: unknown): Promise<Record<string, unknown>> {
     // ONE input rule for resolveSubject and resolveSubjects (fail closed): only a non-blank string of at most 200 characters is looked up, EXACTLY as sent (no trim, no coercion); anything else is { exists: false } without a read.
@@ -71,6 +75,19 @@ export class SharedPortHandlers implements OnModuleInit {
         throw e;
       }
     });
+    // AH-C2 P12-12a (additive, read only): G1 to G4. Same owner rule as guardianCheck, one place (patient/guardian-read-ops.ts). Fail closed on missing input; an unexpected failure propagates.
+    this.registry.register('patient-identity', 'guardianFacts', async (i: { sub?: unknown; dependantId?: unknown } = {}) => this.patients.guardianFacts(i));
+    this.registry.register('patient-identity', 'guardianSummary', async (i: { sub?: unknown; since?: unknown } = {}) => this.patients.guardianSummary(i));
+    this.registry.register('patient-identity', 'dependantsLive', async (i: { ids?: unknown } = {}) => this.patients.dependantsLive(i));
+    this.registry.register('patient-identity', 'guardianDependantIds', async (i: { sub?: unknown } = {}) => this.patients.guardianDependantIds(i));
+    if (isPortServed('patient-identity')) {
+      // AH-C2 P12-13b (design section 4.4): a write command is registered ONLY on the serving owner. On Marketplace (SERVE false) PortRegistry never holds it.
+      this.registry.register('patient-identity', 'offboardingRevokeRelationships', async (i: unknown) => {
+        if (!isPortServed('patient-identity')) throw new PortError(404, 'PORT_NOT_SERVED', 'patient-identity is not served by this service');
+        if (!this.prisma) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
+        return revokeOffboardingRelationships(this.prisma, validateOffboardingRevokeInput(i));
+      });
+    }
     this.registry.register('pay', 'intentForBooking', async (i: { bookingId: string }) => {
       const p = i?.bookingId ? await this.pay.intentForBooking(String(i.bookingId)) : null;
       return p ? { paymentId: p.id, status: p.status, amountMinor: p.amountMinor, currency: p.currency } : null;
