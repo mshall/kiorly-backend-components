@@ -95,6 +95,14 @@ export class SharedPortHandlers implements OnModuleInit {
         if (!this.prisma) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
         return revokeOffboardingRelationships(this.prisma, validateOffboardingRevokeInput(i));
       });
+      // AH-C2 P12-11d: the four PatientProfile write commands (W1 ensureProfile, W2 updateProfile, W3 incrementNoShow, W4 performDeletion in ONE owner transaction).
+      // Registered ONLY on the serving owner, like the command above; every op is mutating + non-durable (port-definitions), needs an idempotency key at the transport,
+      // and answers a narrow non-identifying projection (rules in patient/profile-write-ops.ts and patient/patient.service.ts).
+      const notServed = () => new PortError(404, 'PORT_NOT_SERVED', 'patient-identity is not served by this service');
+      this.registry.register('patient-identity', 'ensureProfile', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.ensureProfileCommand(i); });
+      this.registry.register('patient-identity', 'updateProfile', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.updateProfileCommand(i); });
+      this.registry.register('patient-identity', 'incrementNoShow', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.incrementNoShowCommand(i); });
+      this.registry.register('patient-identity', 'performDeletion', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.performDeletionCommand(i); });
     }
     this.registry.register('pay', 'intentForBooking', async (i: { bookingId: string }) => {
       const p = i?.bookingId ? await this.pay.intentForBooking(String(i.bookingId)) : null;
