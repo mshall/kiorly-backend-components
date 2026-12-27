@@ -17,16 +17,16 @@ export function signPortRequest(i: { caller: string; secret: string; method: str
   return { headers, nonce: s.nonce };
 }
 
-export type PortVerify = { ok: true; caller: string; nonce: string } | { ok: false; reason: 'missing_headers' | 'stale_timestamp' | 'bad_signature' | 'no_secret' };
+export type PortVerify = { ok: true; caller: string; nonce: string; /** index in `secrets` of the secret that verified the request (callee-side key derivation during rotation) */ secretIndex: number } | { ok: false; reason: 'missing_headers' | 'stale_timestamp' | 'bad_signature' | 'no_secret' };
 export function verifyPortRequest(i: { headers: Record<string, string | string[] | undefined>; method: string; path: string; body?: string; secrets: string[]; now?: number }): PortVerify {
   const h = (n: string) => { const v = i.headers[n.toLowerCase()] ?? i.headers[n]; return (Array.isArray(v) ? v[0] : v)?.trim(); };
   const key = h(KIORLY_HEADERS.clientKey), nonce = h(KIORLY_HEADERS.nonce);
   if (!key?.startsWith('svc:') || !nonce) return { ok: false, reason: 'missing_headers' };
   if (!i.secrets.length) return { ok: false, reason: 'no_secret' };
   let last: PortVerify = { ok: false, reason: 'bad_signature' };
-  for (const secret of i.secrets) {
+  for (const [idx, secret] of i.secrets.entries()) {
     const r = verifyKiorlyRequest({ headers: i.headers, method: i.method, path: i.path, body: i.body, secret, now: i.now, maxSkewMs: PORT_MAX_SKEW_MS });
-    if (r.ok) return { ok: true, caller: key.slice(4), nonce };
+    if (r.ok) return { ok: true, caller: key.slice(4), nonce, secretIndex: idx };
     last = { ok: false, reason: r.reason };
     if (r.reason !== 'bad_signature') break;
   }
