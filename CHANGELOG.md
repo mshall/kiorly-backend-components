@@ -2,7 +2,7 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
-## 0.56.0 (PROVISIONAL, renumber at merge: PR 204 takes 0.55.0 and E2-T2 is also open; minor, additive; Admin runtime step E2-T3, design `ADMIN_RUNTIME_AND_EDGE_DESIGN_2026-12-27.md` sections 3.1, 3.3, 3.5)
+## 0.59.0 (PROVISIONAL, renumber at merge: chain 0.55.0 PR 204, 0.56.0 bc12, 0.57.0 -4b, 0.58.0 PR 205 (E2-T2), then this; minor, additive; Admin runtime step E2-T3, design `ADMIN_RUNTIME_AND_EDGE_DESIGN_2026-12-27.md` sections 3.1, 3.3, 3.5)
 
 - New module `src/admin-runtime` (public file `admin-runtime-public.ts`), mounted by no composition in this version (E2-T4b mounts it for role `admin`): `GET admin/runtime/status` (role, artifact id, uptime, flag snapshot id and age, auth key set state and age, schema expected versus seen) and `GET admin/runtime/dependencies` (one row per dependency: `marketplace`, `provider`, `pay`, `passport`, `messaging`, `control-plane`, `event-bus`; states `ok`, `degraded`, `unavailable`, `unknown`, `stale`, `unauthorized`).
 - Both routes read last results only. A bounded background `DependencyProbeRunner` (timeout 2 s, interval 15 s jittered, never in a request, a failed or hung probe becomes `unavailable` without an error, nothing cached across a restart) runs only when a composition supplies probes; with none every dependency is `unknown` and the runner schedules nothing. The report never feeds `/health/ready`. A result older than three intervals is `stale` (a stale ok is never shown as ok); a corrupt or future-dated result is never `ok`.
