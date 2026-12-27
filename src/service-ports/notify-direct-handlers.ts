@@ -75,18 +75,24 @@ export class NotifyDirectHandlers implements OnModuleInit {
     return (fixed as readonly string[]).includes(requested ?? '') ? (requested as FailoverClass) : ((fixed as readonly string[])[0] as FailoverClass);
   }
 
-  /** Walks the configured failover order for the class over the given addresses. The deadline (owner clock) is checked before every attempt: a late call never starts another send. */
-  private async walk(i: SendDirectInput | SendSecureInput, addrs: Addr[], cls: FailoverClass, deadlineAtMs: number | undefined, logBody: string | undefined): Promise<Walk> {
+  /**
+   * The channel order of a request, decided BEFORE the budget is spent. The class order is a PRIORITY among the named targets, never a filter on what the caller named (B1, W1002): a named channel outside the class order is tried after the listed ones, PUSH (a device token, not part of the person-channel order) is first and never twice.
+   * A purpose with a FIXED order (`DIRECT_SEND_PURPOSE_ORDER`: one-time code, reveal link) stays closed. Zero eligible channels (schema-valid targets refused by channel policy) is a 422 `DIRECT_SEND_NO_ELIGIBLE_CHANNEL`; 400 `DIRECT_SEND_BAD_INPUT` stays for schema-invalid input only. The 422 is a terminal answer: `execIdempotent` stores it as a DONE final answer under the idempotency key (a replay sends nothing and spends nothing), so a caller must treat it as terminal, never as a retry.
+   */
+  private async planOrder(i: SendDirectInput | SendSecureInput, addrs: Addr[], cls: FailoverClass): Promise<MsgChannel[]> {
+    const byChannel = new Set(addrs.map((a) => a.channel));
+    const fixedOrder = DIRECT_SEND_PURPOSE_ORDER[i.purpose] as MsgChannel[] | undefined;
+    const configured = fixedOrder ?? failoverOrderFor(await this.hubOrThrow().config(i.market), cls);
+    const extras = fixedOrder ? [] : [...byChannel].filter((c) => c !== 'PUSH' && !configured.includes(c));
+    const order = [...(byChannel.has('PUSH') && !configured.includes('PUSH') ? ['PUSH' as MsgChannel] : []), ...configured, ...extras].filter((c) => byChannel.has(c));
+    if (order.length === 0) throw new PortError(422, DIRECT_SEND_ERROR.NO_ELIGIBLE_CHANNEL, 'no eligible channel for this purpose');
+    return order;
+  }
+
+  /** Walks the planned channel order over the given addresses. The deadline (owner clock) is checked before every attempt: a late call never starts another send. */
+  private async walk(i: SendDirectInput | SendSecureInput, addrs: Addr[], cls: FailoverClass, order: MsgChannel[], deadlineAtMs: number | undefined, logBody: string | undefined): Promise<Walk> {
     const hub = this.hubOrThrow();
     const byChannel = new Map(addrs.map((a) => [a.channel, a.value] as const));
-    const fixedOrder = DIRECT_SEND_PURPOSE_ORDER[i.purpose] as MsgChannel[] | undefined;
-    const configured = fixedOrder ?? failoverOrderFor(await hub.config(i.market), cls);
-    // PUSH is addressed by a device token, not by a person's phone or e-mail: it is not part of the person-channel failover order, so an explicit PUSH target is always tried (first, as the caller named it).
-    // B1 (W1002): the class order decides the PRIORITY among the targets, it never removes a channel the caller named (the repo default SECURITY order has no EMAIL, yet the cost-cap alert is an e-mail): a named channel outside the class order is tried after the listed ones. A purpose with a FIXED channel order (one-time code, reveal link) stays closed.
-    const extras = fixedOrder ? [] : [...new Set(addrs.map((a) => a.channel))].filter((c) => c !== 'PUSH' && !configured.includes(c));
-    const order = [...(byChannel.has('PUSH') && !configured.includes('PUSH') ? ['PUSH' as MsgChannel] : []), ...configured, ...extras].filter((c) => byChannel.has(c));
-    // never a final answer for an attempt that never happened: no usable channel is a loud 400 BEFORE anything is stored or sent
-    if (order.length === 0) throw bad('targets');
     let last: Walk = { outcome: 'FAILED', channel: null, messageLogId: null, retryable: false, invalidToken: false };
     let suppressed = 0, tried = 0;
     for (const channel of order) {
@@ -115,8 +121,10 @@ export class NotifyDirectHandlers implements OnModuleInit {
   async sendDirect(raw: unknown, ctx?: PortCallContext) {
     const input = assertSendDirectInput(raw);
     const addrs = addressesOf(input);
+    const cls = this.classOf(input.purpose, input.messageClass);
+    const order = await this.planOrder(input, addrs, cls); // before the budget: a refused request spends nothing
     await this.spend('sendDirect', input.purpose, ctx?.caller, addrs);
-    const w = await this.walk(input, addrs, this.classOf(input.purpose, input.messageClass), undefined, undefined);
+    const w = await this.walk(input, addrs, cls, order, undefined, undefined);
     // a retryable failure must stay retryable: a thrown 502 releases the idempotency key, so the durable retry reaches this handler again (an answer would be stored as final for 24 h). Terminal failures, suppression and a dead token stay answers.
     if (w.outcome === 'FAILED' && w.retryable && !w.invalidToken) throw new PortError(502, DIRECT_SEND_ERROR.RETRYABLE_FAILURE, 'send failed, retry later');
     return toSendDirectAnswer(w);
@@ -125,8 +133,10 @@ export class NotifyDirectHandlers implements OnModuleInit {
   async sendSecure(raw: unknown, ctx?: PortCallContext) {
     const input = assertSendSecureInput(raw);
     const addrs = addressesOf(input);
+    const cls = this.classOf(input.purpose, input.messageClass);
+    const order = await this.planOrder(input, addrs, cls); // before the budget: a refused request spends nothing
     await this.spend('sendSecure', input.purpose, ctx?.caller, addrs);
-    const w = await this.walk(input, addrs, this.classOf(input.purpose, input.messageClass), ctx?.deadlineAtMs, maskSecurityBody(input.purpose, input.body));
+    const w = await this.walk(input, addrs, cls, order, ctx?.deadlineAtMs, maskSecurityBody(input.purpose, input.body));
     if (w.outcome === 'FAILED' && w.retryable) throw new PortError(502, DIRECT_SEND_ERROR.RETRYABLE_FAILURE, 'send failed, retry later');
     return toSendSecureAnswer(w);
   }
