@@ -70,6 +70,11 @@ export const PORT_DEFS = {
     name: 'jit-grant-owner', callee: 'SHARED', description: 'Active JIT grants of one workforce subject, use-time validated and scope filtered per grant by the owner; read-only, signed answer, no justification text on the wire',
     ops: { activeGrantsFor: { mutating: false, timeoutMs: 500 } },
   },
+  // AH-C2 V22.5 CP-16b (W768 residual): the control-plane owner keeps ProductRegistration. ONE read-only op answers the product-key HMAC secret of an active registration (or null); a service whose database does not hold the platform tables resolves it through this port instead of reading ProductRegistration locally. Callee SHARED (the kernel owner). Default OFF (SEPARATION_PORT_PRODUCT_KEY_OWNER_REMOTE / _SERVE unset).
+  'product-key-owner': {
+    name: 'product-key-owner', callee: 'SHARED', description: 'ProductKeyOwnerPort: active product-key registration lookup for HMAC verification (control plane owner); read-only, exact keyId only, never a list and never a registration row',
+    ops: { productSecret: { mutating: false, timeoutMs: 3000 } },
+  },
   notify: {
     name: 'notify', callee: 'SHARED', description: 'NotifyPort: the single communication layer stays the only sender; callers queue a notification request',
     ops: {

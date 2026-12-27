@@ -265,7 +265,11 @@
   "service-ports/notify-route.ts",
   "service-ports/notify-route.unit.spec.ts",
   "patient/identity-readiness-op.ts",
-  "service-ports/patient-identity-readiness-op.unit.spec.ts"
+  "service-ports/patient-identity-readiness-op.unit.spec.ts",
+  "common/ports/product-key-owner-port.ts",
+  "product-key-owner-port/remote-product-key-owner-port.ts",
+  "product-key-owner-port/product-key-owner-port-public.ts",
+  "product-key-owner-port/product-key-owner-port.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
