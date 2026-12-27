@@ -3,6 +3,7 @@ import { Inject, Injectable, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DataClients } from './data-split/data-clients';
 import { PRISMA_RAW, PrismaModule, resetPrismaModuleConfigurationForTests } from './prisma.module';
+import { markPrismaServiceConstructed } from './prisma-construction';
 import { PrismaService } from './prisma.service';
 import { ZoneReads } from './zone-reads';
 
@@ -68,6 +69,12 @@ describe('PrismaModule.configure', () => {
     expect(() => PrismaModule.configure(undefined as never)).toThrow(/must be a function/);
     expect(() => PrismaModule.configure({ extend: 1 as never })).toThrow(/must be a function/);
     expect(Reflect.getMetadata('providers', PrismaModule)).toHaveLength(3); // a refused call configures nothing
+  });
+
+  it('configure after a PrismaService was constructed throws and configures nothing (call order is part of the contract)', () => {
+    markPrismaServiceConstructed();
+    expect(() => PrismaModule.configure({ extend: () => mkExt() })).toThrow(/already constructed; call configure before/);
+    expect(Reflect.getMetadata('providers', PrismaModule)).toHaveLength(3);
   });
 
   it('register is a deprecated alias: it configures and returns the static PrismaModule (one module class), repeat with the same extend is fine', async () => {
