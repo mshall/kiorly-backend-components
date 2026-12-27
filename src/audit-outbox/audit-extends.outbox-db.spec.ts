@@ -10,7 +10,7 @@
 import { Client } from 'pg';
 import { Test } from '@nestjs/testing';
 import { DataClients } from '../prisma/data-split/data-clients';
-import { PRISMA_RAW, PrismaModule } from '../prisma/prisma.module';
+import { PRISMA_RAW, PrismaModule, resetPrismaModuleConfigurationForTests } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { OutboxService } from '../outbox/outbox-public';
 import { AUDIT_RECORDED_EVENT, parseAuditEvent } from './audit-event.contract';
@@ -54,6 +54,7 @@ beforeAll(async () => {
   qPid = Number((await q.query('SELECT pg_backend_pid() p')).rows[0].p);
 });
 afterAll(async () => {
+  resetPrismaModuleConfigurationForTests(); // leave the process-level configuration as found
   for (const c of clients) await c.$disconnect().catch(() => undefined);
   await q?.end().catch(() => undefined);
   if (admin) { await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`).catch(() => undefined); await admin.end(); }
@@ -252,7 +253,11 @@ describe('booted Nest with the real PrismaService under the PrismaService token 
     expect(await scalar(`SELECT COUNT(*)::int n FROM pg_stat_activity WHERE datname = $1 AND pid <> $2`, [dbName, qPid])).toBe(0);
     const saved = process.env.DATABASE_URL; process.env.DATABASE_URL = url;
     let mod;
-    try { mod = await Test.createTestingModule({ imports: [PrismaModule.register({ extend: (b) => withAuditOutbox(b, OPTS) })] }).compile(); } finally { if (saved === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved; }
+    // The suite's earlier tests built standalone PrismaService clients (direct unit-of-work tests), which trips configure's call-order guard. Those clients are not in a Nest container,
+    // so clearing the process-level record with the test seam is correct here; the guard itself stays strict for application code (its own unit spec proves it throws).
+    resetPrismaModuleConfigurationForTests();
+    PrismaModule.configure({ extend: (b) => withAuditOutbox(b, OPTS) });
+    try { mod = await Test.createTestingModule({ imports: [PrismaModule] }).compile(); } finally { if (saved === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved; }
     const raw = mod.get<PrismaService>(PRISMA_RAW); const pub = mod.get(PrismaService);
     const conn = jest.spyOn(raw, '$connect');
     await mod.init();
