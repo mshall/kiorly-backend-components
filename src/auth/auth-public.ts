@@ -1,5 +1,9 @@
 export { AuthSessionService } from './auth-session.service';
-export { TOKEN_VERIFIER, JoseTokenVerifier } from './token-verifier';
+export { TOKEN_VERIFIER, JoseTokenVerifier, tokenVerifierProvider } from './token-verifier';
+export {
+  AUTH_READINESS, AUTH_UNAVAILABLE_CODE, AuthKeyReadiness, AuthKeyWarmup, AuthUnavailableError, isAuthUnavailableError, isKeyUnavailableError, issuerJwksUrls,
+} from './auth-readiness';
+export type { AuthKeySnapshot, AuthKeyState, AuthKeyWarmupOptions } from './auth-readiness';
 export type { TokenVerifier } from './token-verifier';
 export { AuthModule } from './auth.module';
 export {

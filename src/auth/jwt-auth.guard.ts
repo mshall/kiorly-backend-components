@@ -16,6 +16,7 @@ import { auditAuthDenial } from './auth-denial-audit';
 import { ApiError, forbidden } from '../common/errors';
 import { AuthSessionService } from './auth-session.service';
 import { TOKEN_VERIFIER, TokenVerifier } from './token-verifier';
+import { AUTH_UNAVAILABLE_CODE, isAuthUnavailableError } from './auth-readiness';
 import { hasKiorlyRole, kiorlyDecision, routeKeyOf } from './kiorly-roles';
 import { mfaClaims } from './mfa-claims';
 import { PrivilegedUse, PrivilegedUseLedger, elevatingRolesOf, mayCarryElevation, privilegedUseOf, requiresBreakGlassStepUp } from './break-glass';
@@ -58,7 +59,9 @@ export class JwtAuthGuard implements CanActivate {
     let payload;
     try {
       payload = await this.verifier.verifyAccess(h.slice(7).trim());
-    } catch {
+    } catch (e) {
+      // E2-T2: keys that cannot be trusted are a service condition (503), not a bad token (401); mapped before the 401 so a client keeps its session and retries.
+      if (isAuthUnavailableError(e)) throw new ApiError(503, AUTH_UNAVAILABLE_CODE, 'Token verification is temporarily unavailable');
       throw new ApiError(401, 'INVALID_TOKEN', 'Invalid or expired token');
     }
     const flatRoles = Array.isArray(payload.kx_roles) ? (payload.kx_roles as unknown[]).filter((r): r is string => typeof r === 'string') : [];
