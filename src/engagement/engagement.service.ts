@@ -1,6 +1,7 @@
 import { DEFAULT_MARKET, marketTimezone } from '../market/market-core-public';
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, forwardRef } from '@nestjs/common';
 import { cfg } from '../common/config';
+import { isPortRemote } from '../common/ports/port-config';
 import { notFound } from '../common/errors';
 import { quietWindowEnd } from '../common/market-time';
 import { MessagingAdapter, MessagingHub, MsgChannel, signUnsubscribeToken, unsubscribeUrlFor } from '../messaging/messaging-public';
@@ -118,6 +119,8 @@ export class EngagementService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     this.hub.waTemplates.load(TEMPLATES); // MSG-REAL: the Meta template registry is derived from the same copy (names, {{n}} order, categories); status comes from Meta
+    // P12-02-1: when notify is REMOTE the owner's EngagementService runs the queue timer; this process must arm none (LOCAL and the serving owner keep today's timer).
+    if (isPortRemote('notify', process.env)) return;
     if (!cfg().jobsEnabled) return;
     this.timer = setInterval(() => void this.processDue().catch(() => undefined), 60_000);
     this.timer.unref();

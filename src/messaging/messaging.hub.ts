@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } f
 import { createPublicKey, randomUUID, X509Certificate, type KeyObject } from 'node:crypto';
 import { ModuleRef } from '@nestjs/core';
 import { cfg } from '../common/config';
+import { isPortRemote } from '../common/ports/port-config';
 import { outboundFetch } from '../common/outbound-http';
 import { ApiError, notFound } from '../common/errors';
 import { addressHash } from '../common/privacy-hash';
@@ -53,6 +54,8 @@ export class MessagingHub implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit() {
+    // P12-02-1: when notify is REMOTE the owner's hub runs these timers; this process arms none (LOCAL and the serving owner keep today's timers).
+    if (isPortRemote('notify', process.env)) return;
     if (!cfg().jobsEnabled) return;
     this.timer = setInterval(() => void this.simulateDeliveries().catch(() => undefined), 5_000);
     this.timer.unref();

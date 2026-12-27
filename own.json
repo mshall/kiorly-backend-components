@@ -231,7 +231,9 @@
   "service-ports/patient-dependant-write-ops.unit.spec.ts",
   "audit-outbox/audit-actor-profile.unit.spec.ts",
   "audit-outbox/audit-owner-apply.outbox-db.spec.ts",
-  "audit-outbox/audit-outbox.module.unit.spec.ts"
+  "audit-outbox/audit-outbox.module.unit.spec.ts",
+  "service-ports/notify-route.ts",
+  "service-ports/notify-route.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
