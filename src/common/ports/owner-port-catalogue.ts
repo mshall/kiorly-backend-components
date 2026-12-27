@@ -35,6 +35,7 @@ export const ZONE_READ_OWNER: Record<ZoneReadModel, OwnerZone> = {
   SurgicalCase: 'MARKETPLACE', SurgicalActorScope: 'MARKETPLACE', FollowUpReminder: 'MARKETPLACE', SharedRecord: 'MARKETPLACE', PatientInsuranceMembership: 'MARKETPLACE',
   PartnerRegistration: 'PROVIDER', // F-01 / D10 (W260): the provider owns the partner registry
   PatientProfile: 'PLATFORM', // AH-C2 P12-09: the shared platform owns the identity profile; a remote read is allow-listed below
+  IdentityRelationship: 'PLATFORM', // AH-C2 P12-13b: scoped findMany only (ENTITY_SET scope, 14-column policy)
 };
 
 /**
@@ -43,6 +44,7 @@ export const ZONE_READ_OWNER: Record<ZoneReadModel, OwnerZone> = {
  */
 export const PLATFORM_ZONE_READ_ALLOW: Partial<Record<ZoneReadModel, readonly (typeof ZONE_READ_OPS)[number][]>> = {
   PatientProfile: ['findUnique', 'findFirst', 'findMany', 'count'],
+  IdentityRelationship: ['findMany'],
 };
 /** True when `op` may be called remotely on `model`: the whole read set for a PROVIDER/MARKETPLACE model (unchanged), only the listed operations for a PLATFORM model. Unknown model or operation: false. */
 export function isZoneReadOpAllowed(model: string, op: string): boolean {
