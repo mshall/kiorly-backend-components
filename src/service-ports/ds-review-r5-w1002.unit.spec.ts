@@ -52,10 +52,23 @@ describe('B1: the repo default failover config (SECURITY = SMS, WHATSAPP; REMIND
     expect(hub.send.mock.calls.map((c: any) => c[0].channel)).toEqual(['SMS', 'EMAIL']);
     expect(a).toMatchObject({ outcome: 'SENT', channel: 'EMAIL' });
   });
-  it('a per-purpose FIXED order stays closed: a one-time code to an e-mail only recipient fails closed with a loud 400, nothing sent, never a stored FAILED answer', async () => {
+  it('a per-purpose FIXED order stays closed: a one-time code to an e-mail only recipient is a 422 DIRECT_SEND_NO_ELIGIBLE_CHANNEL, nothing sent (400 BAD_INPUT is for schema-invalid input only)', async () => {
     const s = setup();
-    await expect(s.call('sendSecure', { purpose: 'LEAD_REVEAL_OTP', templateId: 'reveal_otp', locale: 'en', market: 'EG', recipient: { kind: 'EMAIL', value: 'a@example.test' }, variables: { code: '482913' }, body: 'Your code 482913' })).rejects.toMatchObject({ status: 400, code: DIRECT_SEND_ERROR.BAD_INPUT });
+    await expect(s.call('sendSecure', { purpose: 'LEAD_REVEAL_OTP', templateId: 'reveal_otp', locale: 'en', market: 'EG', recipient: { kind: 'EMAIL', value: 'a@example.test' }, variables: { code: '482913' }, body: 'Your code 482913' })).rejects.toMatchObject({ status: 422, code: DIRECT_SEND_ERROR.NO_ELIGIBLE_CHANNEL });
     expect(s.hub.send).not.toHaveBeenCalled();
+  });
+  it('the impossible-send precheck runs BEFORE the budget: 25 refused requests (limit 20 per hour) are all 422, never a 429, so a refused request spends nothing', async () => {
+    const s = setup();
+    const req = { purpose: 'LEAD_REVEAL_OTP', templateId: 'reveal_otp', locale: 'en', market: 'EG', recipient: { kind: 'EMAIL', value: 'a@example.test' }, variables: { code: '482913' }, body: 'Your code 482913' };
+    for (let n = 0; n < 25; n++) await expect(s.call('sendSecure', req)).rejects.toMatchObject({ status: 422, code: DIRECT_SEND_ERROR.NO_ELIGIBLE_CHANNEL });
+    expect(s.hub.send).not.toHaveBeenCalled();
+  });
+  it('a failing PUSH target is attempted ONCE (PUSH is first and is never also an extra), then the class order, then the named extra', async () => {
+    const hub = hubWith([{ ok: false, error: 'X', retryable: false }]); // every channel fails, so the whole order is walked
+    const s = setup(hub);
+    const a = await s.call('sendDirect', direct({ recipient: undefined, targets: [{ channel: 'EMAIL', kind: 'EMAIL', value: 'ops@example.test' }, { channel: 'PUSH', kind: 'DEVICE_TOKEN', value: 'tok_synthetic_1234567890' }, { channel: 'SMS', kind: 'PHONE_E164', value: PHONE }] }));
+    expect(hub.send.mock.calls.map((c: any) => c[0].channel)).toEqual(['PUSH', 'SMS', 'EMAIL']);
+    expect(a).toMatchObject({ outcome: 'FAILED', channel: 'EMAIL' });
   });
 });
 

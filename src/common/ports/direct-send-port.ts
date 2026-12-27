@@ -10,7 +10,7 @@
  *
  * Every refusal names a field, never a value: no recipient, body, code or token is echoed in an error.
  */
-import { createHmac, hkdfSync, randomBytes } from 'node:crypto';
+import { createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 
 export type DirectSendOp = 'sendDirect' | 'sendSecure';
 /** The 12 non-SECURITY purposes plus `OPS_LEAD_ALERT` (partner-leads, through a notifier shim, never queued). Closed list: a new value is a reviewed change of this file. */
@@ -24,7 +24,7 @@ export const DIRECT_SEND_OP_PURPOSES = { sendDirect: SEND_DIRECT_PURPOSES, sendS
 
 export const DIRECT_SEND_ERROR = {
   BAD_INPUT: 'DIRECT_SEND_BAD_INPUT', STALE: 'DIRECT_SEND_STALE', CALLER_NOT_ALLOWED: 'DIRECT_SEND_CALLER_NOT_ALLOWED',
-  RATE_LIMITED: 'DIRECT_SEND_RATE_LIMITED', RETRYABLE_FAILURE: 'DIRECT_SEND_RETRYABLE_FAILURE', UNAVAILABLE: 'DIRECT_SEND_UNAVAILABLE',
+  NO_ELIGIBLE_CHANNEL: 'DIRECT_SEND_NO_ELIGIBLE_CHANNEL', RATE_LIMITED: 'DIRECT_SEND_RATE_LIMITED', RETRYABLE_FAILURE: 'DIRECT_SEND_RETRYABLE_FAILURE', UNAVAILABLE: 'DIRECT_SEND_UNAVAILABLE',
 } as const;
 
 export const DIRECT_SEND_LIMITS = {
@@ -269,6 +269,18 @@ export function sendSecureHashBody(input: unknown, ctx: { secret?: string; idemp
   const targets = (i.targets ?? []).map((t) => [t.channel, ...rec(t)]).sort((a, b) => (a[0]! < b[0]! ? -1 : 1));
   const canonical = JSON.stringify(['notify.sendSecure.v2', i.purpose, i.templateId, i.locale, i.market, targets.map((t) => t[0]), rec(i.recipient), targets, i.sub ?? '', ctx.idempotencyKey ?? '']);
   return createHmac('sha256', ctx.secret ? deriveSendSecureHashKey(ctx.secret) : ephemeralKey()).update(canonical).digest('hex');
+}
+
+/** Recursive key-sorted JSON: the same logical body hashes the same whatever the caller's key order. */
+const stable = (v: unknown): unknown => (Array.isArray(v) ? v.map(stable) : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, stable(v[k])])) : v);
+/**
+ * The idempotency body hash of `notify.sendDirect` (P12-02 BC-2): sha256 over the whole body EXCEPT `issuedAt`. `issuedAt` is set when the caller builds the command, so a re-run of the SAME logical message
+ * (operator re-run, sweeper retry, a crash between send and state update) carries a new `issuedAt`; hashing it made that a 409 IDEMPOTENCY_KEY_REUSED instead of a replay. Every other field stays in the hash,
+ * so a key reused for a DIFFERENT message is still a 409. No secret field exists in this op (a code goes through sendSecure), so a plain hash is enough. No contract assert here: an old `issuedAt` must not make a replay a 400.
+ */
+export function sendDirectHashBody(input: unknown, _ctx?: { secret?: string; idempotencyKey?: string }): string {
+  const { issuedAt: _omit, ...rest } = isObj(input) ? input : ({} as Record<string, unknown>);
+  return createHash('sha256').update(JSON.stringify(['notify.sendDirect.v2', stable(rest)])).digest('hex');
 }
 
 const sendSecureStored = (b: unknown) => (isObj(b) ? { outcome: b.outcome, channel: b.channel, messageLogId: b.messageLogId } : b);
