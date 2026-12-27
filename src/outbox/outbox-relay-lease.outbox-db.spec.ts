@@ -420,6 +420,7 @@ describe('T7: poison row that kills the process on every claim', () => {
   it('attempts rises at claim and the row reaches DEAD at the attempt cap without a successful completion', async () => {
     const ctx = await makeDb({ leaseColumns: true });
     const clients: PrismaService[] = [ctx.prisma];
+    const hung: Array<{ release: () => void; run: Promise<unknown> }> = [];
     try {
       await seedRows(ctx.prisma, 1);
       process.env.OUTBOX_CLAIM_MODE = 'lease';
@@ -431,7 +432,7 @@ describe('T7: poison row that kills the process on every claim', () => {
         const svc = new OutboxService(clientFor(ctx.url, clients));
         const started = deferred(); const never = deferred();
         svc.register('test.event', async () => { started.resolve(); await never.promise; }); // "process dies" inside the handler
-        void svc.processBatch(10);
+        hung.push({ release: never.resolve, run: svc.processBatch(10) });
         await started.promise;
         const row = await readRow(ctx.prisma, 'ob-0000');
         expect(Number(row.attempts)).toBe(round); // increments AT CLAIM, before the handler returns
@@ -452,7 +453,13 @@ describe('T7: poison row that kills the process on every claim', () => {
       expect(Number(row.attempts)).toBe(8);
       expect(deliveredAfterDead).toBe(0);
       expect(await next.processBatch(10)).toEqual({ processed: 0, sent: 0, failed: 0, dead: 0 });
-    } finally { await ctx.drop(); }
+    } finally {
+      // The 8 "dead" relays above hold a hung handler plus a lease heartbeat; with the 30 s handler timeout they would fire AFTER this suite (and the database) are gone and
+      // crash a later suite in the same jest run ("require after the Jest environment has been torn down"). Release them while the database exists and wait for them.
+      for (const h of hung) h.release();
+      await Promise.allSettled(hung.map((h) => h.run));
+      await ctx.drop();
+    }
   });
 });
 
