@@ -1,16 +1,12 @@
-import { Body, Controller, Get, Headers, HttpCode, Post, Query, Req } from '@nestjs/common';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsString, MaxLength, MinLength } from 'class-validator';
-import { ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { AuthUser, CurrentUser, Public, Roles } from '../common/auth';
+import { Controller, Headers, HttpCode, Post, Req } from '@nestjs/common';
+import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Public } from '../common/auth';
 import { ApiError } from '../common/errors';
 import { WebhooksService } from './webhooks.service';
-import { InboundInboxItemDto, InboundReplayResultDto, WebhookAckDto } from './webhooks.dto';
+import { WebhookAckDto } from './webhooks.dto';
 
-export class InboxReplayBody {
-  @IsString() @MinLength(3) @MaxLength(120) scope!: string;
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @IsString({ each: true }) @MaxLength(200, { each: true }) eventIds!: string[];
-  @IsString() @MinLength(5) @MaxLength(300) reason!: string;
-}
+/** Moved with the two inbox routes to webhooks-inbox-admin.controller.ts (P12-31); re-exported so a deep import of this path keeps working. */
+export { InboxReplayBody } from './webhooks-inbox-admin.controller';
 
 @ApiTags('webhooks')
 @Controller('webhooks')
@@ -65,12 +61,4 @@ export class WebhooksController {
     if (!raw) throw new ApiError(400, 'RAW_BODY_REQUIRED', 'raw body unavailable');
     return this.svc.receive(raw.toString('utf8'), { signature: sig, timestamp: ts, eventIdHeader: hdrId, clientKey }, 'dental');
   }
-
-  @Roles('ops_admin', 'super_admin') @Get('inbox') @ApiOkResponse({ type: InboundInboxItemDto, isArray: true })
-  @ApiOperation({ summary: 'G-P1-05 inbound dead letters (KX_INBOUND_DLQ_ENABLED): event id, type, sender scope, attempts, last error; never the envelope' })
-  inbox(@Query('scope') scope?: string, @Query('state') state?: string) { return this.svc.inbox({ scope, state }); }
-
-  @Roles('super_admin') @Post('inbox/replay') @HttpCode(200) @ApiOkResponse({ type: InboundReplayResultDto })
-  @ApiOperation({ summary: 'G-P1-05 controlled replay: names the sender scope and up to 50 event ids; only DEAD rows of that scope are re-applied; audited with the reason' })
-  replay(@CurrentUser() u: AuthUser, @Body() b: InboxReplayBody) { return this.svc.replay(u.sub, b); }
 }
