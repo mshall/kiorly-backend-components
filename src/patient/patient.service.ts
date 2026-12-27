@@ -1,5 +1,6 @@
 import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { dependantsLive, guardianDependantIds, guardianFacts, guardianSummary } from './guardian-read-ops';
+import { contactChannelState, profileFacts, resolveSubByAccountId, scanProfiles, surgicalIntakeMissing } from './profile-read-ops';
 import { PatientProfile } from '@kiorly/prisma-client';
 import { blindIndex, decryptField, encryptField } from '../common/crypto';
 import { badRequest, forbidden, notFound } from '../common/errors';
@@ -186,6 +187,14 @@ export class PatientService implements OnModuleInit {
     return d;
   }
 
+  // AH-C2 P12-11b-bc: narrow PatientProfile read ops of the patient-identity port (rule in profile-read-ops.ts; booleans, market, locale, opaque ids and counts only; never a name, phone, email, birth date or timestamp).
+  profileFacts(input: { sub?: unknown } | undefined) { return profileFacts(this.prisma.patientProfile as never, input); }
+  surgicalIntakeMissing(input: { sub?: unknown; required?: unknown } | undefined): Promise<{ missing: string[] }> { return surgicalIntakeMissing(this.prisma.patientProfile as never, input); }
+  resolveSubByAccountId(input: { accountId?: unknown } | undefined) { return resolveSubByAccountId(this.prisma.patientProfile as never, input); }
+  scanProfiles(input: Parameters<typeof scanProfiles>[1]) { return scanProfiles(this.prisma.patientProfile as never, input); }
+  /** The narrow row N5 needs (the shared masks run in service-ports/patient-account-card-op.ts). */
+  profileCardRow(a: { where: { sub: string }; select: Record<string, boolean> }) { return this.prisma.patientProfile.findUnique(a as never) as never; }
+  contactChannelState(input: Parameters<typeof contactChannelState>[1]) { return contactChannelState(this.prisma as never, input); }
   // AH-C2 P12-12a (W981): narrow guardian read ops G1 to G4 of the patient-identity port (rule in guardian-read-ops.ts; owner clock; booleans, counts and opaque ids only).
   guardianFacts(input: { sub?: unknown; dependantId?: unknown } | undefined) { return guardianFacts(this.prisma.dependant as never, input, new Date()); }
   guardianSummary(input: { sub?: unknown; since?: unknown } | undefined) { return guardianSummary(this.prisma.dependant as never, input); }

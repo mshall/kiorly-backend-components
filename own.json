@@ -182,7 +182,11 @@
   "service-ports/ds-p3-3-retryable-not-final.unit.spec.ts",
   "service-ports/ds-p3-4-body-required.unit.spec.ts",
   "service-ports/ds-review-r5-w1002.unit.spec.ts",
-  "service-ports/notify-direct-bc12.unit.spec.ts"
+  "service-ports/notify-direct-bc12.unit.spec.ts",
+  "common/contact-masks.ts",
+  "patient/profile-read-ops.ts",
+  "service-ports/patient-account-card-op.ts",
+  "service-ports/patient-profile-read-ops.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
