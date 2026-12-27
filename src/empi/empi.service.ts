@@ -1,17 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
-  assessAssuranceNow,
   EmpiInvariantError,
   EmpiRegistry,
-  meetsOperationAssurance,
   type AssuranceAssessment,
   type AssuranceEvidenceKind,
-  type AssuranceEvidenceRecord,
 } from '@kiorly/patient-identity';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../common/errors';
 import { Prisma } from '@kiorly/prisma-client';
 import { PrismaService, type Tx } from '../prisma/prisma.service';
+import { assessWithRead, identityDowngradedForSubject, type EvidenceRow } from '../patient/patient-public';
 import { PrismaEmpiPersistence, retrying } from './prisma-empi-persistence';
 
 /** Evidence validity is server policy: a caller may shorten it, never extend it. */
@@ -28,10 +26,6 @@ const STALE_PROPOSAL = new Set(['MERGE_SOURCE_INACTIVE', 'MERGE_SURVIVOR_INACTIV
 export interface Unit { tx: Tx; store: PrismaEmpiPersistence; registry: EmpiRegistry }
 export interface SourceInput { sourceRef: string; ownerRef: string; allowedKinds: string[]; allowedMethods: string[]; holderBindingAllowed?: boolean }
 
-interface EvidenceRow {
-  evidenceId: string; kupid: string; kind: AssuranceEvidenceKind; sourceRef: string; method: string; verifierSub: string;
-  holderBound: boolean; verifiedAt: string; validUntil: string | null; revokedAt: string | null;
-}
 interface ProposalRow {
   proposalId: string; kind: 'MERGE' | 'UNMERGE'; targetMergeId: string | null; sourceKupid: string; survivorKupid: string;
   makerSub: string; reason: string; status: string; checkerSub: string | null; mergeId: string | null; createdAt: string;
@@ -101,25 +95,17 @@ export class EmpiService {
   }
 
   /**
-   * V4.3 section 75: true when this person's master identity is suspended, or they had verification evidence that no longer carries IA3 (revoked or
-   * expired). A person with no master identity, or who was never verified, is not "downgraded".
+   * V4.3 section 75 / V22.5 CP-14: true when this person's master identity is suspended, or they had verification evidence that no longer carries IA3 (revoked or
+   * expired). A person with no master identity, or who was never verified, is not "downgraded". The rule lives ONCE in patient/identity-readiness-op.ts so this
+   * in-process method and the `patient-identity` port op `identityDowngraded` cannot drift.
    */
   async identityDowngraded(db: Tx | PrismaService, subjectSub: string): Promise<boolean> {
-    const [who] = await db.$queryRaw<{ kupid: string; status: string }[]>(Prisma.sql`SELECT m."kupid", m."status" FROM "EmpiSubject" s JOIN "EmpiMaster" m ON m."kupid" = s."kupid" WHERE s."subjectSub" = ${subjectSub} AND s."dependantId" IS NULL`);
-    if (!who) return false;
-    if (who.status === 'SUSPENDED') return true;
-    const [had] = await db.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT count(*)::int AS n FROM "EmpiEvidence" WHERE "kupid" = ${who.kupid}`);
-    if (!had?.n) return false;
-    return !meetsOperationAssurance((await this.assessWith(db, who.kupid)).level, 'surgical_coordination');
+    return identityDowngradedForSubject(db, subjectSub, this.clock);
   }
 
+  /** The assurance assessment over ACTIVE-source evidence (body moved to patient/identity-readiness-op.ts; same rows, same clock, same answer). */
   async assessWith(db: Tx | PrismaService, kupid: string): Promise<AssuranceAssessment> {
-    const rows = await db.$queryRaw<EvidenceRow[]>(Prisma.sql`SELECT e.* FROM "EmpiEvidence" e JOIN "EmpiVerifierSource" s ON s."sourceRef" = e."sourceRef" AND s."status" = 'ACTIVE' WHERE e."kupid" = ${kupid}`);
-    const records: AssuranceEvidenceRecord[] = rows.map((r) => ({
-      kind: r.kind, verifiedAt: r.verifiedAt, validUntil: r.validUntil ?? undefined, revoked: r.revokedAt !== null,
-      source: r.sourceRef, holderBound: r.holderBound, subjectRef: r.kupid,
-    }));
-    return assessAssuranceNow({ evidence: [], evidenceRecords: records, expectedSubjectRef: kupid }, () => new Date(this.clock()));
+    return assessWithRead(db, kupid, this.clock);
   }
 
   async recordEvidence(actor: string, kupid: string, input: { sourceRef: string; kind: AssuranceEvidenceKind; method: string; evidenceRef?: string; holderBound?: boolean; validDays?: number }) {
