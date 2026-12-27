@@ -5,7 +5,7 @@ import { IDEMPOTENCY_HEADER, MemoryPortStateStore, PORT_MAX_SKEW_MS, PORT_PATH_P
 import {
   PAY_OWNER_ERROR, PAY_OWNER_OPS, PAY_OWNER_PORT_NAME, PayOwnerPortError, assertPayOwnerCommand, carriesCardData, type PayOwnerCaptureCommand, type PayOwnerCaptureView, type PayOwnerHoldCommand, type PayOwnerHoldView,
   type PayOwnerIntentCommand, type PayOwnerIntentQuery, type PayOwnerIntentView, type PayOwnerOp, type PayOwnerPayLinkCommand, type PayOwnerPayLinkView, type PayOwnerPayoutRequestCommand, type PayOwnerPayoutView,
-  type PayOwnerPort, type PayOwnerRefundCommand, type PayOwnerRefundView, type PayOwnerReleaseCommand, type PayOwnerReleaseView,
+  type PayOwnerPort, type PayOwnerRefundCommand, type PayOwnerRefundView, type PayOwnerReleaseCommand, type PayOwnerReleaseView, type PayOwnerPaymentTenantQuery, type PayOwnerPaymentTenantView,
 } from '../common/ports/pay-owner-port';
 import { PayOwnerPortHandlers } from './pay-owner-port-handlers';
 
@@ -147,6 +147,7 @@ export class FixturePayOwner implements PayOwnerPort {
     });
   }
   async getIntent(q: PayOwnerIntentQuery): Promise<PayOwnerIntentView | null> { assertPayOwnerCommand('getIntent', q); const p = this.mine(q); return p ? this.view(p) : null; }
+  async getPaymentTenant(q: PayOwnerPaymentTenantQuery): Promise<PayOwnerPaymentTenantView | null> { assertPayOwnerCommand('getPaymentTenant', q); const p = this.intents.get(q.paymentId); return p ? { tenantRef: p.tenantRef, bookingId: p.bookingId ?? null } : null; }
 }
 
 /** The wire shell of the fixture owner: the REAL signature check, nonce claim, idempotent execution and handlers, over node:http, so the REMOTE client is tested against the same protocol the owner service serves. */

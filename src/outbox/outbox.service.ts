@@ -4,14 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { cfg } from '../common/config';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { INTERNAL_CONTRACT_EVENTS, RECORD_ONLY_EVENTS } from './internal-events';
+import { NonRetryableOutboxError, OutboxCancelledError, outboxAttemptCaps, retryDelayMs, retryPolicyFor } from './outbox-retry-policy';
 import {
   OUTBOX_LEASE_COLUMNS,
   OutboxClaimClient,
   OutboxRelayConfig,
   OutboxTargetFilter,
   ClaimedOutboxRow,
-  backoffJitteredMs,
-  backoffMs,
   claimBatch,
   completeClaimFailed,
   completeClaimSent,
@@ -27,6 +26,7 @@ import {
 } from './outbox-claim';
 
 export { backoffMs, backoffJitteredMs, OUTBOX_LEASE_COLUMNS, outboxRelayConfig } from './outbox-claim';
+export { NonRetryableOutboxError, registerOutboxRetryPolicy, retryPolicyFor } from './outbox-retry-policy';
 export type { OutboxClaimMode, OutboxRelayConfig, OutboxTargetFilter } from './outbox-claim';
 
 export const OUTBOX_MAX_ATTEMPTS = 8;
@@ -258,9 +258,9 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     let dead = 0;
     // Rows already at the attempt cap whose lease is gone are DEAD: a poison row that kills the process on every claim still terminates.
     const types = this.scopeTypes();
-    const exhausted = await expireExhaustedOutboxLeases(this.claimClient, c.maxAttempts, target, types);
+    const exhausted = await expireExhaustedOutboxLeases(this.claimClient, outboxAttemptCaps(c), target, types);
     for (const r of exhausted) { dead++; this.log.error(`outbox ${r.id} ${r.type} DEAD after ${r.attempts} attempts (lease expired at the attempt cap)`); }
-    const rows = await claimBatch(this.claimClient, { limit, leaseMs: c.leaseMs, owner: this.ownerId, token, maxAttempts: c.maxAttempts, target, fair: true, ...(types ? { types } : {}) });
+    const rows = await claimBatch(this.claimClient, { limit, leaseMs: c.leaseMs, owner: this.ownerId, token, caps: outboxAttemptCaps(c), target, fair: true, ...(types ? { types } : {}) });
     if (rows.length) this.lastClaimAt = Date.now();
     if (!rows.length) return { processed: 0, sent: 0, failed: 0, dead };
     let hb: NodeJS.Timeout | undefined;
@@ -321,11 +321,20 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
       return 'sent';
     }
     const msg = String(failure instanceof Error ? failure.message : failure).slice(0, 500);
-    const isDead = attempts >= this.relayCfg.maxAttempts;
-    const backoff = this.relayCfg.jitter ? backoffJitteredMs(attempts) : backoffMs(attempts);
-    const ok = await completeClaimFailed(this.claimClient, { id: row.id, token, dead: isDead, error: msg, backoffMs: backoff });
+    const policy = retryPolicyFor(row.type, this.relayCfg);
+    const nonRetryable = failure instanceof NonRetryableOutboxError;
+    const cancelled = failure instanceof OutboxCancelledError;
+    const isDead = cancelled || nonRetryable || attempts >= policy.attemptCap;
+    const backoff = retryDelayMs(policy, attempts, this.relayCfg.jitter);
+    const ok = await completeClaimFailed(this.claimClient, { id: row.id, token, dead: isDead, error: msg, backoffMs: cancelled ? 0 : backoff });
     if (!ok) { this.noteLeaseLost(row); return 'lost'; }
-    if (isDead) { this.log.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts`); return 'dead'; }
+    if (cancelled) {
+      // A cancel is a completion, not a failed attempt: the claim already incremented attempts, hand that attempt back.
+      await this.prisma.outboxEvent.updateMany({ where: { id: row.id, status: 'DEAD', lastError: msg }, data: { attempts: { decrement: 1 } } }).catch(() => undefined);
+      this.log.log(`outbox ${row.id} ${row.type} cancelled (${msg})`);
+      return 'dead';
+    }
+    if (isDead) { this.log.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts${nonRetryable ? ' (non-retryable)' : ''}`); return 'dead'; }
     return 'failed';
   }
 
@@ -339,12 +348,16 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
       return 'sent';
     } catch (err) {
       const attempts = row.attempts + 1;
-      const isDead = attempts >= this.relayCfg.maxAttempts; // OUTBOX_MAX_ATTEMPTS, default 8: the env values used to be ignored here
+      const policy = retryPolicyFor(row.type, this.relayCfg); // OUTBOX_MAX_ATTEMPTS (default 8) unless the type has its own policy
+      const nonRetryable = err instanceof NonRetryableOutboxError;
+      const cancelled = err instanceof OutboxCancelledError;
+      const isDead = cancelled || nonRetryable || attempts >= policy.attemptCap;
       await this.prisma.outboxEvent.update({
         where: { id: row.id },
-        data: { status: isDead ? 'DEAD' : 'FAILED', attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + backoffMs(attempts)) },
+        data: { status: isDead ? 'DEAD' : 'FAILED', attempts: cancelled ? row.attempts : attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + (cancelled ? 0 : retryDelayMs(policy, attempts, false))) },
       });
-      if (isDead) this.log.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts`);
+      if (cancelled) this.log.log(`outbox ${row.id} ${row.type} cancelled (${String(err instanceof Error ? err.message : err).slice(0, 120)})`);
+      else if (isDead) this.log.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts${nonRetryable ? ' (non-retryable)' : ''}`);
       return isDead ? 'dead' : 'failed';
     }
   }
@@ -365,7 +378,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     if (!row) return { ok: false };
     const token = randomUUID();
     await resetOutboxRowForReplay(this.claimClient, id);
-    const claimed = await claimBatch(this.claimClient, { limit: 1, leaseMs: this.relayCfg.leaseMs, owner: this.ownerId, token, maxAttempts: this.relayCfg.maxAttempts, target: 'all', ids: [id], fair: false });
+    const claimed = await claimBatch(this.claimClient, { limit: 1, leaseMs: this.relayCfg.leaseMs, owner: this.ownerId, token, caps: outboxAttemptCaps(this.relayCfg), target: 'all', ids: [id], fair: false });
     if (claimed.length) await this.deliverClaimed(claimed[0]!, token);
     const after = await this.prisma.outboxEvent.findUniqueOrThrow({ where: { id } });
     return { ok: true, status: after.status };

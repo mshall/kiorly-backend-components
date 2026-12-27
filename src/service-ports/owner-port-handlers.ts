@@ -7,8 +7,10 @@ import { ZoneReads } from '../prisma/zone-reads';
 import { PortError, type PortName } from './port-contract';
 import { isPortServed } from './port-config';
 import { PortRegistry } from './port-registry';
-import { ACCESS_OPS, OWNED_DELEGATES, OWNER_TOKEN_PORTS, SERVICE_HANDLE_EXPOSURE, ZONE_READ_OPS, ZONE_READ_OWNER, isReadOp, zoneSlug, type OwnerTokenPortSpec, type OwnerZone } from './owner-port-catalogue';
+import { ACCESS_OPS, OWNED_DELEGATES, OWNER_TOKEN_PORTS, SERVICE_HANDLE_EXPOSURE, ZONE_READ_OWNER, isReadOp, isZoneReadOpAllowed, zoneSlug, type OwnerTokenPortSpec, type OwnerZone } from './owner-port-catalogue';
 import { decodeWire, encodeWire } from './port-wire-codec';
+import { PLATFORM_ZONE_READ_POLICY, projectPlatformRow, runScopedPlatformRead, sanitizePlatformZoneRead } from './platform-zone-read-policy';
+import { rawPlatformModelFindMany } from './platform-model-reader';
 
 const TOKENS = { PROVIDER: { reads: PROVIDER_OWNED_READS, access: PROVIDER_OWNED_ACCESS }, MARKETPLACE: { reads: MARKETPLACE_OWNED_READS, access: MARKETPLACE_OWNED_ACCESS } } as const;
 const str = (v: unknown, f: string) => { if (typeof v !== 'string' || !v) throw new PortError(400, 'INVALID_INPUT', `${f} is required`); return v; };
@@ -40,18 +42,32 @@ export class OwnerPortHandlers implements OnModuleInit {
   private guard<T>(fn: () => Promise<T>): Promise<T> { return fn().catch((e) => { throw prismaToPortError(e); }); }
 
   onModuleInit() {
-    for (const zone of ['PROVIDER', 'MARKETPLACE'] as OwnerZone[]) {
+    for (const zone of ['PROVIDER', 'MARKETPLACE', 'PLATFORM'] as OwnerZone[]) {
       const z = zoneSlug(zone);
       const reads = `owner-read-${z}` as PortName, writes = `owner-write-${z}` as PortName, handles = `service-handle-${z}` as PortName;
       if (isPortServed(reads)) {
         this.registry.register(reads, 'zoneRead', (i) => this.guard(async () => {
           const model = str(i?.model, 'model') as keyof typeof ZONE_READ_OWNER, op = str(i?.op, 'op');
           if (ZONE_READ_OWNER[model] !== zone) throw refuse(`${String(model)} is not read through this port`);
-          if (!(ZONE_READ_OPS as readonly string[]).includes(op)) throw refuse(`${op} is not a read operation`);
+          if (!isZoneReadOpAllowed(String(model), op)) throw refuse(`${op} is not a read operation of ${String(model)}`);
+          if (zone === 'PLATFORM' && PLATFORM_ZONE_READ_POLICY[String(model)]?.scoped) {
+            // AH-C2 P12-13b: scoped policy read runs directly on the raw delegate (never through the policy-wrapped local reader, which would sanitise twice)
+            let prisma: PrismaService | undefined;
+            try { prisma = this.moduleRef.get(PrismaService, { strict: false }); } catch { prisma = undefined; } // Nest throws UnknownElementException when unbound
+            if (!prisma) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
+            const rows = await runScopedPlatformRead((a) => rawPlatformModelFindMany(prisma, String(model), a), String(model), op, argsOf(i.args), i?.scope);
+            return encodeWire(rows);
+          }
           const reader = this.zoneReads?.local(model) as unknown as Record<string, (a?: unknown) => Promise<unknown>> | undefined;
           if (!reader) throw new PortError(503, 'ZONE_READ_UNAVAILABLE');
+          if (zone === 'PLATFORM') {
+            // AH-C2 P12-10: a PLATFORM model is read only through its owner policy: fresh Prisma args from the allow-list (never the caller's), a default and capped select, and a projection of the answer
+            const { args } = sanitizePlatformZoneRead(String(model), op, argsOf(i.args));
+            return encodeWire(projectPlatformRow(String(model), await reader[op](args)));
+          }
           return encodeWire(await reader[op](argsOf(i.args)));
         }));
+        if (zone === 'PLATFORM') continue; // PLATFORM is read-only through ZoneReads: no owned delegates, no access, no write or handle port
         this.registry.register(reads, 'ownedRead', (i) => this.guard(async () => {
           const delegate = str(i?.delegate, 'delegate'), op = str(i?.op, 'op');
           if (!OWNED_DELEGATES[zone].includes(delegate) || !(READ_OPS as readonly string[]).includes(op)) throw refuse(`${delegate}.${op}`);
@@ -60,6 +76,7 @@ export class OwnerPortHandlers implements OnModuleInit {
         }));
         this.registry.register(reads, 'accessRead', (i) => this.guard(async () => encodeWire(await this.access(zone, i, false))));
       }
+      if (zone === 'PLATFORM') continue; // read-only zone: no write and no handle port exists for it
       if (isPortServed(writes)) this.registry.register(writes, 'accessWrite', (i) => this.guard(async () => encodeWire(await this.access(zone, i, true))));
       if (isPortServed(handles)) {
         for (const [op, kind] of [['read', 'read'], ['command', 'command']] as const) {
@@ -113,7 +130,7 @@ export class OwnerPortHandlers implements OnModuleInit {
     }));
   }
 
-  private async access(zone: OwnerZone, i: { delegate?: unknown; op?: unknown; args?: unknown }, write: boolean) {
+  private async access(zone: Exclude<OwnerZone, 'PLATFORM'>, i: { delegate?: unknown; op?: unknown; args?: unknown }, write: boolean) {
     const delegate = str(i?.delegate, 'delegate'), op = str(i?.op, 'op');
     const allowed = ACCESS_OPS[zone][delegate];
     if (!allowed?.includes(op) || isReadOp(op) === write) throw refuse(`${delegate}.${op}`); // reads only on the read port, state changes only on the write port

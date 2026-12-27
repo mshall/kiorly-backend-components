@@ -2,15 +2,23 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { randomUUID } from 'node:crypto';
 import { cfg } from '../../common/config';
 // direct file imports (not the outbox-public barrel): the barrel exports OutboxModule, which imports DataSplitModule, which imports this file
-import { OutboxService, backoffMs, backoffJitteredMs, outboxRelayConfig } from '../outbox.service';
+import { OutboxService, outboxRelayConfig } from '../outbox.service';
 import type { EnqueueInput, OutboxHandler, OutboxRelayConfig } from '../outbox.service';
 import { claimBatch, completeClaimFailed, completeClaimSent, expireExhaustedOutboxLeases, extendOutboxLease, newOutboxOwnerId, outboxLeaseSchemaError, probeOutboxLeaseColumns } from '../outbox-claim';
+import { outboxAttemptCaps, retryDelayMs, retryPolicyFor } from '../outbox-retry-policy';
 import { DataClients, DbClient, SplitClient } from '../../prisma/data-split/data-clients';
 import { DatabaseName } from '../../common/consumer-inputs';
 
 /** Cross-database event types are namespaced so they never collide with in-database outbox types (OutboxService keeps one handler per type). */
 export const XDB_PREFIX = 'xdb.';
 const TARGET_PREFIX = 'DB:';
+
+/**
+ * Event types that only a process holding a subscription for them may claim (B4 gate 1 of docs/AUDIT_OUTBOX.md). Without this a producer-side `CrossDbEvents.processAll`
+ * claims the row, finds no subscriber and walks it to DEAD. Today only the audit event (value equals AUDIT_RECORDED_EVENT; a unit test pins that). Nothing emits it while
+ * AUDIT_OUTBOX_MODE is `off`, so the default behaviour of every other type is byte for byte unchanged.
+ */
+export const XDB_SUBSCRIPTION_ONLY_TYPES: readonly string[] = ['xdb.audit.recorded.v1'];
 
 export interface XdbEnvelope<T = unknown> { sourceDb: DatabaseName; targets: DatabaseName[]; data: T }
 export interface XdbEvent<T = unknown> { eventId: string; type: string; sourceDb: DatabaseName; data: T }
@@ -86,9 +94,13 @@ export class CrossDbEvents implements OnModuleInit, OnModuleDestroy {
   /** One pass over the outbox of every database (SPLIT mode: the monolith OutboxService only reads DATABASE_URL, so each split database gets its own cross-database pass). */
   async processAll(limit = 50) {
     const out: Record<string, { processed: number; sent: number; failed: number; dead: number }> = {};
-    for (const db of ['MARKETPLACE', 'PROVIDER', 'PLATFORM'] as DatabaseName[]) out[db] = await processXdbOutbox(this.clients.client(db), (row) => this.dispatch(row), limit);
+    const excludeTypes = this.unsubscribedOnlyTypes();
+    for (const db of ['MARKETPLACE', 'PROVIDER', 'PLATFORM'] as DatabaseName[]) out[db] = await processXdbOutbox(this.clients.client(db), (row) => this.dispatch(row), limit, { excludeTypes });
     return out;
   }
+
+  /** Subscription-only types this process has NO subscription for: its relay pass must leave those rows PENDING for the process that owns the subscription. */
+  unsubscribedOnlyTypes(): string[] { return XDB_SUBSCRIPTION_ONLY_TYPES.filter((t) => !this.subs.some((s) => s.type === t)); }
 
   onModuleInit() {
     if (this.clients.mode !== 'SPLIT' || !cfg().jobsEnabled) return; // SINGLE mode: the existing OutboxService loop delivers (handler registered in subscribe)
@@ -124,7 +136,7 @@ export class CrossDbEvents implements OnModuleInit, OnModuleDestroy {
  * claim primitive with their own lease + fencing token, so in SPLIT mode the monolith OutboxService (which excludes DB: rows) and this pass own disjoint
  * rows and a row is dispatched once. lease on an old schema throws the same clear schema error as OutboxService.
  */
-export async function processXdbOutbox(client: DbClient, deliver: (row: { id: string; type: string; target: string; payload: any }) => Promise<void>, limit = 50, opts?: { owner?: string; token?: string }): Promise<{ processed: number; sent: number; failed: number; dead: number }> {
+export async function processXdbOutbox(client: DbClient, deliver: (row: { id: string; type: string; target: string; payload: any }) => Promise<void>, limit = 50, opts?: { owner?: string; token?: string; excludeTypes?: readonly string[] }): Promise<{ processed: number; sent: number; failed: number; dead: number }> {
   const c = client as any;
   const relay = outboxRelayConfig();
   if (relay.mode !== 'off') {
@@ -138,7 +150,7 @@ export async function processXdbOutbox(client: DbClient, deliver: (row: { id: st
     if (relay.mode === 'lease') throw new Error(outboxLeaseSchemaError(missing));
     if (!autoFallbackWarned.has(c)) { autoFallbackWarned.add(c); relayLog.warn('OUTBOX_CLAIM_MODE=auto: lease columns missing on the xdb outbox database; falling back to claim mode off'); }
   }
-  const rows = await c.outboxEvent.findMany({ where: { status: { in: ['PENDING', 'FAILED'] }, target: { startsWith: TARGET_PREFIX }, nextAttemptAt: { lte: new Date(Date.now() + 50) } }, orderBy: [{ aggregateId: 'asc' }, { createdAt: 'asc' }], take: limit });
+  const rows = await c.outboxEvent.findMany({ where: { status: { in: ['PENDING', 'FAILED'] }, target: { startsWith: TARGET_PREFIX }, ...(opts?.excludeTypes?.length ? { type: { notIn: [...opts.excludeTypes] } } : {}), nextAttemptAt: { lte: new Date(Date.now() + 50) } }, orderBy: [{ aggregateId: 'asc' }, { createdAt: 'asc' }], take: limit });
   let sent = 0, failed = 0, dead = 0;
   for (const row of rows) {
     try {
@@ -147,8 +159,9 @@ export async function processXdbOutbox(client: DbClient, deliver: (row: { id: st
       sent++;
     } catch (err) {
       const attempts = row.attempts + 1;
-      const isDead = attempts >= relay.maxAttempts;
-      await c.outboxEvent.update({ where: { id: row.id }, data: { status: isDead ? 'DEAD' : 'FAILED', attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + backoffMs(attempts)) } });
+      const policy = retryPolicyFor(row.type, relay);
+      const isDead = attempts >= policy.attemptCap;
+      await c.outboxEvent.update({ where: { id: row.id }, data: { status: isDead ? 'DEAD' : 'FAILED', attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + retryDelayMs(policy, attempts, false)) } });
       if (isDead) dead++; else failed++;
     }
   }
@@ -166,13 +179,13 @@ async function withXdbTimeout(work: Promise<void>, ms: number): Promise<void> {
   } finally { if (t) clearTimeout(t); }
 }
 
-async function processXdbOutboxLease(c: any, deliver: (row: { id: string; type: string; target: string; payload: any }) => Promise<void>, limit: number, relay: OutboxRelayConfig, opts?: { owner?: string; token?: string }): Promise<{ processed: number; sent: number; failed: number; dead: number }> {
+async function processXdbOutboxLease(c: any, deliver: (row: { id: string; type: string; target: string; payload: any }) => Promise<void>, limit: number, relay: OutboxRelayConfig, opts?: { owner?: string; token?: string; excludeTypes?: readonly string[] }): Promise<{ processed: number; sent: number; failed: number; dead: number }> {
   const owner = opts?.owner ?? newOutboxOwnerId();
   const token = opts?.token ?? randomUUID();
   let dead = 0;
-  const exhausted = await expireExhaustedOutboxLeases(c, relay.maxAttempts, 'only-xdb');
+  const exhausted = await expireExhaustedOutboxLeases(c, outboxAttemptCaps(relay), 'only-xdb', undefined, opts?.excludeTypes);
   for (const r of exhausted) { dead++; relayLog.error(`outbox ${r.id} ${r.type} DEAD after ${r.attempts} attempts (lease expired at the attempt cap)`); }
-  const rows = await claimBatch(c, { limit, leaseMs: relay.leaseMs, owner, token, maxAttempts: relay.maxAttempts, target: 'only-xdb', fair: true });
+  const rows = await claimBatch(c, { limit, leaseMs: relay.leaseMs, owner, token, caps: outboxAttemptCaps(relay), target: 'only-xdb', excludeTypes: opts?.excludeTypes, fair: true });
   if (!rows.length) return { processed: 0, sent: 0, failed: 0, dead };
   const hb = setInterval(() => { void extendOutboxLease(c, token, relay.leaseMs).catch((e) => relayLog.warn(`xdb outbox lease heartbeat failed: ${String((e as Error)?.message ?? e)}`)); }, Math.max(20, Math.floor(relay.leaseMs / 3)));
   hb.unref?.();
@@ -187,8 +200,9 @@ async function processXdbOutboxLease(c: any, deliver: (row: { id: string; type: 
         sent++;
       } catch (err) {
         const msg = String(err instanceof Error ? err.message : err).slice(0, 500);
-        const isDead = attempts >= relay.maxAttempts;
-        const backoff = relay.jitter ? backoffJitteredMs(attempts) : backoffMs(attempts);
+        const policy = retryPolicyFor(row.type, relay);
+        const isDead = attempts >= policy.attemptCap;
+        const backoff = retryDelayMs(policy, attempts, relay.jitter);
         if (!(await completeClaimFailed(c, { id: row.id, token, dead: isDead, error: msg, backoffMs: backoff }))) { lost(row); continue; }
         if (isDead) { dead++; relayLog.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts`); } else failed++;
       }

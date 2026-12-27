@@ -1,5 +1,6 @@
 import { READ_OPS } from './owner-reads.port';
 import { SERVICE_HANDLE_EXPOSURE } from './owner-port-catalogue';
+import { SEND_SECURE_IDEMPOTENCY, receiveInboundHashBody, sendDirectHashBody, sendSecureHashBody } from './direct-send-port';
 import type { OpDef, OwnerTokenPortName, PortDef, PortName } from '../../service-ports/service-ports-public';
 
 /** The first batch of ports of design section 5. Timeouts are the HTTP adapter's; reads are not mutating, so they need no idempotency key. */
@@ -21,7 +22,9 @@ export const PORT_DEFS = {
   },
   'patient-identity': {
     name: 'patient-identity', callee: 'SHARED', description: 'PatientIdentityPort: identity, consent and guardian checks (identity core stays SHARED)',
-    ops: { resolveSubject: { mutating: false, timeoutMs: 3000 }, consentCheck: { mutating: false, timeoutMs: 3000 }, guardianCheck: { mutating: false, timeoutMs: 3000 } },
+    // AH-C2 P12-11d: the four PatientProfile write commands. Mutating, idempotency key REQUIRED, NON-durable (never queued in the outbox: an owner outage is a typed 503 the caller retries with the same key). Design: AH_C2_P12_11D_OWNER_WRITE_TRANSACTION_DESIGN_2026-12-27.md.
+    // AH-C2 P12-12d: addDependant, updateDependant, removeDependant (DW1 to DW3; DW4 stays inside performDeletion's W4 transaction). Same mutating, non-durable family. Design: AH_C2_P12_12D_DEPENDANT_WRITE_COMMANDS_DESIGN_2026-12-27.md.
+    ops: { resolveSubject: { mutating: false, timeoutMs: 3000 }, resolveSubjects: { mutating: false, timeoutMs: 5000 }, consentCheck: { mutating: false, timeoutMs: 3000 }, guardianCheck: { mutating: false, timeoutMs: 3000 }, guardianFacts: { mutating: false, timeoutMs: 3000 }, guardianSummary: { mutating: false, timeoutMs: 3000 }, dependantsLive: { mutating: false, timeoutMs: 5000 }, guardianDependantIds: { mutating: false, timeoutMs: 4000 }, profileFacts: { mutating: false, timeoutMs: 3000 }, surgicalIntakeMissing: { mutating: false, timeoutMs: 3000 }, resolveSubByAccountId: { mutating: false, timeoutMs: 3000 }, maskedAccountCard: { mutating: false, timeoutMs: 3000 }, scanProfiles: { mutating: false, timeoutMs: 5000 }, contactChannelState: { mutating: false, timeoutMs: 3000 }, ensureProfile: { mutating: true, timeoutMs: 5000 }, updateProfile: { mutating: true, timeoutMs: 10000 }, incrementNoShow: { mutating: true, timeoutMs: 5000 }, performDeletion: { mutating: true, timeoutMs: 15000 }, offboardingRevokeRelationships: { mutating: true, timeoutMs: 10000 }, addDependant: { mutating: true, timeoutMs: 8000 }, updateDependant: { mutating: true, timeoutMs: 5000 }, removeDependant: { mutating: true, timeoutMs: 5000 } },
   },
   pay: {
     name: 'pay', callee: 'SHARED', description: 'PayPort: deposit, capture, release and refund commands with business-derived idempotency keys (deposit:<bookingId>, capture:<bookingId>, release:<bookingId>:<kind>, refund-order:<paymentId>:<reason>)',
@@ -33,11 +36,12 @@ export const PORT_DEFS = {
       refund: { mutating: true, timeoutMs: 10000, durable: true },
     },
   },
-  // AH-C2 F1 lift (W544, PayOwnerPort): a service whose database does not own the Pay ledger asks the single Pay owner for every money write. Callee SHARED (SEPARATION_PEER_SHARED_URL). Every state-changing op needs the business key (deposit:<bookingId>, refund:<bookingId>:<reason> ...), the owner replays it; tenant (product, tenantRef) is part of every command.
+  // AH-C2 F1 lift (W544, PayOwnerPort): a service whose database does not own the Pay ledger asks the single Pay owner for every money write. Callee SHARED (SEPARATION_PEER_SHARED_URL). Every state-changing op needs the business key (deposit:<bookingId>, refund:<bookingId>:<reason> ...), the owner replays it; tenant (product, tenantRef) is part of every command (getPaymentTenant resolves tenantRef from paymentId for F4 routing).
   'pay-owner': {
     name: 'pay-owner', callee: 'SHARED', description: 'PayOwnerPort: intent, refund, release, capture, payout request and pay link commands of a service that does not own the Pay ledger; tenant scoped, idempotent, never card data',
     ops: {
       getIntent: { mutating: false, timeoutMs: 4000 },
+      getPaymentTenant: { mutating: false, timeoutMs: 4000 },
       createIntent: { mutating: true, timeoutMs: 12000 },
       refund: { mutating: true, timeoutMs: 12000 },
       release: { mutating: true, timeoutMs: 10000 },
@@ -47,9 +51,36 @@ export const PORT_DEFS = {
       createPayLink: { mutating: true, timeoutMs: 8000 },
     },
   },
+  // AH-C2 Phase B W1 G2 (W771, CommsOwnerPort): a service whose database does not hold Message and NotificationPreference reads the inbox, switches, counts and delivery status, and changes a switch, through the comms owner. Callee SHARED. Reads fail closed (typed 503, never a default); commands need one key per logical call.
+  'comms-owner': {
+    name: 'comms-owner', callee: 'SHARED', description: 'CommsOwnerPort: inbox, channel switches, frequency counts, delivery status and switch changes of the comms owner; subject scoped, fail closed, one-way consent ratchet, never an address or a body',
+    ops: {
+      getPreferences: { mutating: false, timeoutMs: 3000 },
+      listInApp: { mutating: false, timeoutMs: 4000 },
+      countRecent: { mutating: false, timeoutMs: 3000 },
+      marketingSentSince: { mutating: false, timeoutMs: 3000 },
+      messageStatus: { mutating: false, timeoutMs: 3000 },
+      setPreference: { mutating: true, timeoutMs: 8000 },
+      markRead: { mutating: true, timeoutMs: 5000 },
+      requeueFailed: { mutating: true, timeoutMs: 10000 },
+    },
+  },
+  // A0G-06 P1a (design AH_C2_G1_JIT_GRANT_PORT_DESIGN, ADMIN_A0G06): ONE read-only op, answered by the PLATFORM owner of the JIT grants as signed data. No write op exists or may be added here. INTERNAL until P1b: no handler is registered and the serve flag SEPARATION_PORT_JIT_GRANT_OWNER_SERVE is unset, so the port server answers 404 PORT_NOT_SERVED.
+  'jit-grant-owner': {
+    name: 'jit-grant-owner', callee: 'SHARED', description: 'Active JIT grants of one workforce subject, use-time validated and scope filtered per grant by the owner; read-only, signed answer, no justification text on the wire',
+    ops: { activeGrantsFor: { mutating: false, timeoutMs: 500 } },
+  },
   notify: {
     name: 'notify', callee: 'SHARED', description: 'NotifyPort: the single communication layer stays the only sender; callers queue a notification request',
-    ops: { send: { mutating: true, timeoutMs: 5000, durable: true } },
+    ops: {
+      send: { mutating: true, timeoutMs: 5000, durable: true },
+      /** P12-02-4a: raw sends of the non-SECURITY purposes (durable, outbox retry; contract `direct-send-port.ts`). No handler is wired yet (501) and the serve flag is OFF. */
+      sendDirect: { mutating: true, timeoutMs: 5000, durable: true, hashBody: (i: any) => sendDirectHashBody(i) }, // P12-02 BC-2: issuedAt is not part of the idempotency hash
+      /** P12-02-4a: SECURITY purposes only. NOT durable (never an outbox row), no transport retry, own timeout (the failover walk), keyed idempotency hash, three-field stored answer kept 15 minutes. */
+      /** P12-02-4a: the Marketplace WhatsApp inbound route records the IN row at the owner. Non-durable (the provider retries); keyed hash so the stored record holds no message text. */
+      receiveInbound: { mutating: true, timeoutMs: 5000, hashBody: (i: any, _raw: string, ctx: { secret?: string; idempotencyKey?: string }) => receiveInboundHashBody(i, ctx) },
+      sendSecure: { mutating: true, timeoutMs: 8000, retries: 0, hashBody: (i: any, _raw: string, ctx: { secret?: string; idempotencyKey?: string }) => sendSecureHashBody(i, ctx), idempotency: () => SEND_SECURE_IDEMPOTENCY },
+    },
   },
 } as unknown as Record<PortName, PortDef>; // the owner ports are added below, per zone
 
@@ -65,6 +96,10 @@ const ownerPorts = (zone: 'PROVIDER' | 'MARKETPLACE'): Record<string, PortDef> =
   };
 };
 Object.assign(PORT_DEFS, ownerPorts('PROVIDER'), ownerPorts('MARKETPLACE'));
+// AH-C2 P12-09: the PLATFORM owner zone has ONE port, read only (callee SHARED: SEPARATION_PEER_SHARED_URL, flags SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE / _SERVE, default OFF). No write and no handle port exists for it.
+Object.assign(PORT_DEFS, {
+  'owner-read-platform': { name: 'owner-read-platform' as PortName, callee: 'SHARED', description: 'Reads of PLATFORM-owned identity tables through ZoneReads (allow-listed per model AND per read operation, never a wildcard; a model or operation outside the allow-list is refused)', ops: { zoneRead: ownerReadOps.zoneRead } },
+});
 
 /** DS-5c single-token owner ports: the same READ_OPS the in-process `readOnlyView` exposes; the write port only answers `updateMany`. */
 const tokenReadOps = Object.fromEntries(READ_OPS.map((op) => [op, { mutating: false, timeoutMs: 5000 } satisfies OpDef])) as Record<string, OpDef>;

@@ -1,6 +1,7 @@
 import { DEFAULT_MARKET, marketTimezone } from '../market/market-core-public';
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, forwardRef } from '@nestjs/common';
 import { cfg } from '../common/config';
+import { isPortRemote } from '../common/ports/port-config';
 import { notFound } from '../common/errors';
 import { quietWindowEnd } from '../common/market-time';
 import { MessagingAdapter, MessagingHub, MsgChannel, signUnsubscribeToken, unsubscribeUrlFor } from '../messaging/messaging-public';
@@ -46,6 +47,14 @@ export function rawTimesOf(params: Record<string, unknown>): { __raw?: Record<st
   return Object.keys(raw).length ? { __raw: raw as Record<string, string> } : {};
 }
 const sha = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 24);
+
+/** P2002 on Message.dedupeKey only. Prisma 7 driver-adapter errors carry the index name at meta.driverAdapterError.cause.constraint.index ("Message_dedupeKey_key") and NO meta.target; older engines give meta.target (column list). An error that names neither is NOT treated as a duplicate (fail closed: it is rethrown, never a silently dropped message). */
+export function isDedupeKeyViolation(e: any): boolean {
+  if (e?.code !== 'P2002') return false;
+  const idx = e?.meta?.driverAdapterError?.cause?.constraint?.index;
+  const target = e?.meta?.target ?? (typeof idx === 'string' ? idx : undefined);
+  return Array.isArray(target) ? target.includes('dedupeKey') : typeof target === 'string' && target.includes('dedupeKey');
+}
 
 @Injectable()
 export class EngagementService implements OnModuleInit, OnModuleDestroy {
@@ -110,6 +119,8 @@ export class EngagementService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     this.hub.waTemplates.load(TEMPLATES); // MSG-REAL: the Meta template registry is derived from the same copy (names, {{n}} order, categories); status comes from Meta
+    // P12-02-1: when notify is REMOTE the owner's EngagementService runs the queue timer; this process must arm none (LOCAL and the serving owner keep today's timer).
+    if (isPortRemote('notify', process.env)) return;
     if (!cfg().jobsEnabled) return;
     this.timer = setInterval(() => void this.processDue().catch(() => undefined), 60_000);
     this.timer.unref();
@@ -135,7 +146,9 @@ export class EngagementService implements OnModuleInit, OnModuleDestroy {
       const dedupeKey = `${o.dedupeKey}:${channel}`;
       const exists = await this.prisma.message.findUnique({ where: { dedupeKey } });
       if (exists) continue;
-      const m = await this.prisma.message.create({ data: { sub, bookingId: o.bookingId, channel, templateId: t.templateId, locale, params: { kind: o.kind, ...humanizeTimes(o.params ?? {}, locale), ...rawTimesOf(o.params ?? {}) } as any, scheduledFor: o.scheduledFor ?? new Date(), dedupeKey } });
+      // NT-03 flake: the lookup above and this insert are not atomic; a concurrent delivery of the same event (webhook replay, outbox retry) may insert first. The unique dedupeKey makes that a no-op, not an error.
+      const m = await this.prisma.message.create({ data: { sub, bookingId: o.bookingId, channel, templateId: t.templateId, locale, params: { kind: o.kind, ...humanizeTimes(o.params ?? {}, locale), ...rawTimesOf(o.params ?? {}) } as any, scheduledFor: o.scheduledFor ?? new Date(), dedupeKey } }).catch((e: any) => { if (isDedupeKeyViolation(e)) return null; throw e; });
+      if (!m) continue;
       created.push(m.id);
       if (m.scheduledFor <= new Date()) await this.deliver(m.id);
     }

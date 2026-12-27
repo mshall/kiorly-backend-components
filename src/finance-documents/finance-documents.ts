@@ -5,7 +5,7 @@
 // They carry a VAT line only when finance has configured one; nothing here is sent anywhere.
 import { buildBilingualPdf, type PdfRow, type PdfSection } from '../commissions/commissions-public';
 import type { PayControlPlaneDoc } from '../pay/pay-control-plane-public';
-import { minorExponent } from '../policy/policy-public';
+import { minorExponent } from '../common/minor-units';
 
 export type DocLang = 'en' | 'ar';
 

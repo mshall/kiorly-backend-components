@@ -71,10 +71,13 @@ export function outboxRelayConfig(env: NodeJS.ProcessEnv = process.env): OutboxR
 export const newOutboxOwnerId = (): string => `${hostname()}:${process.pid}:${randomBytes(4).toString('hex')}`;
 
 /** Keep exported backoffMs unchanged (owner-access-outbox and cross-db-events import it). */
-export const backoffMs = (attempts: number) => Math.min(300_000, 1_000 * 2 ** Math.max(0, attempts));
+export const backoffMs = (attempts: number) => backoffMsCapped(attempts);
+/** Same curve with a per-type cap (P12-02-4b); backoffMs keeps its one-argument signature because callers pass it straight to Array.map. */
+export const backoffMsCapped = (attempts: number, capMs = 300_000) => Math.min(capMs, 1_000 * 2 ** Math.max(0, attempts));
 
-/** Equal jitter: base/2 + rng()*base/2, capped at 300 s. Deterministic with an injected rng. */
-export const backoffJitteredMs = (attempts: number, rng: () => number = Math.random): number => Math.min(300_000, Math.round(backoffMs(attempts) / 2 + rng() * (backoffMs(attempts) / 2)));
+/** Equal jitter: base/2 + rng()*base/2, capped at 300 s (or the per-type backoff cap, P12-02-4b). Deterministic with an injected rng. */
+export const backoffJitteredMs = (attempts: number, rng: () => number = Math.random): number => backoffJitteredMsCapped(attempts, rng);
+export const backoffJitteredMsCapped = (attempts: number, rng: () => number = Math.random, capMs = 300_000): number => Math.min(capMs, Math.round(backoffMsCapped(attempts, capMs) / 2 + rng() * (backoffMsCapped(attempts, capMs) / 2)));
 
 /** SPLIT mode (three distinct database clients): the monolith relay must leave `target LIKE 'DB:%'` rows to the per-database xdb pass. */
 export function isSplitDataMode(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -120,17 +123,42 @@ export function outboxLeaseSchemaError(missing: string[]): string {
   return `OUTBOX_CLAIM_MODE=lease requires the OutboxEvent lease columns (claimedBy, claimToken, leaseExpiresAt) on the product database; missing: ${missing.join(', ') || 'unknown'}. Apply the product-repo migration for AH-C5 before enabling lease mode (or use OUTBOX_CLAIM_MODE=auto / off). The relay refuses to start in lease mode on the old schema.`;
 }
 
+/**
+ * Attempt caps the claim SQL applies (P12-02-4b): `fallback` for every type without a policy, `byType` for the registered ones. Built by
+ * `outboxAttemptCaps()` in outbox-retry-policy.ts (the only reader of the configured cap).
+ */
+export interface OutboxAttemptCaps { fallback: number; byType: Record<string, number> }
+const DEFAULT_CAPS: OutboxAttemptCaps = { fallback: 8, byType: {} };
+/** What `retryPolicyFor` needs from the relay configuration. */
+export type OutboxCapSource = Pick<OutboxRelayConfig, 'maxAttempts'>;
+
+/**
+ * SQL expression for the cap of the row whose type column is `col`. With no overrides it is just the fallback placeholder (today's statement, byte for
+ * byte); with overrides it looks the type up in one unnest of two parameter arrays (values travel as text and are cast, like the other array parameters).
+ */
+function attemptCapSql(caps: OutboxAttemptCaps, push: (v: unknown) => string): (col: string) => string {
+  const fallbackP = push(caps.fallback);
+  const types = Object.keys(caps.byType);
+  if (!types.length) return () => fallbackP;
+  const typesP = push(types);
+  const valuesP = push(types.map((t) => String(caps.byType[t])));
+  return (col) => `COALESCE((SELECT t.cap::int FROM unnest(${typesP}::text[], ${valuesP}::text[]) AS t(ty, cap) WHERE t.ty = ${col}), ${fallbackP}::int)`;
+}
+
 export interface ClaimBatchOptions {
   limit: number;
   leaseMs: number;
   owner: string;
   token: string;
-  maxAttempts?: number;
+  /** Per-type attempt caps (P12-02-4b). Absent = cap 8 for every type, as before. */
+  caps?: OutboxAttemptCaps;
   target?: OutboxTargetFilter;
   /** Claim only these row ids (ops replay). Disables the fairness ranking. */
   ids?: string[];
   /** Claim only rows of these types (W478 handled scope). Absent = every type (the pre-W478 behaviour, and the xdb pass). An empty array claims nothing. */
   types?: readonly string[];
+  /** Never claim rows of these types (B4 gate 1: a relay with no subscription for a subscription-only type leaves the row PENDING for its owner). Absent or empty = no exclusion. */
+  excludeTypes?: readonly string[];
   /** Per-target fairness (phase 1: cap each target at ceil(limit / activeTargets)); default true. */
   fair?: boolean;
 }
@@ -147,7 +175,7 @@ export async function claimBatch(client: Pick<OutboxClaimClient, '$queryRawUnsaf
   const ownerP = p(opts.owner);
   const tokenP = p(opts.token);
   const leaseP = p(opts.leaseMs);
-  const maxAttemptsP = p(opts.maxAttempts ?? 8);
+  const capOf = attemptCapSql(opts.caps ?? DEFAULT_CAPS, p);
   const target = opts.target ?? 'all';
   let targetClause = '';
   if (target === 'exclude-xdb') targetClause = ` AND target NOT LIKE 'DB:%'`;
@@ -158,10 +186,11 @@ export async function claimBatch(client: Pick<OutboxClaimClient, '$queryRawUnsaf
   let typesClause = '';
   if (opts.types) typesClause = ` AND type = ANY(${p([...opts.types])}::text[])`;
 
+  const excludeClause = opts.excludeTypes && opts.excludeTypes.length ? ` AND NOT (type = ANY(${p([...opts.excludeTypes])}::text[]))` : '';
   const where = `status IN ('PENDING','FAILED')
       AND "nextAttemptAt" <= now() + interval '50 milliseconds'
       AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" < now())
-      AND attempts < ${maxAttemptsP}${targetClause}${idsClause}${typesClause}`;
+      AND attempts < ${capOf('type')}${targetClause}${idsClause}${typesClause}${excludeClause}`;
   const setClause = `SET "claimedBy" = ${ownerP}, "claimToken" = ${tokenP}, "leaseExpiresAt" = now() + (${leaseP} * interval '1 millisecond'), attempts = o.attempts + 1`;
   const fair = (opts.fair ?? true) && !(opts.ids && opts.ids.length);
   const sql = fair
@@ -181,7 +210,7 @@ export async function claimBatch(client: Pick<OutboxClaimClient, '$queryRawUnsaf
          WHERE o.id IN (SELECT id FROM picked)
            AND o.status IN ('PENDING','FAILED')
            AND (o."leaseExpiresAt" IS NULL OR o."leaseExpiresAt" < now())
-           AND o.attempts < ${maxAttemptsP}
+           AND o.attempts < ${capOf('o.type')}
          FOR UPDATE SKIP LOCKED
        )
        UPDATE "OutboxEvent" o ${setClause}
@@ -205,14 +234,18 @@ export async function claimBatch(client: Pick<OutboxClaimClient, '$queryRawUnsaf
  * Rows already at the attempt cap whose lease is gone (expired, or never leased after a crash at the cap) become DEAD. Without this a poison row that
  * kills the process on every claim would be picked again forever; attempts already rose at each claim.
  */
-export async function expireExhaustedOutboxLeases(client: Pick<OutboxClaimClient, '$queryRawUnsafe'>, maxAttempts: number, target: OutboxTargetFilter = 'all', types?: readonly string[]): Promise<Array<{ id: string; type: string; attempts: number }>> {
-  const targetClause = (target === 'exclude-xdb' ? ` AND target NOT LIKE 'DB:%'` : target === 'only-xdb' ? ` AND target LIKE 'DB:%'` : '') + (types ? ` AND type = ANY($2::text[])` : '');
+export async function expireExhaustedOutboxLeases(client: Pick<OutboxClaimClient, '$queryRawUnsafe'>, caps: OutboxAttemptCaps | number, target: OutboxTargetFilter = 'all', types?: readonly string[], excludeTypes?: readonly string[]): Promise<Array<{ id: string; type: string; attempts: number }>> {
+  const params: unknown[] = [];
+  const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
+  const capOf = attemptCapSql(typeof caps === 'number' ? { fallback: caps, byType: {} } : caps, p);
+  const typesClause = (types ? ` AND type = ANY(${p([...types])}::text[])` : '') + (excludeTypes && excludeTypes.length ? ` AND NOT (type = ANY(${p([...excludeTypes])}::text[]))` : '');
+  const targetClause = (target === 'exclude-xdb' ? ` AND target NOT LIKE 'DB:%'` : target === 'only-xdb' ? ` AND target LIKE 'DB:%'` : '') + typesClause;
   const rows = await client.$queryRawUnsafe<Array<{ id: string; type: string; attempts: number }>>(
     `UPDATE "OutboxEvent"
      SET status = 'DEAD', "claimedBy" = NULL, "claimToken" = NULL, "leaseExpiresAt" = NULL, "lastError" = COALESCE("lastError", 'outbox lease expired at the attempt cap')
-     WHERE status IN ('PENDING','FAILED') AND attempts >= $1 AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" < now())${targetClause}
+     WHERE status IN ('PENDING','FAILED') AND attempts >= ${capOf('type')} AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" < now())${targetClause}
      RETURNING id, type, attempts`,
-    ...(types ? [maxAttempts, [...types]] : [maxAttempts]),
+    ...params,
   );
   return Array.isArray(rows) ? rows : [];
 }

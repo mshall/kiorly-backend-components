@@ -2,3 +2,4 @@
 export { MarketProfileService } from './market-profile.service';
 export { DEFAULT_MARKET, UNKNOWN_MARKET_ZONE, CODE_PROFILES, MARKET_FACTS, marketFacts, marketProfile, marketTimezone, marketQuietHours, marketCurrency, marketMinorUnits, setMarketProfileSnapshot, marketProfileSnapshot, knownProfileCodes, type MarketFacts } from './market-registry';
 export { validateMarketProfile, normalizeMarketProfile, isValidTimezone, formatMoneyMinor, LOCALES, type MarketProfile, type MarketRegulation, type MarketLocale } from './market-profile';
+export * from './market-profile-snapshot';

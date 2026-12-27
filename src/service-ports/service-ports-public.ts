@@ -19,5 +19,18 @@ export { peerUrl, portSecrets, allowedCallers, callerName, type Env } from './po
 export type { PortCallContext } from './port-contract';
 export type { TransportOptions } from './http-port-transport';
 export { execIdempotent, type IdempotencyOptions } from './idempotent-exec';
+export { validateOffboardingRevokeInput, type OffboardingRevokeInput, type OffboardingRevokeAnswer } from './offboarding-revoke-contract';
+export { revokeOffboardingRelationships } from './offboarding-relationship-store';
+export { createLocalScopedZoneReader, registerLocalPlatformScopedReaders, PlatformScopedLocalReadsAdapter } from './platform-model-reader';
 export { PortServerController } from './port-server';
+// P12-02-1: the notify route step, its installer and its error codes (REMOTE notify only; default LOCAL installs nothing)
+export { installNotifyRoute, NotifyRouteInstaller, NOTIFY_ROUTE_ROUTED, NOTIFY_ROUTE_DENIED, NOTIFY_ROUTE_ERROR, type NotifyRouteOptions, type NotifyRouteInstallation, type NotifyRouteDenied } from './notify-route';
 export { PATIENT_IDENTITY_MARKET_RESOLVER, PATIENT_MARKET_SIGNAL_VAR, asMarketCode, defaultPatientIdentityMarket, isPatientMarketSignalOff, type PatientIdentityMarketResolver } from './patient-identity-market';
+// P12-02 BC-1 (F-7): the direct-send contract and the per-op mode readers, so a consumer never imports a sub-path
+export { isOpRemote, isOpServed } from '../common/ports/port-config';
+export { assertWaConversationRemote, WA_CONVERSATION_REMOTE_FLAG } from '../common/ports/port-config';
+export { KvInboundMarkerStore, INBOUND_MARKER_CLAIM_TTL_MS, INBOUND_MARKER_DONE_TTL_MS, inboundMarkerKey, type InboundMarkerOutcome, type InboundMarkerState } from './inbound-marker';
+export {
+  DIRECT_SEND_CONVERSATIONAL, DIRECT_SEND_ERROR, DIRECT_SEND_LIMITS, DIRECT_SEND_PURPOSE_CLASS, DIRECT_SEND_PURPOSE_ORDER, DirectSendInputError, assertSendDirectInput, assertSendSecureInput, sendDirectHashBody,
+  type SendDirectInput, type SendSecureInput, type DirectSendOp,
+} from '../common/ports/direct-send-port';

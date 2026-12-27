@@ -1,0 +1,135 @@
+import {
+  COMMS_CHANNELS, COMMS_LIMITS, COMMS_OWNER_ERROR, CommsOwnerPortError, assertCommsOwnerCall,
+  type CommsChannel, type CommsOwnerPort, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type MessageStatusView,
+  type PreferenceQuery, type PreferenceView, type PreferencesAnswer, type RequeueFailedCommand, type RequeueFailedView, type SentSinceAnswer, type SentSinceQuery, type SetPreferenceCommand,
+} from '../common/ports/comms-owner-port';
+
+/** The slice of EngagementService the port uses (structural, so the unit suite drives it with a fake and the real service satisfies it). Nothing of its logic is copied here. */
+export interface CommsOwnerEngagement {
+  inbox(sub: string): Promise<Array<Record<string, unknown>>>;
+  markRead(sub: string, id: string): Promise<unknown>;
+  setPreference(sub: string, channel: string, p: { enabled?: boolean; quietStart?: number | null; quietEnd?: number | null }): Promise<unknown>;
+  marketingSentSince(sub: string, since: Date, excludeDedupeKey?: string | null): Promise<Date[]>;
+  /** delivers one SCHEDULED message now; answers its final status */
+  deliver(id: string): Promise<string>;
+}
+export interface PreferenceRow { channel: string; enabled: boolean; quietStart: number | null; quietEnd: number | null }
+export interface MessageRow { id: string; sub?: string; status: string; channel: string; createdAt: Date; sentAt: Date | null; params?: unknown }
+/** The owner-side reads and the one bulk write that EngagementService has no method for (they moved here from the Marketplace call sites; see PrismaCommsOwnerStore). */
+export interface CommsOwnerStore {
+  preferences(sub: string, channel?: string): Promise<PreferenceRow[]>;
+  count(i: { sub: string; since: Date; templateIds: string[]; excludeChannel?: 'INAPP'; statuses: string[] }): Promise<number>;
+  messages(q: { sub: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number }): Promise<MessageRow[]>;
+  /** FAILED to SCHEDULED for the ids of ONE subject that are still FAILED (a compare-and-set, so a concurrent retry does not double); at most `limit`; answers the ids it changed */
+  requeueFailed(sub: string, prefix: string, now: Date, limit: number): Promise<string[]>;
+}
+
+const NOTICE_KEYS = ['kind', 'ref', 'refType'] as const;
+const noticeParams = (params: unknown): MessageStatusView['noticeParams'] | undefined => {
+  if (!params || typeof params !== 'object') return undefined;
+  const out: Record<string, string> = {};
+  for (const k of NOTICE_KEYS) { const v = (params as Record<string, unknown>)[k]; if (typeof v === 'string') out[k] = v.slice(0, 120); }
+  return Object.keys(out).length ? out : undefined;
+};
+const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
+const asOf = () => new Date().toISOString();
+
+/** The preference view the owner answers today (`EngagementService.preferences`): all four channels, the row where there is one, else the default (enabled, no quiet hours) marked DEFAULT. */
+export function preferenceViews(rows: PreferenceRow[], channel?: CommsChannel): PreferenceView[] {
+  return COMMS_CHANNELS.filter((c) => !channel || c === channel).map((c) => {
+    const r = rows.find((x) => x.channel === c);
+    return r ? { channel: c, enabled: r.enabled, quietStart: r.quietStart ?? null, quietEnd: r.quietEnd ?? null, source: 'ROW' as const } : { channel: c, enabled: true, quietStart: null, quietEnd: null, source: 'DEFAULT' as const };
+  });
+}
+
+/**
+ * The owner-side implementation: today's behaviour behind the port, in the process that owns the tables. Every input is validated again (never trust the caller). It holds no remote state; it is the object
+ * the owner serves to other services (`CommsOwnerPortHandlers`) and the default for a service that owns the tables itself.
+ */
+export class LocalCommsOwnerPort implements CommsOwnerPort {
+  readonly mode = 'LOCAL' as const;
+  constructor(private readonly engagement: CommsOwnerEngagement, private readonly store: CommsOwnerStore) {}
+
+  async getPreferences(q: PreferenceQuery): Promise<PreferencesAnswer> {
+    assertCommsOwnerCall('getPreferences', q);
+    return { items: preferenceViews(await this.store.preferences(q.sub, q.channel), q.channel), asOf: asOf() };
+  }
+  async listInApp(q: InboxQuery): Promise<InboxAnswer> {
+    assertCommsOwnerCall('listInApp', q);
+    // JSON round trip: dates become ISO strings, so LOCAL answers exactly what REMOTE decodes (one shape for both modes)
+    const items = (await this.engagement.inbox(q.sub)).slice(0, q.limit ?? COMMS_LIMITS.inbox);
+    return { items: JSON.parse(JSON.stringify(items)) as Array<Record<string, unknown>>, asOf: asOf() };
+  }
+  async countRecent(q: CountQuery): Promise<CountAnswer> {
+    assertCommsOwnerCall('countRecent', q);
+    const now = Date.now();
+    const counts = await Promise.all(q.windowsMs.map((w) => this.store.count({ sub: q.sub, since: new Date(now - w), templateIds: q.templateIds, excludeChannel: q.excludeChannel, statuses: q.statuses })));
+    return { counts, asOf: asOf() };
+  }
+  async marketingSentSince(q: SentSinceQuery): Promise<SentSinceAnswer> {
+    assertCommsOwnerCall('marketingSentSince', q);
+    const rows = (await this.engagement.marketingSentSince(q.sub, new Date(q.since), q.excludeDedupeKey ?? null)).map((d) => new Date(d).getTime()).sort((a, b) => b - a);
+    return { sentAt: rows.slice(0, COMMS_LIMITS.sentSince).map((t) => new Date(t).toISOString()), truncated: rows.length > COMMS_LIMITS.sentSince, asOf: asOf() };
+  }
+  async messageStatus(q: MessageStatusQuery): Promise<MessageStatusAnswer> {
+    assertCommsOwnerCall('messageStatus', q);
+    const rows = await this.store.messages(q as { sub: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number });
+    // a message of another subject (or without a subject) answers exactly like a missing one, whatever the store returned
+    const mine = rows.filter((r) => r.sub === q.sub);
+    return { items: mine.map((r) => ({ id: r.id, status: r.status, channel: r.channel, createdAt: iso(r.createdAt)!, sentAt: iso(r.sentAt), ...(noticeParams(r.params) ? { noticeParams: noticeParams(r.params) } : {}) })), asOf: asOf() };
+  }
+  async setPreference(c: SetPreferenceCommand): Promise<PreferenceView> {
+    assertCommsOwnerCall('setPreference', c);
+    const p: { enabled?: boolean; quietStart?: number | null; quietEnd?: number | null } = {};
+    if (c.enabled !== undefined) p.enabled = c.enabled;
+    if (c.quietStart !== undefined) p.quietStart = c.quietStart;
+    if (c.quietEnd !== undefined) p.quietEnd = c.quietEnd;
+    await this.engagement.setPreference(c.sub, c.channel, p);
+    return preferenceViews(await this.store.preferences(c.sub, c.channel), c.channel)[0]!;
+  }
+  async markRead(c: MarkReadCommand): Promise<{ ok: true }> {
+    assertCommsOwnerCall('markRead', c);
+    await this.engagement.markRead(c.sub, c.id);
+    return { ok: true };
+  }
+  async requeueFailed(c: RequeueFailedCommand): Promise<RequeueFailedView> {
+    assertCommsOwnerCall('requeueFailed', c);
+    const ids = await this.store.requeueFailed(c.sub, c.dedupeKeyPrefix, new Date(), COMMS_LIMITS.requeuePerCall);
+    let delivered = 0;
+    for (const id of ids) if ((await this.engagement.deliver(id)) === 'SENT') delivered++;
+    return { retried: ids.length, delivered };
+  }
+}
+export { COMMS_OWNER_ERROR, CommsOwnerPortError };
+
+/** A structural slice of the Prisma delegates the store touches (the real PrismaService satisfies it; the unit suite drives it with a fake). */
+export interface CommsOwnerPrisma {
+  notificationPreference: { findMany(a: { where: { sub: string; channel?: string } }): Promise<PreferenceRow[]> };
+  message: {
+    count(a: { where: Record<string, unknown> }): Promise<number>;
+    findMany(a: { where: Record<string, unknown>; take?: number; orderBy?: Record<string, string> }): Promise<MessageRow[]>;
+    findUnique(a: { where: Record<string, unknown> }): Promise<MessageRow | null>;
+    updateMany(a: { where: Record<string, unknown>; data: Record<string, unknown> }): Promise<{ count: number }>;
+  };
+}
+/** The three Prisma queries that used to sit in the Marketplace (patient-notice counts, handoff lookups and replay), written once on the owner. Semantics are copied verbatim from those call sites and pinned by tests. */
+export class PrismaCommsOwnerStore implements CommsOwnerStore {
+  constructor(private readonly prisma: CommsOwnerPrisma) {}
+  preferences(sub: string, channel?: string) { return this.prisma.notificationPreference.findMany({ where: { sub, ...(channel ? { channel } : {}) } }); }
+  count(i: { sub: string; since: Date; templateIds: string[]; excludeChannel?: 'INAPP'; statuses: string[] }) {
+    return this.prisma.message.count({ where: { sub: i.sub, ...(i.excludeChannel ? { channel: { not: i.excludeChannel } } : {}), templateId: { in: i.templateIds }, status: { in: i.statuses }, createdAt: { gte: i.since } } });
+  }
+  async messages(q: { sub: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number }): Promise<MessageRow[]> {
+    if (!q.sub) return [];
+    if (q.id) { const m = await this.prisma.message.findUnique({ where: { id: q.id } }); return m && m.sub === q.sub ? [m] : []; }
+    if (q.dedupeKey) { const m = await this.prisma.message.findUnique({ where: { dedupeKey: q.dedupeKey } }); return m && m.sub === q.sub ? [m] : []; }
+    return this.prisma.message.findMany({ where: { dedupeKey: { startsWith: q.dedupeKeyPrefix }, sub: q.sub }, take: q.limit ?? COMMS_LIMITS.statusPage, orderBy: { createdAt: 'asc' } });
+  }
+  async requeueFailed(sub: string, prefix: string, now: Date, limit: number): Promise<string[]> {
+    if (!sub) return [];
+    const failed = await this.prisma.message.findMany({ where: { sub, dedupeKey: { startsWith: prefix }, status: 'FAILED' }, take: Math.min(limit, COMMS_LIMITS.requeuePerCall) });
+    const ids: string[] = [];
+    for (const m of failed) { const r = await this.prisma.message.updateMany({ where: { id: m.id, sub, status: 'FAILED' }, data: { status: 'SCHEDULED', scheduledFor: now, reason: null } }); if (r.count) ids.push(m.id); }
+    return ids;
+  }
+}

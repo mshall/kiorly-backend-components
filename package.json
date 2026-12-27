@@ -1,6 +1,6 @@
 {
   "name": "@kiorly/platform",
-  "version": "0.35.0",
+  "version": "0.75.0",
   "description": "Kiorly shared platform layer for the Nest services (marketplace, provider, platform): common kernel, Prisma service, auth, control plane, outbox, markets, service ports, Pay, commissions, messaging, identity. Built and consumed by pinned commit; one copy per service.",
   "license": "UNLICENSED",
   "private": true,
@@ -43,6 +43,10 @@
       "types": "./dist/entry/share-token.d.ts",
       "default": "./dist/entry/share-token.js"
     },
+    "./audit-outbox": {
+      "types": "./dist/entry/audit-outbox.d.ts",
+      "default": "./dist/entry/audit-outbox.js"
+    },
     "./canonical-json": {
       "types": "./dist/entry/canonical-json.d.ts",
       "default": "./dist/entry/canonical-json.js"
@@ -50,6 +54,10 @@
     "./pay-owner-port": {
       "types": "./dist/entry/pay-owner-port.d.ts",
       "default": "./dist/entry/pay-owner-port.js"
+    },
+    "./comms-owner-port": {
+      "types": "./dist/entry/comms-owner-port.d.ts",
+      "default": "./dist/entry/comms-owner-port.js"
     },
     "./wallet-issuance": {
       "types": "./dist/entry/wallet-issuance.d.ts",
@@ -110,6 +118,7 @@
     "test:pay-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects pay-db --runInBand",
     "test:country-policy-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects country-policy-db --runInBand",
     "test:period-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects period-db --runInBand",
+    "test:limiter-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects limiter-db --runInBand",
     "test:outbox-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects outbox-db --runInBand",
     "pack:vendor": "node tools/pack-vendor.mjs",
     "pack:slim": "node tools/pack-slim.mjs",

@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } f
 import { createPublicKey, randomUUID, X509Certificate, type KeyObject } from 'node:crypto';
 import { ModuleRef } from '@nestjs/core';
 import { cfg } from '../common/config';
+import { isPortRemote } from '../common/ports/port-config';
 import { outboundFetch } from '../common/outbound-http';
 import { ApiError, notFound } from '../common/errors';
 import { addressHash } from '../common/privacy-hash';
@@ -15,6 +16,7 @@ import { verifySnsSignature } from '../common/providers/vendors/ses';
 import { setAggregatorConfig } from '../common/providers/vendors/sms-aggregator';
 import { mergeStatus, normalizeVendorStatus, type DeliveryStatus as NotifyStatus } from '@kiorly/contracts/notify';
 import { InboundHandler, InboundMessage, maskRecipient, MessagingAdapter, MSG_CHANNELS, MsgChannel, MsgStatus, OutboundMessage, SendResult, SIMULATABLE_STATES } from './messaging.types';
+import type { InboundRelayParticipant } from './inbound-relay.contract';
 import { effectiveMessagingConfig, failoverOrderFor, quietUntil, resolveSecretRef, type FailoverClass, type MessagingChannelsConfig, type QuietHours } from './messaging-config';
 import { MetaWhatsappAdapter } from './whatsapp/meta.adapter';
 import { PrismaWaTemplateStore, PrismaWaWindowStore, statusFromMetaEvent } from './whatsapp/wa-store';
@@ -38,6 +40,7 @@ export class MessagingHub implements OnModuleInit, OnModuleDestroy {
   private adapters = new Map<MsgChannel, MessagingAdapter>();
   private built = new Map<MsgChannel, { sig: string; adapter: MessagingAdapter }>();
   private inbound = new Map<MsgChannel, InboundHandler>();
+  private inboundRelay?: InboundRelayParticipant;
   private timer?: NodeJS.Timeout;
   private receiptTimer?: NodeJS.Timeout;
   private configSource?: MessagingConfigSource;
@@ -53,6 +56,8 @@ export class MessagingHub implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit() {
+    // P12-02-1: when notify is REMOTE the owner's hub runs these timers; this process arms none (LOCAL and the serving owner keep today's timers).
+    if (isPortRemote('notify', process.env)) return;
     if (!cfg().jobsEnabled) return;
     this.timer = setInterval(() => void this.simulateDeliveries().catch(() => undefined), 5_000);
     this.timer.unref();
@@ -112,6 +117,10 @@ export class MessagingHub implements OnModuleInit, OnModuleDestroy {
   /** Removes every adapter set with `setAdapter` (back to the env-driven ones). */
   clearAdapters() { this.adapters.clear(); }
   onInbound(channel: MsgChannel, h: InboundHandler) { this.inbound.set(channel, h); }
+  /**
+   * P12-02-6: the communications layer registers the HELD inbound relay participant. Without one, receive() behaves exactly as before.
+   */
+  setInboundRelay(relay: InboundRelayParticipant) { this.inboundRelay = relay; }
 
   private waAuthFailed = false;
   private async persistWaState(e: { type: 'THROTTLE'; untilMs: number; code: string } | { type: 'AUTH_FAILED'; code: string } | { type: 'OK' }) {
@@ -166,7 +175,7 @@ export class MessagingHub implements OnModuleInit, OnModuleDestroy {
     const adapter = this.adapter(m.channel);
     const mock = adapter.mode === 'mock';
     const row = await this.prisma.messageLog.create({
-      data: { messageId: m.messageId, channel: m.channel, direction: 'OUT', mode: adapter.mode, sub: m.sub, recipient: mock ? m.to : null, recipientMasked: maskRecipient(m.channel, m.to), templateId: m.templateId, locale: m.locale, body: mock ? m.body : null, status: 'QUEUED', ...(m.requestedLocale ? { requestedLocale: m.requestedLocale } : {}), ...(m.templateVersion !== undefined ? { templateVersion: m.templateVersion } : {}), ...(m.translationVersion !== undefined ? { translationVersion: m.translationVersion } : {}), ...(m.translationReview ? { translationReview: m.translationReview } : {}) },
+      data: { messageId: m.messageId, channel: m.channel, direction: 'OUT', mode: adapter.mode, sub: m.sub, recipient: mock ? m.to : null, recipientMasked: maskRecipient(m.channel, m.to), templateId: m.templateId, locale: m.locale, body: mock ? (m.logBody ?? m.body) : null, status: 'QUEUED', ...(m.requestedLocale ? { requestedLocale: m.requestedLocale } : {}), ...(m.templateVersion !== undefined ? { templateVersion: m.templateVersion } : {}), ...(m.translationVersion !== undefined ? { translationVersion: m.translationVersion } : {}), ...(m.translationReview ? { translationReview: m.translationReview } : {}) },
     });
     try {
       if (await this.hardSuppressed(m)) {
@@ -178,7 +187,7 @@ export class MessagingHub implements OnModuleInit, OnModuleDestroy {
       if (!r.ok) {
         const failed = await this.prisma.messageLog.update({ where: { id: row.id }, data: { status: 'FAILED', error: (r.error ?? 'SEND_FAILED').slice(0, 200), failedAt: new Date() } });
         this.log.warn(`[${m.channel}] ${m.templateId} log=${row.id} FAILED ${r.error ?? ''}`);
-        return { ...failed, ok: false, retryable: r.retryable ?? classifyTransportError(r.error).retryable };
+        return { ...failed, ok: false, retryable: r.retryable ?? classifyTransportError(r.error).retryable, invalidToken: r.invalidToken === true };
       }
       const sent = await this.prisma.messageLog.update({ where: { id: row.id }, data: { status: 'SENT', providerRef: r.providerRef, sentAt: new Date() } });
       this.log.log(`[${m.channel}] ${m.templateId} log=${row.id} SENT${r.provider ? ` via ${r.provider}` : ''}`);
@@ -228,25 +237,39 @@ export class MessagingHub implements OnModuleInit, OnModuleDestroy {
    */
   async receive(m: InboundMessage): Promise<Awaited<ReturnType<PrismaService['messageLog']['create']>> & { duplicate?: boolean }> {
     const market = m.market ?? 'EG';
+    // F2: only the channels the participant handles (WHATSAPP) take the transaction/HELD-row path; other channels stay byte-identical to the old path.
+    const relay = this.inboundRelay && this.inboundRelay.handles(m.channel) ? this.inboundRelay : undefined;
+    const reconcileDuplicate = async (dup: any) => {
+      if (relay) await relay.onDuplicate(m, dup).catch((e: Error) => this.log.warn(`inbound relay duplicate reconcile failed: ${e.message}`));
+      return { ...dup, duplicate: true };
+    };
     if (m.providerRef) {
       const dup = await this.prisma.messageLog.findFirst({ where: { channel: m.channel, direction: 'IN', providerRef: m.providerRef } });
-      if (dup) return { ...dup, duplicate: true };
+      if (dup) return reconcileDuplicate(dup);
     }
     let row;
+    const createIn = (db: any) => db.messageLog.create({
+      data: { channel: m.channel, direction: 'IN', mode: this.channelMode(m.channel), recipient: m.from, recipientMasked: maskRecipient(m.channel, m.from), body: this.channelMode(m.channel) === 'mock' ? (m.text ?? m.buttonPayload ?? '') : null, status: 'RECEIVED', providerRef: m.providerRef, sentAt: new Date() },
+    });
     try {
-      row = await this.prisma.messageLog.create({
-        data: { channel: m.channel, direction: 'IN', mode: this.channelMode(m.channel), recipient: m.from, recipientMasked: maskRecipient(m.channel, m.from), body: this.channelMode(m.channel) === 'mock' ? (m.text ?? m.buttonPayload ?? '') : null, status: 'RECEIVED', providerRef: m.providerRef, sentAt: new Date() },
-      });
+      // P12-02-6: the IN row and the HELD relay row are one transaction (only when a relay participant is registered).
+      if (relay) row = await this.prisma.$transaction(async (tx: any) => { const created = await createIn(tx); await relay.hold(tx, m, created); return created; });
+      else row = await createIn(this.prisma);
     } catch (e) {
-      if ((e as { code?: string }).code === 'P2002' && m.providerRef) { const dup = await this.prisma.messageLog.findFirst({ where: { channel: m.channel, direction: 'IN', providerRef: m.providerRef } }); if (dup) return { ...dup, duplicate: true }; }
+      // The P2002 branch runs OUTSIDE the rolled-back transaction (a duplicate key aborts an interactive transaction).
+      if ((e as { code?: string }).code === 'P2002' && m.providerRef) { const dup = await this.prisma.messageLog.findFirst({ where: { channel: m.channel, direction: 'IN', providerRef: m.providerRef } }); if (dup) return reconcileDuplicate(dup); }
       throw e;
     }
     if (m.channel === 'WHATSAPP') await this.windows.touch(m.from, Math.min(m.occurredAtMs ?? Date.now(), Date.now()), market).catch(() => undefined);
     if ((m.channel === 'WHATSAPP' || m.channel === 'SMS') && isStopKeyword(m.text)) await this.suppress(m.from, m.channel, 'STOP', `${m.channel.toLowerCase()}-inbound`, market).catch(() => undefined);
+    let claimedByRouter = false;
     for (const fn of this.replyRouters) { // ADR-101 step 5: a reply to a product's message goes to that product (STOP above is handled first and still forwarded)
       const claimed = await fn(m).catch((e: Error) => { this.log.warn(`reply router failed: ${e.message}`); return false; });
-      if (claimed) return row;
+      if (claimed) { claimedByRouter = true; break; }
     }
+    // P12-02-6: settle the HELD relay row after the routers (router claim cancels it; no claim releases it). A failure here leaves the HELD row for its sweep.
+    if (relay) await relay.afterRouters(m, row, claimedByRouter).catch((e: Error) => this.log.warn(`inbound relay settle failed: ${e.message}`));
+    if (claimedByRouter) return row;
     const h = this.inbound.get(m.channel);
     if (h) await h({ ...m, logId: row.id });
     return row;

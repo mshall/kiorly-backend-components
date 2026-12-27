@@ -7,10 +7,13 @@
   "comms-core": ["comms", "messaging"],
   "flag-snapshot": ["flag-snapshot"],
   "share-token": ["share-token"],
+  "audit-outbox": ["audit-outbox"],
   "accounting-period": ["accounting-period"],
   "sync-contract": ["sync-contract"],
   "wallet-issuance": ["wallet-issuance"],
+  "admin-runtime": ["admin-runtime"],
   "pay-owner-port": ["pay-owner-port"],
+  "comms-owner-port": ["comms-owner-port"],
   "canonical-json": ["canonical-json"],
   "identity": ["patient", "passport", "passport-v2-g1", "relationships", "organization-registry", "address", "family-hub", "providers", "partners", "reliability", "empi", "qualification", "enterprise-ops"]
 }

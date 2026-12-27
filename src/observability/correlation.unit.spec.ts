@@ -28,8 +28,10 @@ describe('resolveCorrelation', () => {
     expect(resolveCorrelation(undefined).requestId).toBeTruthy();
   });
   it('replaces malformed values instead of echoing them', () => {
-    const c = resolveCorrelation({ 'x-request-id': 'bad\r\nx: y', traceparent: 'garbage' });
-    expect(c.requestId).not.toContain('bad'); expect(c.traceId).toMatch(/^[0-9a-f]{32}$/); expect(c.parentSpanId).toBeUndefined();
+    const bad = 'bad\r\nx: y';
+    const c = resolveCorrelation({ 'x-request-id': bad, traceparent: 'garbage' });
+    // Structural check (a random hex UUID may legitimately contain the substring "bad"): the untrusted value is replaced by a fresh generated UUID.
+    expect(c.requestId).not.toBe(bad); expect(c.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/); expect(c.traceId).toMatch(/^[0-9a-f]{32}$/); expect(c.parentSpanId).toBeUndefined();
   });
   it('treats a repeated header as absent and caps oversized input', () => {
     expect(resolveCorrelation({ 'x-request-id': ['a', 'b'] }).requestId).not.toBe('a');

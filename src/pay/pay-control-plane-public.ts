@@ -2,3 +2,4 @@
 export { validateControlPlane } from './orchestration/control-plane';
 export { EMPTY_CONTROL_PLANE, type PayControlPlaneDoc } from './orchestration/types';
 export const PAY_CONTROL_PLANE_KIND = 'PAY_CONTROL_PLANE';
+export * from './orchestration/pay-control-plane-snapshot';

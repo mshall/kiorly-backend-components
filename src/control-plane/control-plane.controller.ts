@@ -11,6 +11,7 @@ import { LOCAL_HIERARCHY_SCOPES } from './flag-hierarchy';
 import { FlagGuard } from './flag.guard';
 import { FlagDefinitionSyncService } from './flag-definition-sync.service';
 import { FlagsService } from './flags.service';
+import { effectiveFlags } from './effective-flags';
 import { ProductKeyGuard } from './product-key.guard';
 import { AdminFlagDto, FlagDefinitionDriftDto, GateBoardDto, GateRecordedDto, EffectiveFlagsDto, FlagAuditDto, FlagChangeRequestDto, FlagDefinitionDto, FlagSnapshotDto, RequestDecisionDto, PropagationDto, ProductRegistrationDto, ReleaseCohortDto, SetFlagResultDto, SweepResultDto, VersionDto } from './control-plane.dto';
 
@@ -93,12 +94,7 @@ export class ControlPlaneController {
   @Public() @Get('flags/effective')
   @ApiOperation({ summary: 'Effective state of every Kiorly flag (for web/mobile to hide entry points)' })
   async effective(@Query('market') market = 'EG') {
-    const out: Record<string, { enabled: boolean; reason: string; scope?: string }> = {};
-    for (const f of FLAG_CATALOGUE.filter((x) => KIORLY_OWN_FLAGS.includes(x.key) || KUXF_KILL_SWITCH_FLAGS.includes(x.key))) {
-      const r = await this.flags.evaluate(f.key, { market });
-      out[f.key] = { enabled: r.effective, reason: r.reason, scope: r.scope };
-    }
-    return { market: market.toUpperCase(), version: await this.flags.currentVersion(), flags: out };
+    return effectiveFlags(this.flags, market);
   }
 
   // ── super admin (KXM-OP-07..11) ──

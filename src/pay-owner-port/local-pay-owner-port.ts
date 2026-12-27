@@ -3,7 +3,7 @@ import { ModuleRef } from '@nestjs/core';
 import { PayService } from '../pay/pay-public';
 import {
   PAY_OWNER_ERROR, PayOwnerPortError, assertPayOwnerCommand,
-  type PayOwnerCaptureCommand, type PayOwnerCaptureView, type PayOwnerHoldCommand, type PayOwnerHoldView, type PayOwnerIntentCommand, type PayOwnerIntentQuery, type PayOwnerIntentView, type PayOwnerPayLinkCommand, type PayOwnerPayLinkView,
+  type PayOwnerCaptureCommand, type PayOwnerCaptureView, type PayOwnerHoldCommand, type PayOwnerHoldView, type PayOwnerIntentCommand, type PayOwnerIntentQuery, type PayOwnerIntentView, type PayOwnerPayLinkCommand, type PayOwnerPayLinkView, type PayOwnerPaymentTenantQuery, type PayOwnerPaymentTenantView,
   type PayOwnerPayoutRequestCommand, type PayOwnerPayoutView, type PayOwnerPort, type PayOwnerRefundCommand, type PayOwnerRefundView, type PayOwnerReleaseCommand, type PayOwnerReleaseView,
 } from '../common/ports/pay-owner-port';
 
@@ -126,5 +126,23 @@ export class LocalPayOwnerPort implements PayOwnerPort {
   async getIntent(q: PayOwnerIntentQuery): Promise<PayOwnerIntentView | null> {
     assertPayOwnerCommand('getIntent', q);
     const p = await this.owned(q); return p ? intentView(p) : null;
+  }
+
+  /**
+   * F4 tenant lookup by payment id alone (owner side, on the ledger database). Validates `product` and `paymentId` before reading; never requires `tenantRef`.
+   * Returns ONLY `{ tenantRef, bookingId }` (never amount, status, card or recipient fields). Only a real 404 from `PayService.getIntent` gives null; a found row without a usable `clinicId` and ANY read failure
+   * (database down, connection refused, 5xx) fails closed as typed 503 PAY_OWNER_UNAVAILABLE so a caller never mistakes an owner outage for an unknown payment.
+   */
+  async getPaymentTenant(q: PayOwnerPaymentTenantQuery): Promise<PayOwnerPaymentTenantView | null> {
+    assertPayOwnerCommand('getPaymentTenant', q);
+    try {
+      const p = await this.pay.getIntent(q.paymentId);
+      if (!p || typeof p.clinicId !== 'string' || !p.clinicId) throw new PayOwnerPortError(503, PAY_OWNER_ERROR.UNAVAILABLE, 'the Pay owner returned a payment row without a tenant');
+      return { tenantRef: p.clinicId, bookingId: p.bookingId ?? null };
+    } catch (e) {
+      const x = asPayError(e);
+      if (x instanceof PayOwnerPortError && x.status === 404) return null;
+      throw new PayOwnerPortError(503, PAY_OWNER_ERROR.UNAVAILABLE, 'the Pay owner could not resolve the payment tenant', true);
+    }
   }
 }

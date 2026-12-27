@@ -26,6 +26,7 @@ import { depositLines as composeLines, splitDeposit } from './deposit-allocation
 import { postLedgerTx } from './pay-ledger';
 import { COMMISSION_NETTING_PORT, type CommissionNettingPort } from '../common/commission-netting-port';
 import { PAYOUT_ROUTE_GATE_PORT, type PayoutRouteGatePort } from '../common/payout-route-gate-port';
+import { COUNSEL_RECORD_SOURCE, PAYOUT_GATE_UNBOUND, assertCounselBoot, payoutGateRefusal } from '../common/counsel-source-binding';
 import { PayReconcileService } from './pay-reconcile.service';
 import { unavailable } from '../common/errors';
 import { PSP_EVENT_TYPES } from '../common/providers/vendors/psp-event';
@@ -74,12 +75,15 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
   boundIntent?: (b: { purpose: 'DEPOSIT' | 'PHARMACY' | 'LAB'; bookingId?: string; orderRef?: string; sub?: string | null; clinicId: string; amountMinor: number; currency: string; rewardMinor?: number; sponsoredMinor?: number; corporateMinor?: number; subjectType: string; subjectId: string }) => Promise<PaymentIntent | null>;
   webhookInbox?: { enabled(): boolean; accept(psp: string, ev: PspWebhookEvent, rawBody: string): Promise<{ status: string }>; rejected(psp: string): void };
   private orderHandlers = new Map<string, (p: { paymentId: string; orderRef: string; amountMinor: number }) => Promise<void>>();
-  constructor(private readonly prisma: PrismaService, private readonly zoneReads: ZoneReads, private readonly outbox: OutboxService, @Inject(CLINIC_LINK) private readonly kiorly: ClinicLinkPort, private readonly flags: FlagsService, @Optional() @Inject(REWARDS_PORT) private readonly rewards?: RewardsPort, @Optional() @Inject(SPONSORED_PAY_PORT) private readonly sponsored?: SponsoredPayPort, @Optional() @Inject(CORPORATE_BENEFIT_PORT) private readonly corporate?: CorporateBenefitPort, @Optional() @Inject(PAYMENT_SIGNALS_PORT) private readonly signals?: PaymentSignalsPort, @Optional() private readonly pspConfig?: PspConfigService, @Optional() private readonly recon?: PayReconcileService, @Optional() @Inject(COMMISSION_NETTING_PORT) private readonly netting?: CommissionNettingPort, @Optional() @Inject(PAYOUT_ROUTE_GATE_PORT) private readonly routeGate?: PayoutRouteGatePort, @Optional() @Inject(SVC.payRefundCredit) private readonly refundCreditPort?: { refundCreditExpired(p: { lotId: string; amountMinor: number; refundId?: string }): Promise<unknown> }) {}
+  constructor(private readonly prisma: PrismaService, private readonly zoneReads: ZoneReads, private readonly outbox: OutboxService, @Inject(CLINIC_LINK) private readonly kiorly: ClinicLinkPort, private readonly flags: FlagsService, @Optional() @Inject(REWARDS_PORT) private readonly rewards?: RewardsPort, @Optional() @Inject(SPONSORED_PAY_PORT) private readonly sponsored?: SponsoredPayPort, @Optional() @Inject(CORPORATE_BENEFIT_PORT) private readonly corporate?: CorporateBenefitPort, @Optional() @Inject(PAYMENT_SIGNALS_PORT) private readonly signals?: PaymentSignalsPort, @Optional() private readonly pspConfig?: PspConfigService, @Optional() private readonly recon?: PayReconcileService, @Optional() @Inject(COMMISSION_NETTING_PORT) private readonly netting?: CommissionNettingPort, @Optional() @Inject(PAYOUT_ROUTE_GATE_PORT) private readonly routeGate?: PayoutRouteGatePort, @Optional() @Inject(SVC.payRefundCredit) private readonly refundCreditPort?: { refundCreditExpired(p: { lotId: string; amountMinor: number; refundId?: string }): Promise<unknown> }, @Optional() @Inject(COUNSEL_RECORD_SOURCE) private readonly counselSource?: unknown) {}
 
   /** What the Pay ledger holds for a deposit: the card money still held plus the credit part posted into HELD (GRW-P2-B2). Equals amountMinor - refundedMinor when no credit was used. */
   private heldMinor(p: { amountMinor: number; refundedMinor: number; rewardPostedMinor?: number; sponsoredPostedMinor?: number; corporatePostedMinor?: number }): number { return p.amountMinor - p.refundedMinor + (p.rewardPostedMinor ?? 0) + (p.sponsoredPostedMinor ?? 0) + (p.corporatePostedMinor ?? 0); } // GRW-P2-S: plus the sponsored part posted into HELD (only when postToPayLedger)
 
   onModuleInit() {
+    // P12-23 (F-4): in REAL mode the payout gate and a counsel source of an expected kind must both be bound, else the owner refuses to boot (an absent port used to mean "nothing is blocked"). Mock mode: a warning only.
+    const counselWarning = assertCounselBoot({ real: cfg().pspMode === 'real', routeGate: this.routeGate, source: this.counselSource });
+    if (counselWarning) new Logger('pay').warn(counselWarning); // not this.log: specs build the service without field initialisers
     this.outbox.register('kiorly.deposit_paid', (e) => this.notifyKiorlyDeposit(e.payload));
     this.outbox.register('kiorly.payout_recorded', (e) => this.notifyKiorlyPayout(e.payload));
     this.outbox.register('pay.refund_requested', (e) => this.settleRefund(e.payload.refundId));
@@ -118,7 +122,8 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
       // weekly payouts (checked hourly; idempotent by period), daily reconciliation
       this.timer = setInterval(() => {
         const n = new Date();
-        if (n.getUTCDay() === 0 && n.getUTCHours() === 6) void this.runPayouts().catch(() => undefined);
+        // P12-23 Wave 8: still caught (never throws out of timer), but a refused/failed run logs at ERROR with a static code only — never e.message or amounts. Gate-bound success is unchanged.
+        if (n.getUTCDay() === 0 && n.getUTCHours() === 6) void this.runPayouts().catch((e: unknown) => this.log.error(`weekly payout run failed (${(e as { code?: unknown })?.code === PAYOUT_GATE_UNBOUND ? PAYOUT_GATE_UNBOUND : 'PAYOUT_RUN_FAILED'})`));
         if (n.getUTCHours() === 1) void this.reconcileDaily().catch(() => undefined);
       }, 3600_000);
       this.timer.unref();
@@ -797,6 +802,9 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
 
   /** Weekly, idempotent. Each released, unpaid deposit is claimed exactly once; Kiorly is told via outbox with payoutRef. */
   async runPayouts(input: { clinicId?: string; now?: Date } | Date = {}) {
+    // P12-23 C-a: fail closed at RUN time too (not only at boot): in real mode an unbound payout gate must never mean "nothing is blocked". Checked before any read or claim; mock mode unchanged.
+    const gateRefusal = payoutGateRefusal({ real: cfg().pspMode === 'real', routeGate: this.routeGate });
+    if (gateRefusal) throw unavailable(PAYOUT_GATE_UNBOUND, gateRefusal);
     const now = input instanceof Date ? input : (input.now ?? new Date());
     const clinicId = input instanceof Date ? undefined : input.clinicId;
     const period = isoWeek(now);

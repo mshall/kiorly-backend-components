@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { cfg } from '../common/config';
-import { badRequest, conflict, notFound } from '../common/errors';
+import { badRequest, conflict, notFound, unavailable } from '../common/errors';
 import { newId } from '../common/ids';
 import type { CommissionNettingPort } from '../common/commission-netting-port';
 import { RealModeNotApprovedError } from '../common/providers/mode-guard';
@@ -14,6 +14,7 @@ import { type CollectionSettings, afterFailure, duePeriod, eligibleForRun, netSp
 import { CommissionConfigService } from './commission-config.service';
 import { commissionJobIntervalMs } from './commission-bounds';
 import { CommissionPolicyService } from './commission-policy.service';
+import { COLLECTION_GATE_PORT, COLLECTION_GATE_UNBOUND, collectionGateRefusal, type CollectionGatePort } from './collection-gate-port';
 import { commissionNet, commissionReceived } from './commission-ledger';
 
 const OPEN_RUN = ['PLANNED', 'COLLECTING', 'RETRYING', 'INVOICE_OPEN'];
@@ -35,7 +36,11 @@ export class CommissionCollectionService implements OnModuleInit, CommissionNett
     @Inject(CLINIC_LINK) private readonly kiorly: ClinicLinkPort,
     @Inject(COMMISSION_COLLECTOR) private readonly collector: CommissionCollectorPort,
     @Optional() private readonly policy?: CommissionPolicyService,
+    @Optional() @Inject(COLLECTION_GATE_PORT) private readonly collectionGate?: CollectionGatePort,
   ) {}
+
+  /** Real payment mode predicate (same rule as CommissionPolicyService.isReal; overridable in tests). */
+  isReal(): boolean { return cfg().pspMode === 'real'; }
 
   onModuleInit() {
     this.outbox.register('kiorly.commission_collection', (e) => this.pushToClinic(e.payload.runId));
@@ -52,6 +57,9 @@ export class CommissionCollectionService implements OnModuleInit, CommissionNett
   }
 
   async runForOrg(orgRef: string, now = new Date(), actor = 'system'): Promise<RunOutcome> {
+    // P12-16 PR-4 Slice A: real mode with neither a collection gate port nor a legacy policy gate refuses BEFORE any DB read/write (never fail-open).
+    const gateRefusal = collectionGateRefusal({ real: this.isReal(), collectionGate: this.collectionGate, policy: this.policy });
+    if (gateRefusal) throw unavailable(COLLECTION_GATE_UNBOUND, gateRefusal);
     const sample = await this.prisma.commissionClaim.findFirst({ where: { orgRef }, select: { market: true, currency: true } });
     if (!sample) return { orgRef, status: 'NO_CLAIMS' };
     const eff = await this.config.effective(orgRef, sample.market);
@@ -74,8 +82,10 @@ export class CommissionCollectionService implements OnModuleInit, CommissionNett
     const saved = provider ? await this.prisma.commissionSavedMethod.findFirst({ where: { orgRef, provider, status: 'ACTIVE' } }) : null;
     const start = startingMode(settings, { provider, hasSavedMethod: !!saved, payableMinor: 0, savedMethodAllowed: eff.rate?.savedMethodChargeAllowed ?? null });
     // COM-3 counsel gate: in REAL mode the mode the run would start with must be approved by counsel for this market (mock always passes). Blocked = no run, claims stay uncollected, nothing is lost, care is never touched.
-    if (this.policy) {
-      const g = await this.policy.gate(sample.market, 'COLLECTION_MODE', start.mode);
+    const hasPort = typeof this.collectionGate?.modeDecision === 'function';
+    const hasPolicy = typeof this.policy?.gate === 'function';
+    if (hasPort || hasPolicy) {
+      const g = hasPort ? await this.collectionGate!.modeDecision(sample.market, start.mode) : await this.policy!.gate(sample.market, 'COLLECTION_MODE', start.mode);
       if (!g.allowed) { await this.noteBlocked(orgRef, due.periodKey, g.reason, start.mode); return { orgRef, status: 'COUNSEL_BLOCKED', periodKey: due.periodKey, claimsMinor: total, detail: `${g.reason}: ${start.mode} is not approved for real mode in ${sample.market}` }; }
     }
     let runId: string;

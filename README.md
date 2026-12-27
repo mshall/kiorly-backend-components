@@ -26,6 +26,8 @@ Scope: backend code needed by more than one service. Service-specific code stays
 
 Since the Pay owner port minor (0.32.0): `@kiorly/platform/pay-owner-port`, `PayOwnerPort` for a service whose database does not own the Pay ledger (`docs/PAY_OWNER_PORT.md`).
 
+Since the comms owner port (0.38.1): `@kiorly/platform/comms-owner-port`, `CommsOwnerPort` for a service whose database does not hold `Message` and `NotificationPreference` (`docs/COMMS_OWNER_PORT.md`).
+
 Since the wallet issuance minor: `@kiorly/platform/wallet-issuance`, the wallet pass issuance core with a fake adapter only (`docs/WALLET_ISSUANCE.md`).
 
 ## Contributing

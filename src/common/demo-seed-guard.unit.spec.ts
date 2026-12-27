@@ -26,9 +26,28 @@ describe("demo seed guard (Q10)", () => {
     refuses({ DEMO_SEED_ALLOWED: "true", KIORLY_ENV: "staging", DATABASE_URL: "postgresql://u:p@kiorly-prod.cluster.eu-central-1.rds.amazonaws.com:5432/kiorly" }, /looks like production/);
     refuses({ DEMO_SEED_ALLOWED: "true", KIORLY_ENV: "staging", DATABASE_URL: "postgresql://u:p@db:5432/kiorly_production" }, /looks like production/);
   });
+  it("W598 A-03: an undeclared environment with no NODE_ENV and a remote or missing database is refused", () => {
+    refuses({ DEMO_SEED_ALLOWED: "true" }, /loopback/);
+    refuses({ DEMO_SEED_ALLOWED: "true", DATABASE_URL: "postgresql://u:p@db.internal.example:5432/app" }, /loopback/);
+    refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "staging", DATABASE_URL: "postgresql://u:p@db.internal.example:5432/app" }, /loopback/);
+    refuses({ DEMO_SEED_ALLOWED: "true", DATABASE_URL: "not a url" }, /loopback/);
+  });
+  it("W598 A-03: an undeclared NODE_ENV=production is refused even with a loopback database (tunnel or proxy to production)", () => {
+    refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "production", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" }, /no KIORLY_ENV/);
+    refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "production", DATABASE_URL: "postgresql://u:p@127.0.0.1:5432/dev" }, /no KIORLY_ENV/);
+    refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "Production", DATABASE_URL: "postgresql://u:p@[::1]:5432/dev" }, /no KIORLY_ENV/);
+    refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "production ", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" }, /no KIORLY_ENV/);
+    refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: " Production", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" }, /no KIORLY_ENV/);
+    refuses({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "PRODUCTION\t", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" }, /no KIORLY_ENV/);
+    refuses({ DEMO_SEED_ALLOWED: "true", KIORLY_ENV: "production", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" }, /production/);
+  });
   it("allows local dev and staging (also with NODE_ENV=production inside the container)", () => {
     expect(checkDemoSeedAllowed({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "development" })).toBe("development");
-    expect(checkDemoSeedAllowed({ DEMO_SEED_ALLOWED: "true" })).toBe("local");
+    expect(checkDemoSeedAllowed({ DEMO_SEED_ALLOWED: "true", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" })).toBe("local");
+    expect(checkDemoSeedAllowed({ DEMO_SEED_ALLOWED: "true", DATABASE_URL: "postgresql://u:p@127.0.0.1:5432/dev" })).toBe("local");
+    expect(checkDemoSeedAllowed({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "test" })).toBe("test");
+    expect(checkDemoSeedAllowed({ DEMO_SEED_ALLOWED: "true", NODE_ENV: "staging", DATABASE_URL: "postgresql://u:p@localhost:5432/dev" })).toBe("staging");
+    expect(checkDemoSeedAllowed({ DEMO_SEED_ALLOWED: "true", DATABASE_URL: "postgresql://u:p@[::1]:5432/dev" })).toBe("local");
     expect(checkDemoSeedAllowed({ DEMO_SEED_ALLOWED: "true", KIORLY_ENV: "staging", NODE_ENV: "production", DATABASE_URL: "postgresql://u:p@kiorly-staging.rds:5432/kiorly" })).toBe("staging");
   });
   it("logs a banner without credentials", () => {

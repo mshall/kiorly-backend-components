@@ -3,11 +3,11 @@
  * interface; behind it sits either the IN-PROCESS adapter (default: the callee's handler is called directly) or the HTTP adapter (HMAC-signed call to the
  * peer service). The adapter is chosen per call by the port's own flag, default OFF.
  */
-export type PortName = 'booking' | 'provider-directory' | 'patient-identity' | 'pay' | 'pay-owner' | 'notify' | OwnerPortName;
+export type PortName = 'booking' | 'provider-directory' | 'patient-identity' | 'pay' | 'pay-owner' | 'jit-grant-owner' | 'comms-owner' | 'notify' | OwnerPortName;
 /** DS-5c: one port per owner-port token #441 did not cover (the three single-token ports of the PROVIDER zone). */
 export type OwnerTokenPortName = 'owner-booking-event-reads' | 'owner-booking-intent-reads' | 'owner-booking-intent-tx' | 'owner-provider-directory-reads' | 'owner-provider-index-writes';
 /** Stage 4 client ports for the in-database seams (ZoneReads, owner read/access ports, service handles): one pair per owning zone, plus the single-token ports. */
-export type OwnerPortName = 'owner-read-provider' | 'owner-read-marketplace' | 'owner-write-provider' | 'owner-write-marketplace' | 'service-handle-provider' | 'service-handle-marketplace' | OwnerTokenPortName;
+export type OwnerPortName = 'owner-read-provider' | 'owner-read-marketplace' | 'owner-write-provider' | 'owner-write-marketplace' | 'service-handle-provider' | 'service-handle-marketplace' | 'owner-read-platform' | OwnerTokenPortName;
 export type CalleeZone = 'PROVIDER' | 'MARKETPLACE' | 'SHARED';
 
 export interface OpDef {
@@ -19,15 +19,30 @@ export interface OpDef {
   durable?: boolean;
   /** per-call storage rules of the idempotent answer (e.g. keep a one-time secret out of the stored copy); input is the decoded request body */
   idempotency?: (input: any) => import('./idempotent-exec').IdempotencyOptions | undefined;
+  /** transport retries after the first attempt (default: the transport's, 2). `0` = exactly one request and no Retry-After wait (a one-time-code send must never be re-sent by the transport) */
+  retries?: number;
+  /**
+   * body hash stored next to the idempotent answer (default: plain sha256 of the raw body). An op whose body holds a secret returns a keyed hash of its NON-secret fields instead, so the stored hash cannot be
+   * used to test guesses. `secret` is the pair secret that verified the request on the callee (the primary on the caller; undefined when none is configured), `idempotencyKey` the request key.
+   */
+  hashBody?: (input: any, rawBody: string, ctx: { secret?: string; idempotencyKey?: string }) => string;
 }
 export interface PortDef { name: PortName; callee: CalleeZone; description: string; ops: Record<string, OpDef> }
 
 export type PortHandler = (input: any, ctx: PortCallContext) => Promise<unknown> | unknown;
-export interface PortCallContext { port: PortName; op: string; idempotencyKey?: string; remote: boolean }
+export interface PortCallContext {
+  port: PortName; op: string; idempotencyKey?: string; remote: boolean;
+  /** callee clock: when the request reached this process (LOCAL: the call time). With `deadlineAtMs` it lets a handler stop work the caller has given up on (one clock, never the caller's). */
+  receivedAtMs?: number;
+  /** the verified caller name of a remote call (from the signed request), or the local caller name; budgets are per caller. */
+  caller?: string;
+  /** callee clock: `receivedAtMs + min(PORT_DEADLINE_CAP_MS, the relative x-kiorly-deadline-ms header)`; no header (and LOCAL) = the cap. */
+  deadlineAtMs?: number;
+}
 
 /** The callee refused or failed in a way the caller must not retry blindly (4xx other than 409/429). */
 export class PortError extends Error {
-  constructor(public readonly status: number, public readonly code: string, message?: string, public readonly extra?: Record<string, unknown>, /** A 5xx the owner raised on purpose as its own domain answer (see DOMAIN_ANSWER_5XX_CODES): definitive, not a transport failure. */ public readonly domain?: boolean) { super(message ?? code); }
+  constructor(public readonly status: number, public readonly code: string, message?: string, public readonly extra?: Record<string, unknown>, /** A 5xx the owner raised on purpose as its own domain answer (see DOMAIN_ANSWER_5XX_CODES): definitive, not a transport failure. */ public readonly domain?: boolean, /** `false`: a definitive-looking 4xx that must NOT be stored under the idempotency key (429): the key is released so a retry can run. Undefined = stored, as every 4xx is today. */ public readonly cacheable?: boolean) { super(message ?? code); }
 }
 /** Timeout, network error, 5xx/429 or open circuit: the outcome is UNKNOWN or the peer is down. Retry with the same idempotency key. */
 export class PortUnavailableError extends PortError {
@@ -39,6 +54,15 @@ export class PortNotWiredError extends PortError {
   constructor(port: string, op: string) { super(501, 'PORT_OP_NOT_WIRED', `${port}.${op} has a contract but no handler is wired yet`); }
 }
 
+/** The transport sends its attempt timeout as a RELATIVE header; the callee turns it into a deadline on its own clock. */
+export const PORT_DEADLINE_HEADER = 'x-kiorly-deadline-ms';
+export const PORT_DEADLINE_CAP_MS = 6_000;
+/** Callee-side deadline: `receivedAtMs + min(capMs, header)`; an absent, zero, negative or malformed header gives the cap. Never reads a caller timestamp. */
+export function portDeadlineAt(header: string | string[] | undefined, receivedAtMs: number, capMs: number = PORT_DEADLINE_CAP_MS): number {
+  const t = (Array.isArray(header) ? header[0] : header)?.trim();
+  const n = t && /^\d{1,9}$/.test(t) ? Number(t) : 0;
+  return receivedAtMs + (n > 0 ? Math.min(capMs, n) : capMs);
+}
 export const PORT_PATH_PREFIX = '/api/v1/internal/ports';
 export const portPath = (port: string, op: string) => `${PORT_PATH_PREFIX}/${port}/${op}`;
 /** JSON round trip: both adapters hand the callee and the caller the same plain shapes (no Dates, classes or undefined slipping through in process only). */
