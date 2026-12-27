@@ -9,9 +9,31 @@ import { ZoneReads } from '../prisma/zone-reads';
 import { COLLECTION_MODES } from './commission-collect';
 import { COUNSEL_RECORD_SOURCE, isCounselSourceBound, type CounselRead, type CounselRecordSource } from './counsel-record-source';
 import {
-  COUNSEL_DEFAULT, COUNSEL_KIND, DISCLOSURE_DEFAULT, DISCLOSURE_KIND, PAYOUT_ROUTES, gateDecision, missingLanguages, parseCounsel, parseDisclosure, wordingSet,
+  COUNSEL_DEFAULT, COUNSEL_KIND, DISCLOSURE_DEFAULT, DISCLOSURE_KIND, PAYOUT_ROUTES, counselGateFromRead, gateDecision, missingLanguages, parseCounsel, parseDisclosure, wordingSet,
   type CommissionDisclosure, type CounselSignoff, type GateDecision, type GateKind,
 } from './commission-policy';
+
+export function commissionMarketCode(m: string | undefined): string {
+  const v = (m ?? DEFAULT_MARKET).toUpperCase();
+  if (!MARKET_RE.test(v)) throw badRequest('INVALID_MARKET', 'market must be a two-letter country code');
+  return v;
+}
+
+/** Shared market-of-organisation read used by CommissionPolicyService and OwnerCounselGateService (owner PLATFORM tables, never GrowthConfigVersion). */
+export async function marketOfOrgWithPrisma(prisma: Pick<PrismaService, 'commissionOrgProvider' | 'commissionClaim'>, orgRef: string): Promise<string> {
+  const p = await prisma.commissionOrgProvider.findUnique({ where: { orgRef }, select: { market: true } });
+  if (p?.market) return p.market;
+  const c = await prisma.commissionClaim.findFirst({ where: { orgRef }, orderBy: { createdAt: 'desc' }, select: { market: true } });
+  return c?.market ?? DEFAULT_MARKET;
+}
+
+/** Shared payout-route block decision given the market and read thunk. */
+export async function payoutRouteBlockVia(market: string, psp: string, read: (market: string) => Promise<CounselRead>): Promise<string | null> {
+  // Normalize/validate ONCE before both the read thunk and the gate decision (parity with legacy gate(): INVALID_MARKET on padded/bad market, uppercase on lowercase).
+  const m = commissionMarketCode(market);
+  const d = await counselGateFromRead('PAYOUT_ROUTE', psp.toUpperCase().replace(/-/g, '_'), m, true, () => read(m));
+  return d.allowed ? null : d.reason;
+}
 
 const MARKET_RE = /^[A-Z]{2}$/;
 type Kind = typeof COUNSEL_KIND | typeof DISCLOSURE_KIND;
@@ -34,11 +56,7 @@ export class CommissionPolicyService {
   /** Real money moves only when the payment layer is in real mode; tests override this. */
   isReal(): boolean { return cfg().pspMode === 'real'; }
 
-  private market(m: string | undefined): string {
-    const v = (m ?? DEFAULT_MARKET).toUpperCase();
-    if (!MARKET_RE.test(v)) throw badRequest('INVALID_MARKET', 'market must be a two-letter country code');
-    return v;
-  }
+  private market(m: string | undefined): string { return commissionMarketCode(m); }
 
   private async rowInForce(kind: Kind, market: string, at: Date) {
     const r = await this.readInForce(kind, market, at);
@@ -68,25 +86,18 @@ export class CommissionPolicyService {
   /** May this collection mode or payout route run in REAL mode in this market? `real` defaults to the deployed payment mode (mock always allowed). */
   async gate(market: string, kind: GateKind, key: string, real = this.isReal()): Promise<GateDecision> {
     const m = this.market(market);
-    if (!real) return gateDecision(null, { kind, key, market: m, real });
-    const r = await this.readInForce(COUNSEL_KIND, m, new Date());
-    return gateDecision(r.state === 'OK' && r.row ? parseCounsel(r.row.payload) : { ...COUNSEL_DEFAULT }, { kind, key, market: m, real, unavailable: r.state === 'UNAVAILABLE' });
+    return counselGateFromRead(kind, key, m, real, () => this.readInForce(COUNSEL_KIND, m, new Date()));
   }
 
   /** Reason code when a deposit paid through `psp` may NOT be paid out in real mode for this organisation, else null. (The payout-run port.) */
   async payoutRouteBlock(orgRef: string, psp: string): Promise<string | null> {
     if (!this.isReal()) return null;
-    const d = await this.gate(await this.marketOfOrg(orgRef), 'PAYOUT_ROUTE', psp.toUpperCase().replace(/-/g, '_'), true);
-    return d.allowed ? null : d.reason;
+    const m = commissionMarketCode(await this.marketOfOrg(orgRef));
+    return payoutRouteBlockVia(m, psp, (mc) => this.readInForce(COUNSEL_KIND, mc, new Date()));
   }
 
   /** The market of an organisation: its provider choice, else its newest claim, else the platform default market. */
-  async marketOfOrg(orgRef: string): Promise<string> {
-    const p = await this.prisma.commissionOrgProvider.findUnique({ where: { orgRef }, select: { market: true } });
-    if (p?.market) return p.market;
-    const c = await this.prisma.commissionClaim.findFirst({ where: { orgRef }, orderBy: { createdAt: 'desc' }, select: { market: true } });
-    return c?.market ?? DEFAULT_MARKET;
-  }
+  async marketOfOrg(orgRef: string): Promise<string> { return marketOfOrgWithPrisma(this.prisma, orgRef); }
 
   /** Newest effective instant of the two records in force for a market, in milliseconds: part of the version of the organisation's rate view so a change reaches the product. 0 when none is in force OR the state is unavailable; use `stampState` to tell them apart. */
   async stamp(market: string, at = new Date()): Promise<number> { return (await this.stampState(market, at)).stamp; }
