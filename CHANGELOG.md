@@ -2,6 +2,16 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.79.0 (minor, additive; `PrismaModule.configure({ extend })`: ONE `PrismaService` and ONE `ZoneReads` when the audit extension is on; `PrismaModule.register` becomes a deprecated alias)
+
+Fixes the two-module-class problem found in the Marketplace PR 687 review: `PrismaModule.register({ extend })` returned a different module class (`PrismaRegisteredModule`) than the static `PrismaModule` that many platform and Marketplace modules import, so the container held two `PrismaService` and two `ZoneReads` instances (`ZoneReads.has(...)` false for providers registered through the other copy, test spies on the wrong instance, outbox extension bypassed by modules injecting the unextended copy). No migration, no flag value, no gate, no deploy.
+
+- **NEW `PrismaModule.configure({ extend })`** (process-level, call before the Nest application or testing module is created): the static `PrismaModule` then provides the real `PrismaService` class under `PRISMA_RAW` (lifecycle hooks run once, on it), the public `PrismaService` token as `extend(raw)` (hooks hidden, same shape check as before), and `ZoneReads` / `DataClients` unchanged. The same `extend` function again is a no-op; a different one throws (one extension per process). Never called: the static module is exactly as before (same providers, exports, global flag, no `PRISMA_RAW`).
+- **`PrismaModule.register({ extend })` is deprecated**: it calls `configure` and returns the static `PrismaModule` (one module class). `PrismaRegisteredModule` and `prismaRegisteredModule` (never in a public entry) are removed. Callers must not call it with two different `extend` functions in one process.
+- `configure` must run before the Nest application is created (documented contract, proven by the consumer boot test; no constructor guard, so standalone clients built by helpers or scripts are unaffected); `docs/AUDIT_OUTBOX.md` gate 2 rewritten for the consumer (call `configure` before app creation, keep importing the static module, boot test).
+- **NEW `resetPrismaModuleConfigurationForTests()`** (test seam, not for application code).
+- **Specs**: NEW `src/prisma/prisma-configure.unit.spec.ts` (no-configure unchanged; configure applies the extension, lifecycle once; one `PrismaService` and one `ZoneReads` across two modules importing `PrismaModule`, incl. `ZoneReads.has`; double-configure rules; option validation; register alias) and `prisma-register.unit.spec.ts` adapted to the alias.
+
 ## 0.77.0 (minor, additive; AH-C2 V22.5 CP-16b / W768 `productSecret` residual: read-only `product-key-owner` owner port op `productSecret`; nothing wired in Marketplace by this PR)
 
 Version **0.77.0** per coordinator ORDER `20261227T2350Z` (BC PR 229 CP-15 merged as 0.76.0 `ac187416` first; this PR renumbered on top of it). Library slice only: the Marketplace `MarketplaceFlagsModule` switch, its pin bump and the closure evidence are a separate Marketplace PR depending on this one merging. No migration, no flag value, no gate, no deploy.
