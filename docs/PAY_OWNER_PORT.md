@@ -16,6 +16,9 @@ All money in this repository is MOCK (no PSP, no real funds). No legal or countr
 | `requestPayout` | the owner's payout run, answered for the calling tenant only | `payout-request:<tenant>:<currency>:<day>` |
 | `createPayLink` | `createPayLink` | `pay-link:<token>` |
 | `getIntent` (read) | `getIntent` / `intentForBooking`, tenant filtered | none |
+| `getPaymentTenant` (read, F4) | `getIntent(paymentId)` on the ledger DB; returns `{ tenantRef, bookingId }` only or `null` | none |
+
+`getPaymentTenant` exception (Option A for F4 `tenantOfPayment`): requires `product` and `paymentId` only (no `tenantRef`, no `idempotencyKey`). `tenantRef` is always derived server-side from the row's `clinicId` (a spoofed `tenantRef` in the query is ignored). `product` is caller envelope scope (`SAFE_ID`) and is not matched against `PaymentIntent.product` (null on legacy rows); protection is the signed-port HMAC and caller allow-list plus payment id. `null` only for a genuinely missing payment; on local invalid `clinicId` or read failure and on remote malformed/missing-result 200 envelope or non-validation error (including 404 `PORT_NOT_SERVED`/`PORT_UNKNOWN_OP` and other non-400-validation/non-401/403 responses) it fails closed with 503 `PAY_OWNER_UNAVAILABLE`; only 400 `PAY_OWNER_BAD_INPUT`/`PAY_OWNER_CARD_DATA_REFUSED` and 401/403 refusals keep their status.
 
 Rules of every command, enforced by `assertPayOwnerCommand` on the caller and again on the owner: `product` and `tenantRef` required; `idempotencyKey` (8 to 120 safe characters) required for a state change; integer minor units, ISO currency; no card data (card field names, Luhn-valid 13 to 19 digit strings) at any depth. The owner answers a payment of another tenant exactly like a missing one (404 `PAY_OWNER_NOT_FOUND`); the same key with another body is 409 `IDEMPOTENCY_KEY_REUSED`; the header key must equal the command key.
 
