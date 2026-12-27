@@ -371,6 +371,57 @@ describe('AH-C2 P12-11d: PatientProfile write commands on patient-identity', () 
       expect(d.nationalIdEnc).toBeNull(); expect(d.nationalIdHash).toBeNull(); expect(d.email).toBeNull(); expect(d.phone).toBeNull();
     });
 
+    it('gender:null is accepted and clears the stored gender (class-validator IsOptional parity + legacy i[k] !== undefined copy); invalid non-null strings stay 400 with zero queries', async () => {
+      const h = harness(); seed(h);
+      const before = h.db.ops.filter((o) => o.name === 'patientProfile.update').length;
+      const out = await h.call('updateProfile', { sub: 'sub-w2', patch: { gender: null } }, 'profile-update:sub-w2:gender-null');
+      expect(out).toMatchObject({ updated: true, sub: 'sub-w2' });
+      expect(h.db.state.profiles.get('sub-w2')!.gender).toBeNull();
+      const updates = h.db.ops.filter((o) => o.name === 'patientProfile.update');
+      expect(updates).toHaveLength(before + 1);
+      expect(updates[before]!.args.data).toEqual({ gender: null });
+      // invalid non-null strings (and wrong types) are refused BEFORE any query and write nothing
+      const opsBefore = h.db.ops.length;
+      for (const badGender of ['X', 'OTHER', 'male', 'Female', 7, true]) {
+        const r = await refusal(() => h.call('updateProfile', { sub: 'sub-w2', patch: { gender: badGender } }, `profile-update:sub-w2:gender-bad-${String(badGender)}`));
+        expect(r.status).toBe(400); expect(r.code).toBe('INVALID_INPUT');
+      }
+      expect(h.db.ops.length).toBe(opsBefore);
+      expect(h.db.state.profiles.get('sub-w2')!.gender).toBeNull();
+    });
+
+    it('nationalId null / empty string clears BOTH columns without the 14-digit check; whitespace-only is truthy in legacy so it is INVALID_NATIONAL_ID; any non-blank value that is not 14 digits is refused and nothing is written or echoed', async () => {
+      const h = harness(); seed(h);
+      Object.assign(h.db.state.profiles.get('sub-w2')!, { nationalIdEnc: 'v1.old-cipher', nationalIdHash: 'old-hash' });
+      const out1 = await h.call('updateProfile', { sub: 'sub-w2', patch: { nationalId: '' } }, 'profile-update:sub-w2:nid-empty');
+      expect(out1).toMatchObject({ updated: true, sub: 'sub-w2' });
+      expect(h.db.state.profiles.get('sub-w2')!.nationalIdEnc).toBeNull();
+      expect(h.db.state.profiles.get('sub-w2')!.nationalIdHash).toBeNull();
+      // null clears too (legacy: falsy -> no regex; v undefined -> both null)
+      Object.assign(h.db.state.profiles.get('sub-w2')!, { nationalIdEnc: 'v1.old-cipher', nationalIdHash: 'old-hash' });
+      await h.call('updateProfile', { sub: 'sub-w2', patch: { nationalId: null } }, 'profile-update:sub-w2:nid-null');
+      expect(h.db.state.profiles.get('sub-w2')!.nationalIdEnc).toBeNull();
+      expect(h.db.state.profiles.get('sub-w2')!.nationalIdHash).toBeNull();
+      // whitespace-only is TRUTHY in legacy L114: /^\d{14}$/.test(''.trim()) fails -> INVALID_NATIONAL_ID with no write (NOT a clear)
+      Object.assign(h.db.state.profiles.get('sub-w2')!, { nationalIdEnc: 'v1.old-cipher', nationalIdHash: 'old-hash' });
+      const ws = await refusal(() => h.call('updateProfile', { sub: 'sub-w2', patch: { nationalId: '   ' } }, 'profile-update:sub-w2:nid-blank'));
+      expect(ws.status).toBe(400); expect(ws.code).toBe('INVALID_NATIONAL_ID');
+      expect(h.db.ops.filter((o) => o.name === 'patientProfile.update' || o.name === 'patientProfile.create')).toHaveLength(2); // only the two earlier clearing updates, no write for the refusal
+      expect(h.db.state.profiles.get('sub-w2')!.nationalIdEnc).toBe('v1.old-cipher');
+      expect(h.db.state.profiles.get('sub-w2')!.nationalIdHash).toBe('old-hash');
+      // a non-blank value must be 14 digits: refused, no write, no echo
+      Object.assign(h.db.state.profiles.get('sub-w2')!, { nationalIdEnc: 'v1.keep', nationalIdHash: 'keep-hash' });
+      const writesBefore = h.db.ops.filter((o) => o.name === 'patientProfile.update' || o.name === 'patientProfile.create').length;
+      const sentinel = 'SENSITIVE_NID_4412';
+      const r = await refusal(() => h.call('updateProfile', { sub: 'sub-w2', patch: { nationalId: sentinel } }, 'profile-update:sub-w2:nid-bad'));
+      expect(r.status).toBe(400); expect(r.code).toBe('INVALID_NATIONAL_ID');
+      expect(r.text).not.toContain(sentinel);
+      // the legacy semantic rule runs after the ensure-first step (one read), but nothing is written
+      expect(h.db.ops.filter((o) => o.name === 'patientProfile.update' || o.name === 'patientProfile.create')).toHaveLength(writesBefore);
+      expect(h.db.state.profiles.get('sub-w2')!.nationalIdEnc).toBe('v1.keep');
+      expect(h.db.state.profiles.get('sub-w2')!.nationalIdHash).toBe('keep-hash');
+    });
+
     it('keeps the legacy owner-side rules and codes: 14-digit national ID, locale, live market, real name, real birth date', async () => {
       const h = harness(); seed(h);
       const cases: Array<[any, string]> = [

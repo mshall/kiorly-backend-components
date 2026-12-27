@@ -379,7 +379,8 @@ export class PatientService implements OnModuleInit {
     }
     // Owner-side pre-steps stay OUTSIDE the platform transaction (legacy order: contributors, provider, provider-owned link delete).
     await this.anonymizeContributions(sub);
-    if (this.providerDataRemote()) await this.providerData!.anonymizeFor(sub, dataRequestId);
+    const providerData = this.providerData;
+    if (providerData && this.providerDataRemote()) await providerData.anonymizeFor(sub, dataRequestId);
     await this.providerAccess.kiorlyPatientLink().deleteMany({ where: { sub } });
     const now = new Date();
     try {

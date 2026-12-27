@@ -43,8 +43,13 @@ export interface ProfileSeed { sub: string; phone?: string; name?: string; local
 export interface ProfileSeedFields { phone?: string; name?: string; locale?: string }
 /** The validated patch, same field names as the legacy `ProfileInput` (the service rules run on the owner unchanged). */
 export interface ProfilePatch {
-  market?: string; nameEn?: string | null; nameAr?: string | null; gender?: 'MALE' | 'FEMALE'; preferredLocale?: string;
-  email?: string | null; phone?: string | null; dateOfBirth?: string | null; nationalId?: string | null;
+  market?: string; nameEn?: string | null; nameAr?: string | null;
+  /** `null` clears the stored gender: `ProfileBody` is `@IsOptional() @IsIn(['MALE','FEMALE'])` so class-validator accepts null, and the legacy copy rule `i[k] !== undefined -> data[k] = i[k]` writes null. Any non-null value must be MALE or FEMALE. */
+  gender?: 'MALE' | 'FEMALE' | null;
+  preferredLocale?: string;
+  email?: string | null; phone?: string | null; dateOfBirth?: string | null;
+  /** `null`, `''` or whitespace-only clears BOTH nationalIdEnc and nationalIdHash to null (legacy only regex-checks a truthy nationalId); any other non-blank value must be 14 digits after trim or the owner refuses INVALID_NATIONAL_ID. */
+  nationalId?: string | null;
 }
 export interface UpdateProfileInput { sub: string; principal?: ProfileSeedFields; patch: ProfilePatch }
 export interface IncrementNoShowInput { sub: string; noShowId: string }
@@ -67,7 +72,7 @@ export function validateEnsureProfileInput(raw: unknown): ProfileSeed {
   return { sub: subOf(raw), ...seedFields(raw) };
 }
 
-/** W2 `updateProfile` input: `{ sub, principal?: { phone?, name?, locale? }, patch: {...} }` (closed, bounded, gender MALE|FEMALE). */
+/** W2 `updateProfile` input: `{ sub, principal?: { phone?, name?, locale? }, patch: {...} }` (closed, bounded; gender MALE|FEMALE, or null to clear as legacy accepts). */
 export function validateUpdateProfileInput(raw: unknown): UpdateProfileInput {
   if (!plain(raw)) throw bad('input must be a plain object');
   closedKeys(raw, ['sub', 'principal', 'patch']);
@@ -91,7 +96,7 @@ export function validateUpdateProfileInput(raw: unknown): UpdateProfileInput {
         const t = nullableText(p, k, 120); if (t !== undefined) patch[k] = t; break;
       }
       case 'gender':
-        if (v !== 'MALE' && v !== 'FEMALE') throw bad('gender must be MALE or FEMALE');
+        if (v !== null && v !== 'MALE' && v !== 'FEMALE') throw bad('gender must be MALE, FEMALE or null');
         patch.gender = v; break;
       case 'preferredLocale':
         if (typeof v !== 'string' || v.length < 1 || v.length > 35) throw bad('preferredLocale must be a non-empty string of at most 35 characters');
