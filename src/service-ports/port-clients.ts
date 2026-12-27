@@ -10,7 +10,7 @@ import { execIdempotent } from './idempotent-exec';
 import { PortRegistry } from './port-registry';
 import { PortStateStore } from './port-state-store';
 import { bodyHash } from './port-signing';
-import { registerSendDirectTiers, tierEnqueueInput, type SendDirectTier } from './port-retry-tiers';
+import { SEND_DIRECT_TIERS, registerSendDirectTiers, tierEnqueueInput, type SendDirectTier } from './port-retry-tiers';
 
 export interface CallOptions { idempotencyKey?: string; /** `false`: a durable op is NOT queued when the peer is unavailable (the caller owns its retry); `true` never makes a non-durable op durable */ queue?: boolean; /** notify.sendDirect only: the age tier of the durable queue (P12-02-4b); absent = today's single type and policy. */ tier?: SendDirectTier }
 export type PortClient = Record<string, (input?: any, opts?: CallOptions) => Promise<any>>;
@@ -54,6 +54,8 @@ export class PortClients implements OnModuleInit {
   async call(port: PortName, op: string, input: unknown, opts: CallOptions = {}): Promise<any> {
     const def = PORT_DEFS[port], opDef = def.ops[op];
     if (!opDef) throw new PortError(404, 'PORT_UNKNOWN_OP', `${port}.${op}`);
+    // F-TIER-1: a tier outside the table would enqueue a row of a type with no handler and no policy (never delivered, answer `queued`); own-property check, `toString` is on the prototype. Checked first: an option error is a 400 even when the peer is healthy.
+    if (opts.tier !== undefined && !Object.prototype.hasOwnProperty.call(SEND_DIRECT_TIERS, opts.tier)) throw new PortError(400, 'INVALID_INPUT', 'invalid sendDirect tier');
     if (opDef.mutating && !opts.idempotencyKey) throw new PortError(400, 'IDEMPOTENCY_KEY_REQUIRED', `${port}.${op} is state-changing`);
     if (!isOpRemote(port, op, this.env)) {
       const body = JSON.stringify(wire(input ?? {}));

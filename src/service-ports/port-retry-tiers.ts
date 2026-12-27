@@ -31,9 +31,13 @@ export function tierEnqueueInput(port: string, op: string, tier: SendDirectTier 
   return { type: outboxTypeFor(port, op, tier), aggregateType: 'ServicePort', aggregateId: key, dedupeKey: `svc.port:${port}.${op}:${key}`, payload: { input, key } };
 }
 
-/** 400 DIRECT_SEND_STALE can never succeed later: the row goes DEAD at once. Everything else is rethrown unchanged (retried by the relay). */
+/**
+ * Terminal owner answers can never succeed later: the row goes DEAD at once. 400 DIRECT_SEND_STALE (over-age) and 422 DIRECT_SEND_NO_ELIGIBLE_CHANNEL (a stored final answer, the same on every replay under the key).
+ * Everything else is rethrown unchanged (retried by the relay), on purpose including 400 DIRECT_SEND_BAD_INPUT: a newer caller against a not-yet-upgraded owner is refused as bad input and succeeds once the owner is upgraded.
+ */
 export function asNonRetryableOutcome(e: unknown): never {
   if (e instanceof PortError && e.status === 400 && e.code === 'DIRECT_SEND_STALE') throw new NonRetryableOutboxError('DIRECT_SEND_STALE');
+  if (e instanceof PortError && e.status === 422 && e.code === 'DIRECT_SEND_NO_ELIGIBLE_CHANNEL') throw new NonRetryableOutboxError('DIRECT_SEND_NO_ELIGIBLE_CHANNEL');
   throw e;
 }
 
