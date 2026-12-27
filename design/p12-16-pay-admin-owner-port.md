@@ -97,7 +97,7 @@ Exports pinned by red spec:
 ### 3.9 Docs
 Add port docs in BC (`docs/` entry alongside `JIT_GRANT_PORT.md`/`comms` port docs) and update Marketplace `Docs/SERVICE_SEPARATION_RUNTIME.md` port table row for `pay-admin-owner` in the MP slice (ops R/C, flags, serve allow-list precondition).
 
-## 4. Answer (4): red tests first — revision 2 coverage (20 tests)
+## 4. Answer (4): red tests first — revision 2 coverage (13 tests)
 
 File `src/ops/pay-admin-owner-ops.unit.spec.ts` rewritten to pin:
 - `PORT_DEFS` `name`, `callee`, exact 4 op keys, exact `mutating` booleans and `timeoutMs` (4000/15000/4000/4000) and `durable === undefined`; constants/error codes incl. `NOT_LOCAL`.
@@ -108,7 +108,7 @@ File `src/ops/pay-admin-owner-ops.unit.spec.ts` rewritten to pin:
 - Pure `createPayAdminOwnerPortHandler`: REMOTE mode -> 503 `NOT_LOCAL` with local callback **0 calls**; invalid input -> 400 with local callback **0 calls**; valid local call invokes callback once and returns exact-16-key projected result; drain handler missing `ctx.idempotencyKey` -> 400 with callback 0 calls, with valid key -> resolves.
 - REMOTE-only `PayAdminOwnerClient`: 4 op calls on `'pay-admin-owner'` with expected validated inputs (`'eg'` PSP -> `'EG'`, `'eg'` commission market stays `'eg'`), drain auto-generated keys distinct when omitted and explicit bad `''`/`'   '` rejected 400 before remote call; exact `mapPayAdminRemoteError` policy (only 400 `PAY_ADMIN_OWNER_BAD_INPUT` passes, 400 `IDEMPOTENCY_KEY_REQUIRED` and all listed 401/403/404/409/501/503 timeout/generic errors -> 503 `PAY_ADMIN_OWNER_UNAVAILABLE`); missing remote and `{ queued: true }` answer -> 503.
 
-MEASURED locally at revision 2 (see PR comment/reply for exact run numbers — recorded before push): `tsc --noEmit` exit 0; all red tests fail RED for missing module/contract (0 passes); `tree-gate` and `package-guards` pass; `claims-check.sh` exit 0 on the 2 added files. Hosted `unit` on this DRAFT remains intentionally red on this one new spec (`typecheck`, `tree-gate`, `package-guards`, `outbox-db`, closure guards pass as on revision 1).
+MEASURED locally at revision 2: `tsc --noEmit` exit 0; red Jest **13 failed / 13 total (0 passes)**; `tree-gate` and `package-guards` pass; `claims-check.sh` exit 0 on the 2 added files. Hosted `unit` on this DRAFT remains intentionally red on this one new spec (`typecheck`, `tree-gate`, `package-guards`, `outbox-db`, closure guards pass as on revision 1).
 
 ## 5. Claims posture for revision 2 and implementation
 - Draft PR paths remain the SAME 2 new files (`design/p12-16-pay-admin-owner-port.md`, `src/ops/pay-admin-owner-ops.unit.spec.ts`) — claims exit 0, no overlap, normal additive commit on branch `kimi/p12-16-pay-admin-owner-design` (no force-push). Revision-1 head `ebe69441` verdicts void on new head.
