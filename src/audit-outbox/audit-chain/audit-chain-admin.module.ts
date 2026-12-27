@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
-import { CommsModule } from '../../comms/comms.module';
-import { AuditIntegrityController } from '../../ops/audit-integrity.controller';
-import { OpsModule } from '../../ops/ops.module';
+import { CommsModule } from '../../comms/comms-public';
+import { AuditIntegrityController, OpsModule } from '../../ops/ops-chain-admin-public';
 import { CommsAuditAdminController, LegalSealVerifyAdminController } from './audit-chain-admin.controller';
 
 /**

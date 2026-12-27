@@ -1,8 +1,8 @@
 import { Controller, Get, HttpCode, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthUser, CurrentUser, Roles, StepUp, SUPER_ADMIN_ROLES } from '../../common/auth';
-import { CommsAdminService } from '../../comms/comms-admin.service';
-import { InternalDashboardsService } from '../../ops/internal-dashboards.service';
+import { CommsAdminService } from '../../comms/comms-public';
+import { InternalDashboardsService } from '../../ops/ops-chain-admin-public';
 
 const OBJ = { schema: { type: 'object', additionalProperties: true } } as const;
 

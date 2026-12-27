@@ -1,11 +1,8 @@
 import { Injectable, Module, Optional, type OnModuleInit } from '@nestjs/common';
 import { isPortServed } from '../../common/ports/port-config';
 import { PrismaService } from '../../prisma/prisma.service';
-import { PortError, type PortCallContext, type PortHandler } from '../../service-ports/port-contract';
-import { PortRegistry } from '../../service-ports/port-registry';
-import { ServicePortsModule } from '../../service-ports/service-ports.module';
-import { auditDrainState, isValidAuditDrainState, type AuditChainDrainClient, type AuditDrainProducer } from '../../outbox/audit-chain/audit-chain-drain';
-import type { AuditPendingDrain } from '../../outbox/audit-chain/audit-chain-contract';
+import { PortError, PortRegistry, ServicePortsModule, type PortCallContext, type PortHandler } from '../../service-ports/service-ports-public';
+import { auditDrainState, isValidAuditDrainState, type AuditChainDrainClient, type AuditDrainProducer, type AuditPendingDrain } from '../../outbox/outbox-public';
 
 /**
  * P12-30-B producer drain port: the audit-chain owner asks EVERY registered audit producer for its UNBOUNDED non-SENT audit-event state.
