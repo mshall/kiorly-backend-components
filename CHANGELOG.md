@@ -2,6 +2,14 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.74.0 (patch-level content, minor number by the version ladder; P12-20 AuditLog replay test: test only, no runtime code, nothing wired)
+
+Version assigned by the builder as the next free minor after **0.73.0** (PR 225); the coordinator re-assigns at merge if the queue moved.
+
+- **NEW `src/audit-outbox/audit-replay.outbox-db.spec.ts`** (real PostgreSQL, extends the B4 gate 1 harness `audit-delivery.testutil.ts`, listed in `own.json`): audit events written by the producer through the real `withAuditOutbox` reach the owner audit store exactly once under duplicate delivery (inbox intact, inbox purged, duplicate publisher, tampered replay of an existing id, concurrent owner relays), retries (apply failure leaves no owner and no inbox row, FAILED then SENT after recovery, DEAD at the cap then ops replay), relay kill and restart (dropped instance, dead lease in lease mode) and out-of-order replay (reverse order, hashed order, held-back event keeps its original `createdAt`). Negative tests: no cross-database `AuditLog` insert (producer and Provider databases have no `AuditLog` table, an owner store that raises on every insert does not fail the business transaction, the owner gets rows only through the relay) and a rolled-back business transaction leaves no outbox row and no owner row.
+- Matrix: SPLIT x profile (tenant, actor) x claim mode (off, lease), plus SINGLE tenant/off and SINGLE actor/lease.
+- Evidence: UNVERIFIED at authoring (host load too high to run the suite; see the PR body for the CI run). Class FIXTURE_TESTED only once CI is green at the exact head. Not covered: Marketplace wiring (none merged), physical transport, a real process kill, the P12-30 hash chain.
+
 ## 0.73.0 (minor, additive; shared CHECK constraint judge for the criterion 7 database gates: `tools/ci-gates/check-constraint-judge.mjs`, tooling only, no runtime code, no Provider change)
 
 Version assigned here by the builder as the next free minor after **0.72.0** (PR 224 merged, `aa68dde7`); the coordinator re-assigns at merge if the queue moved.
