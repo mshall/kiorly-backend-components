@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.50.1 (patch, bug fix only; PlatformScopedLocalReadsAdapter Nest DI metadata, found by Kimi on Marketplace PR 631)
+
+- `platform-model-reader.ts`: `PrismaService` is now a value import (was `import type`). With `import type` TypeScript emitted `Object` in `design:paramtypes`, so listing the exported `PlatformScopedLocalReadsAdapter` in a Nest module `providers` failed at boot with `UnknownDependenciesException` (ZoneReads, ?). `PrismaService` is already a value import elsewhere in `service-ports` (`prisma` is below `service-ports` in the layer order), so no new module cycle.
+- New real `Test.createTestingModule` spec (`platform-model-reader.di.unit.spec.ts`): asserts `design:paramtypes` and boots a module that lists the adapter as a provider (red on 0.50.0, green here). No API or behaviour change: `registerLocalPlatformScopedReaders`, `createLocalScopedZoneReader` and the adapter signature are unchanged; the factory-provider route with explicit `inject: [ZoneReads, PrismaService]` keeps working.
+- Scan of the other `service-ports` classes: none has the same pattern (every decorated, container-resolved class imports its injected service classes by value; `OwnerAccessFlow` and `OwnerAccessOutbox` take type-only or function dependencies and are built by factory providers).
+
 ## 0.50.0 (minor, additive; AH-C2 P12-13b BC companion: scoped `IdentityRelationship` `zoneRead` wiring and `offboardingRevokeRelationships`; version order per coordinator decision: PR 201 merges first as 0.50.0, -4a follows as 0.51.0 and -4b as 0.52.0)
 
 - `IdentityRelationship` added to `ZONE_READ_OWNER` (`PLATFORM`), `PLATFORM_ZONE_READ_ALLOW` (`findMany` only) and `ZoneReadCatalogue` as `ScopedZoneReader` (`findMany(args, scope)`). `remoteZoneReader` forwards `scope` only for models with a scoped policy (the `PatientProfile` wire payload is unchanged). The served `zoneRead` scoped branch runs `runScopedPlatformRead` (`sanitizeScopedPlatformZoneRead` -> raw delegate `findMany` -> `enforceEntitySetScope` -> `projectPlatformRow` -> caller select subset). `PatientProfile` handler branch is unchanged.
