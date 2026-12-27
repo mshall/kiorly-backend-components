@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { cfg } from '../common/config';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { INTERNAL_CONTRACT_EVENTS, RECORD_ONLY_EVENTS } from './internal-events';
-import { NonRetryableOutboxError, outboxAttemptCaps, retryDelayMs, retryPolicyFor } from './outbox-retry-policy';
+import { NonRetryableOutboxError, OutboxCancelledError, outboxAttemptCaps, retryDelayMs, retryPolicyFor } from './outbox-retry-policy';
 import {
   OUTBOX_LEASE_COLUMNS,
   OutboxClaimClient,
@@ -323,10 +323,17 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     const msg = String(failure instanceof Error ? failure.message : failure).slice(0, 500);
     const policy = retryPolicyFor(row.type, this.relayCfg);
     const nonRetryable = failure instanceof NonRetryableOutboxError;
-    const isDead = nonRetryable || attempts >= policy.attemptCap;
+    const cancelled = failure instanceof OutboxCancelledError;
+    const isDead = cancelled || nonRetryable || attempts >= policy.attemptCap;
     const backoff = retryDelayMs(policy, attempts, this.relayCfg.jitter);
-    const ok = await completeClaimFailed(this.claimClient, { id: row.id, token, dead: isDead, error: msg, backoffMs: backoff });
+    const ok = await completeClaimFailed(this.claimClient, { id: row.id, token, dead: isDead, error: msg, backoffMs: cancelled ? 0 : backoff });
     if (!ok) { this.noteLeaseLost(row); return 'lost'; }
+    if (cancelled) {
+      // A cancel is a completion, not a failed attempt: the claim already incremented attempts, hand that attempt back.
+      await this.prisma.outboxEvent.updateMany({ where: { id: row.id, status: 'DEAD', lastError: msg }, data: { attempts: { decrement: 1 } } }).catch(() => undefined);
+      this.log.log(`outbox ${row.id} ${row.type} cancelled (${msg})`);
+      return 'dead';
+    }
     if (isDead) { this.log.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts${nonRetryable ? ' (non-retryable)' : ''}`); return 'dead'; }
     return 'failed';
   }
@@ -343,12 +350,14 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
       const attempts = row.attempts + 1;
       const policy = retryPolicyFor(row.type, this.relayCfg); // OUTBOX_MAX_ATTEMPTS (default 8) unless the type has its own policy
       const nonRetryable = err instanceof NonRetryableOutboxError;
-      const isDead = nonRetryable || attempts >= policy.attemptCap;
+      const cancelled = err instanceof OutboxCancelledError;
+      const isDead = cancelled || nonRetryable || attempts >= policy.attemptCap;
       await this.prisma.outboxEvent.update({
         where: { id: row.id },
-        data: { status: isDead ? 'DEAD' : 'FAILED', attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + retryDelayMs(policy, attempts, false)) },
+        data: { status: isDead ? 'DEAD' : 'FAILED', attempts: cancelled ? row.attempts : attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + (cancelled ? 0 : retryDelayMs(policy, attempts, false))) },
       });
-      if (isDead) this.log.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts${nonRetryable ? ' (non-retryable)' : ''}`);
+      if (cancelled) this.log.log(`outbox ${row.id} ${row.type} cancelled (${String(err instanceof Error ? err.message : err).slice(0, 120)})`);
+      else if (isDead) this.log.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts${nonRetryable ? ' (non-retryable)' : ''}`);
       return isDead ? 'dead' : 'failed';
     }
   }
