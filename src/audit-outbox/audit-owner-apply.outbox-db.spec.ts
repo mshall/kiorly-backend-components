@@ -21,6 +21,7 @@ import {
   ActorAuditRow, AuditRow, AUDIT_OWNER_CONSUMER, AUDIT_RECORDED_EVENT, AuditProfileName, toEventData,
 } from './audit-event.contract';
 import { applyAuditEvent, registerAuditOwner } from './audit-owner-apply';
+import { PgOwnerClient } from './audit-delivery.testutil';
 
 const ADMIN_URL = process.env.OWNER_TEST_ADMIN_URL ?? process.env.AUDIT_TEST_ADMIN_URL ?? process.env.OUTBOX_TEST_ADMIN_URL ?? 'postgresql://postgres:postgres@127.0.0.1:5433/postgres';
 
@@ -41,48 +42,6 @@ CREATE TABLE "AuditLog" (
   "metadata" JSONB, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "AuditLog_pkey" PRIMARY KEY ("id")
 );
 `;
-
-/** The owner-side tx contract (`consumeOnce` + `applyAuditEvent`) on a real pg pool, for the tenant-shaped table the generated client lacks. */
-class PgOwnerClient {
-  constructor(private readonly pool: Pool) {}
-  async $transaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
-    const c = await this.pool.connect();
-    const json = (v: unknown) => (v === null || v === undefined || v === Prisma.DbNull ? null : JSON.stringify(v));
-    // measured real-client semantics for the Json? `metadata` column: undefined/DbNull -> SQL NULL, a JS null -> the JSON value null
-    const meta = (v: unknown) => (v === null ? 'null' : json(v));
-    const tx = {
-      inboxEvent: {
-        createMany: async ({ data }: { data: any[] }) => {
-          let count = 0;
-          for (const d of data) {
-            const r = await c.query(
-              `INSERT INTO "InboxEvent" ("id","consumer","eventId","sourceDb","type","payload") VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5::jsonb) ON CONFLICT ("consumer","eventId") DO NOTHING`,
-              [d.consumer, d.eventId, d.sourceDb, d.type, json(d.payload)],
-            );
-            count += r.rowCount ?? 0;
-          }
-          return { count };
-        },
-        update: async ({ where, data }: any) => {
-          await c.query(`UPDATE "InboxEvent" SET "status"=$3, "processedAt"=$4 WHERE "consumer"=$1 AND "eventId"=$2`, [where.consumer_eventId.consumer, where.consumer_eventId.eventId, data.status, data.processedAt]);
-        },
-      },
-      auditLog: {
-        createMany: async ({ data, skipDuplicates }: { data: Record<string, unknown>[]; skipDuplicates?: boolean }) => {
-          let count = 0;
-          for (const d of data) {
-            const cols = Object.keys(d);
-            const sql = `INSERT INTO "AuditLog" (${cols.map((k) => `"${k}"`).join(',')}) VALUES (${cols.map((k, i) => (k === 'metadata' ? `$${i + 1}::jsonb` : k === 'createdAt' ? `$${i + 1}::timestamp` : `$${i + 1}`)).join(',')})${skipDuplicates ? ' ON CONFLICT ("id") DO NOTHING' : ''}`;
-            const r = await c.query(sql, cols.map((k) => (k === 'metadata' ? meta(d[k]) : k === 'createdAt' ? (d[k] as Date).toISOString() : d[k])));
-            count += r.rowCount ?? 0;
-          }
-          return { count };
-        },
-      },
-    };
-    try { await c.query('BEGIN'); const out = await fn(tx); await c.query('COMMIT'); return out; } catch (e) { await c.query('ROLLBACK').catch(() => undefined); throw e; } finally { c.release(); }
-  }
-}
 
 interface Ctx { name: string; url: string; q: Client; client: any; close: () => Promise<void> }
 const made: Ctx[] = []; let admin: Client;
