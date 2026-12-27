@@ -27,6 +27,7 @@ import { route, type RouteDecision } from './routing';
 import { startedSweeperOn, sweepStartedAttempts } from './pay-started-sweeper';
 import { failoverTargets, failoverVerdict } from './pay-failover-gate';
 import { lifecycleAllows, CURRENCY_DIGITS, type WalletBrand, type Merchant, type MethodFamily, type PayEnvironment, type PaymentContext, type ProviderOperation } from './types';
+import { nextActionOf } from '../patient-payment-view';
 
 /** Who pays for a saved-method operation: a patient by Passport pseudonym, or an organisation (SaaS billing). Neither = the merchant's own organisation. */
 export interface PayerRef { kiorlyPatientRef?: string; orgRef?: string }
@@ -600,10 +601,7 @@ export class PayOrchestratorService implements OnModuleInit, OnModuleDestroy {
 
   /** The action the product renders now (contract CheckoutAction): the stored one while the payer has something to do, `pending` while we wait, else none. */
   static nextAction(p: Pick<PaymentIntent, 'status' | 'checkoutUrl'> & { nextAction?: unknown }): CheckoutAction {
-    if (p.status === 'CREATED' && p.nextAction) return p.nextAction as CheckoutAction;
-    if (p.status === 'CREATED' && p.checkoutUrl) return { type: 'redirect', url: p.checkoutUrl };
-    if (p.status === 'PROCESSING' || p.status === 'UNKNOWN' || (p.status === 'CREATED' && (p as { pspRef?: string | null }).pspRef)) return { type: 'pending', pollAfterMs: 5000 };
-    return { type: 'none' };
+    return nextActionOf(p) as CheckoutAction;
   }
 
   static requestHash(body: unknown) { return createHash('sha256').update(JSON.stringify(body ?? {})).digest('hex'); }
