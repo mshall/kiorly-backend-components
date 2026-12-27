@@ -28,6 +28,8 @@ export { installNotifyRoute, NotifyRouteInstaller, NOTIFY_ROUTE_ROUTED, NOTIFY_R
 export { PATIENT_IDENTITY_MARKET_RESOLVER, PATIENT_MARKET_SIGNAL_VAR, asMarketCode, defaultPatientIdentityMarket, isPatientMarketSignalOff, type PatientIdentityMarketResolver } from './patient-identity-market';
 // P12-02 BC-1 (F-7): the direct-send contract and the per-op mode readers, so a consumer never imports a sub-path
 export { isOpRemote, isOpServed } from '../common/ports/port-config';
+export { assertWaConversationRemote, WA_CONVERSATION_REMOTE_FLAG } from '../common/ports/port-config';
+export { KvInboundMarkerStore, INBOUND_MARKER_CLAIM_TTL_MS, INBOUND_MARKER_DONE_TTL_MS, inboundMarkerKey, type InboundMarkerOutcome, type InboundMarkerState } from './inbound-marker';
 export {
   DIRECT_SEND_CONVERSATIONAL, DIRECT_SEND_ERROR, DIRECT_SEND_LIMITS, DIRECT_SEND_PURPOSE_CLASS, DIRECT_SEND_PURPOSE_ORDER, DirectSendInputError, assertSendDirectInput, assertSendSecureInput, sendDirectHashBody,
   type SendDirectInput, type SendSecureInput, type DirectSendOp,

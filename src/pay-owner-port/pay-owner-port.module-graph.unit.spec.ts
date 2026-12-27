@@ -63,6 +63,7 @@ const COMMANDS: Record<string, object> = {
   requestPayout: { ...T, idempotencyKey: 'payout-request:clinic_a:EGP:d1', currency: 'EGP' },
   createPayLink: { ...T, idempotencyKey: 'pay-link:tok_12345678', token: 'tok_12345678', amountMinor: 500, currency: 'EGP' },
   getIntent: { ...T, paymentId: 'pay_unknown' },
+  getPaymentTenant: { product: 'marketplace', paymentId: 'pay_unknown' },
 };
 
 async function signedCall(ctl: PortServerController, op: string, input: object) {
@@ -76,13 +77,13 @@ async function signedCall(ctl: PortServerController, op: string, input: object) 
 }
 
 describe('pay-owner port on the real owner module graph (no hand-built registry)', () => {
-  it('registers all 8 operations and every signed call is handled (never 501 PORT_OP_NOT_WIRED)', async () => {
+  it('registers all 9 operations and every signed call is handled (never 501 PORT_OP_NOT_WIRED)', async () => {
     const { mod, restore } = await boot({ SEPARATION_PORT_PAY_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace' });
     try {
       const registry = mod.get(PortRegistry, { strict: false });
       const ctl = mod.get(PortServerController, { strict: false });
       const ops = Object.keys(PAY_OWNER_OPS);
-      expect(ops).toHaveLength(8);
+      expect(ops).toHaveLength(9);
       for (const op of ops) expect(() => registry.get(PAY_OWNER_PORT_NAME as never, op)).not.toThrow();
       const statuses: Record<string, string> = {};
       for (const op of ops) { const r = await signedCall(ctl, op, COMMANDS[op]); statuses[op] = `${r.status}${r.out?.code ? ' ' + r.out.code : ''}`; }
