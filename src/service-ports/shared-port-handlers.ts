@@ -2,7 +2,7 @@ import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { ApiError, badRequest } from '../common/errors';
 import { FlagsService } from '../control-plane/control-plane-public';
 import { EngagementService, TEMPLATES, type NotifyKind } from '../engagement/engagement-public';
-import { ALL_CONSENT_PURPOSES, PatientService, type ConsentPurpose } from '../patient/patient-public';
+import { ALL_CONSENT_PURPOSES, PatientService, identityDowngradedRead, type ConsentPurpose } from '../patient/patient-public';
 import { PayService } from '../pay/pay-public';
 import { PortRegistry } from './port-registry';
 import { PortError, type PortCallContext } from './port-contract';
@@ -88,6 +88,12 @@ export class SharedPortHandlers implements OnModuleInit {
     this.registry.register('patient-identity', 'maskedAccountCard', async (i: { sub?: unknown } = {}) => maskedAccountCard({ findUnique: async (a) => this.patients.profileCardRow(a) }, i));
     this.registry.register('patient-identity', 'scanProfiles', async (i: Record<string, unknown> = {}) => this.patients.scanProfiles(i));
     this.registry.register('patient-identity', 'contactChannelState', async (i: Record<string, unknown> = {}) => this.patients.contactChannelState(i));
+    // AH-C2 P12-28-E W3 S1 (V22.5 CP-14): the derived-boolean surgical-care readiness read on the owner. Input only { sub }, answer only { downgraded }; no tx, no EMPI rows.
+    // The owner opens its own read (this.prisma); a missing owner binding is a typed 503 OWNER_BINDING_UNAVAILABLE, never a silent false.
+    this.registry.register('patient-identity', 'identityDowngraded', async (i: unknown) => {
+      if (!this.prisma) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
+      return identityDowngradedRead(this.prisma, i);
+    });
     if (isPortServed('patient-identity')) {
       // AH-C2 P12-13b (design section 4.4): a write command is registered ONLY on the serving owner. On Marketplace (SERVE false) PortRegistry never holds it.
       this.registry.register('patient-identity', 'offboardingRevokeRelationships', async (i: unknown) => {

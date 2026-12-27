@@ -255,7 +255,9 @@
   "audit-outbox/audit-replay.outbox-db.spec.ts",
   "outbox/data-split/cross-db-subscription-only.unit.spec.ts",
   "service-ports/notify-route.ts",
-  "service-ports/notify-route.unit.spec.ts"
+  "service-ports/notify-route.unit.spec.ts",
+  "patient/identity-readiness-op.ts",
+  "service-ports/patient-identity-readiness-op.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
