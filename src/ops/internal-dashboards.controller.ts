@@ -77,8 +77,7 @@ export class InternalDashboardsController {
   @Roles(...HR) @StepUp() @Post('access-reviews') @ApiOkResponse(OBJ) @ApiOperation({ summary: 'Attest an access review (snapshot of role holders and findings; fresh MFA step-up)' })
   attest(@CurrentUser() u: AuthUser, @Body() body: Record<string, any>) { return this.svc.attestReview(u, body); }
 
-  @Roles(...SUPER_ADMIN_ROLES) @StepUp() @Post('legal/seal-verify') @HttpCode(200) @ApiOkResponse(OBJ) @ApiOperation({ summary: 'Legal: verify the audit-log seal chain (fresh MFA step-up; audited)' })
-  sealVerify(@CurrentUser() u: AuthUser) { return this.svc.sealVerify(u); }
+  // P12-30-B: POST admin/internal/legal/seal-verify (super-admin + step-up) lives in the owner-only AuditChainAdminModule slice (`LegalSealVerifyAdminController`).
 
   @Roles(...SUPER_ADMIN_ROLES, 'support') @Get('support/lookup') @ApiOkResponse(OBJ) @ApiOperation({ summary: 'Support: masked status card for a booking, order, payment, join-request or partner reference; never a patient identifier; audited' })
   lookup(@CurrentUser() u: AuthUser, @Query('ref') ref: string) { return this.svc.lookup(u, ref); }

@@ -44,10 +44,7 @@ export class CommsAdminController {
     for (const l of lines as Array<{ messages: number; costMinor?: number; currency?: string }>) { if (l.costMinor !== undefined && l.currency) totals.set(l.currency, (totals.get(l.currency) ?? 0) + l.costMinor); else unknown += l.messages; }
     return { from: f.toISOString(), to: t.toISOString(), lines, totals: [...totals].map(([currency, costMinor]) => ({ currency, costMinor })), messagesWithoutRate: unknown };
   }
-  @Roles('ops_admin', 'super_admin') @Get('audit/verify') @ApiOkResponse(OBJ) @ApiOperation({ summary: 'E48: verify the hash chain over the communication audit records; names the first failing segment' })
-  verifyAudit() { return this.svc.auditChain.verify(); }
-  @Roles('super_admin') @Post('audit/seal') @HttpCode(200) @ApiOkResponse(OBJ) @ApiOperation({ summary: 'E48: seal communication audit records older than one minute now (also runs hourly)' })
-  sealAudit(@CurrentUser() u: AuthUser) { return this.svc.auditChain.seal(u.sub); }
+  // P12-30-B: the two chain audit routes (GET audit/verify, POST audit/seal) live in the owner-only AuditChainAdminModule slice (`CommsAuditAdminController`).
   @Roles('ops_admin', 'super_admin') @Get('shadow-parity') @ApiOkResponse(OBJ) @ApiOperation({ summary: 'Shadow mode (dryRun) report per purpose: would send vs suppressed by reason, for the cut-over decision' })
   parity(@Query('product') product: string, @Query('from') from: string, @Query('to') to: string) {
     const f = new Date(from), t = new Date(to);
