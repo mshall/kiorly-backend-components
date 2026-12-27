@@ -153,3 +153,38 @@ describe('GET /health/service for the admin process (its own identity, no static
     }
   });
 });
+
+/** DeepSeek F17 (review of the design): the parity contract also covers the `admin` dependency list and the UNCLASSIFIED roots every split role loads. */
+describe('F17: dependency-only roots and UNCLASSIFIED roots for the admin role', () => {
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-role-f17-'));
+  fs.writeFileSync(path.join(dir2, 'module-zones.json'), JSON.stringify({
+    MarketRootModule: { dir: 'm', zone: 'MARKETPLACE' }, SharedRootModule: { dir: 's', zone: 'SHARED' }, AdminRootModule: { dir: 'a', zone: 'ADMIN' },
+    UnclassifiedRootModule: { dir: 'u', zone: 'UNCLASSIFIED' },
+  }));
+  fs.writeFileSync(path.join(dir2, 'service-dependencies.json'), JSON.stringify({ marketplace: [], provider: [], admin: [{ module: 'MarketRootModule', reason: 'admin imports a marketplace service through Nest (measured)' }] }));
+  fs.writeFileSync(path.join(dir2, 'model-databases.json'), '{}');
+  @Controller('u') class UnclassifiedController { @Get() get() { return { ok: 'u' }; } }
+  @Module({ controllers: [UnclassifiedController] }) class UnclassifiedRootModule {}
+  @Module({ imports: [MarketRootModule, SharedRootModule, AdminRootModule, UnclassifiedRootModule] }) class App2Module {}
+  beforeAll(() => { configureConsumerInputs(dir2); useAppModule(App2Module as never); });
+  afterAll(() => { configureConsumerInputs(dir); useAppModule(AppModule as never); fs.rmSync(dir2, { recursive: true, force: true }); });
+
+  it('an `admin` entry in service-dependencies.json is honoured: the named other-zone root is a dependency-only root, not other-zone', () => {
+    const sel = selectRoots('admin');
+    expect(names(sel.dependencyRoots)).toEqual(['MarketRootModule']);
+    expect(names(sel.otherZone)).toEqual([]);
+  });
+  it('a dependency-only root loads but its controllers answer 404 ROUTE_NOT_SERVED_HERE in the admin process', async () => {
+    const { app } = await boot('admin');
+    try {
+      const r = await request(app.getHttpServer()).get('/m');
+      expect([r.status, r.body.code]).toEqual([404, 'ROUTE_NOT_SERVED_HERE']);
+    } finally { await app.close(); }
+  });
+  it('an UNCLASSIFIED root is mounted by admin, exactly as by marketplace and provider (so the Admin route table is not "ADMIN + SHARED" until none is left)', async () => {
+    expect(names(selectRoots('admin').active)).toEqual(['AdminRootModule', 'SharedRootModule', 'UnclassifiedRootModule']);
+    expect(names(selectRoots('provider').active)).toContain('UnclassifiedRootModule');
+    const { app } = await boot('admin');
+    try { expect((await request(app.getHttpServer()).get('/u')).status).toBe(200); } finally { await app.close(); }
+  });
+});

@@ -142,7 +142,12 @@
   "service-ports/platform-zone-read-policy.ts",
   "service-ports/patient-identity-read-ops.unit.spec.ts",
   "patient/guardian-read-ops.ts",
-  "service-ports/guardian-read-ops.unit.spec.ts"
+  "service-ports/guardian-read-ops.unit.spec.ts",
+  "service-ports/offboarding-relationship-store.ts",
+  "service-ports/platform-model-reader.ts",
+  "service-ports/offboarding-revoke-contract.ts",
+  "service-ports/p12-13b-scoped-and-offboarding.unit.spec.ts",
+  "common/ports/entity-set-scope.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
