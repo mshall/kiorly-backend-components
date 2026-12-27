@@ -38,7 +38,7 @@ export const PROVIDER_OWNED_DELEGATES = [
   // transition release (expand, then contract) so a peer on an older pin keeps answering; nothing in this package reads it through the MARKETPLACE tokens any more.
   'partnerRegistration',
   // D09 wave 6 P2 (W528): the vertical booking table is owned by the PROVIDER (care-hub and growth reads go through ZoneReads.of('VerticalBooking')). P5 contract step (W566): it is NO LONGER
-  // listed under the MARKETPLACE tokens below (the Marketplace table is quarantined and dropped in its own database); only this PROVIDER entry remains.
+  // listed under the MARKETPLACE tokens below (removing the Marketplace table itself is P5b, after the intensive validation gate; it is not approved or done by this package); only this PROVIDER entry remains.
   'verticalBooking',
 ] as const;
 /** Tables the MARKETPLACE zone owns (partner registration is listed for the transition only: its owner is the PROVIDER, see above; vault shares, surgical and travel workspace, slugs, analytics); the growth module binds the token. */
