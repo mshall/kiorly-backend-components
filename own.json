@@ -168,7 +168,8 @@
   "service-ports/ds-p3-2-budget-every-target.unit.spec.ts",
   "service-ports/ds-p3-3-retryable-not-final.unit.spec.ts",
   "service-ports/ds-p3-4-body-required.unit.spec.ts",
-  "service-ports/ds-review-r5-w1002.unit.spec.ts"
+  "service-ports/ds-review-r5-w1002.unit.spec.ts",
+  "service-ports/notify-direct-bc12.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
