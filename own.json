@@ -231,6 +231,7 @@
   "service-ports/patient-dependant-write-ops.unit.spec.ts",
   "audit-outbox/audit-actor-profile.unit.spec.ts",
   "audit-outbox/audit-owner-apply.outbox-db.spec.ts",
+  "audit-outbox/audit-clinic-schema-real-client.outbox-db.spec.ts",
   "audit-outbox/audit-delivery.testutil.ts",
   "audit-outbox/audit-delivery-topology.outbox-db.spec.ts",
   "outbox/data-split/cross-db-subscription-only.unit.spec.ts",
