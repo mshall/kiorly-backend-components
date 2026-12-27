@@ -36,11 +36,12 @@ export const PORT_DEFS = {
       refund: { mutating: true, timeoutMs: 10000, durable: true },
     },
   },
-  // AH-C2 F1 lift (W544, PayOwnerPort): a service whose database does not own the Pay ledger asks the single Pay owner for every money write. Callee SHARED (SEPARATION_PEER_SHARED_URL). Every state-changing op needs the business key (deposit:<bookingId>, refund:<bookingId>:<reason> ...), the owner replays it; tenant (product, tenantRef) is part of every command.
+  // AH-C2 F1 lift (W544, PayOwnerPort): a service whose database does not own the Pay ledger asks the single Pay owner for every money write. Callee SHARED (SEPARATION_PEER_SHARED_URL). Every state-changing op needs the business key (deposit:<bookingId>, refund:<bookingId>:<reason> ...), the owner replays it; tenant (product, tenantRef) is part of every command (getPaymentTenant resolves tenantRef from paymentId for F4 routing).
   'pay-owner': {
     name: 'pay-owner', callee: 'SHARED', description: 'PayOwnerPort: intent, refund, release, capture, payout request and pay link commands of a service that does not own the Pay ledger; tenant scoped, idempotent, never card data',
     ops: {
       getIntent: { mutating: false, timeoutMs: 4000 },
+      getPaymentTenant: { mutating: false, timeoutMs: 4000 },
       createIntent: { mutating: true, timeoutMs: 12000 },
       refund: { mutating: true, timeoutMs: 12000 },
       release: { mutating: true, timeoutMs: 10000 },
