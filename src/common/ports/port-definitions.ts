@@ -75,6 +75,14 @@ export const PORT_DEFS = {
     name: 'product-key-owner', callee: 'SHARED', description: 'ProductKeyOwnerPort: active product-key registration lookup for HMAC verification (control plane owner); read-only, exact keyId only, never a list and never a registration row',
     ops: { productSecret: { mutating: false, timeoutMs: 3000 } },
   },
+  // AH-C2 P12-30-B (AuditChainCheckpoint owner chain): the audit-chain owner's drain gate asks EVERY registered audit producer (callee MARKETPLACE, the producer zone)
+  // for its UNBOUNDED non-SENT audit-event state { pending, dead, oldest } (same predicate as auditDrainState: xdb.audit.recorded.v1, status <> 'SENT', DEAD included,
+  // no end-of-day bound). ONE read-only op; the owner never sends a checkpoint or any count it claims. Default OFF: SEPARATION_PORT_AUDIT_DRAIN_REMOTE=true on the owner
+  // caller, SEPARATION_PORT_AUDIT_DRAIN_SERVE=true on the serving producer. A failure is DRAIN_UNAVAILABLE at the gate (no checkpoint, no seal row).
+  'audit-drain': {
+    name: 'audit-drain', callee: 'MARKETPLACE', description: 'AuditDrainPort: unbounded non-SENT audit-outbox state (pending, dead, oldest) of one producer; read-only, owner pull, never a checkpoint payload',
+    ops: { state: { mutating: false, timeoutMs: 2500 } },
+  },
   notify: {
     name: 'notify', callee: 'SHARED', description: 'NotifyPort: the single communication layer stays the only sender; callers queue a notification request',
     ops: {
