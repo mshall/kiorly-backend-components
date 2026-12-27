@@ -43,6 +43,7 @@ jobs:
       - run: node --test tools/schema-source-artifact.test.mjs
       - run: node --test tools/product-port-grants.test.mjs
       - run: node --test tools/own-registry.test.mjs
+      - run: node --test tools/ci-gates/check-constraint-judge.test.mjs
   typecheck:
     needs: changes
     if: needs.changes.outputs.code == 'true'

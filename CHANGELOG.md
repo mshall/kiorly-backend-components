@@ -2,6 +2,15 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.73.0 (minor, additive; shared CHECK constraint judge for the criterion 7 database gates: `tools/ci-gates/check-constraint-judge.mjs`, tooling only, no runtime code, no Provider change)
+
+Version assigned here by the builder as the next free minor (0.71.0 is merged, 0.72.0 is PR 224 and still open); re-bump if 224 merges first.
+
+- **NEW `tools/ci-gates/check-constraint-judge.mjs`** (shipped in the package `tools` folder, importable as `@kiorly/platform/tools/ci-gates/check-constraint-judge.mjs` through the existing `./tools/*` export, or run by path from a pinned checkout): `judgeCheckConstraints(actualRows, goldenRaw, { today? })` is a pure function that returns the list of differences (empty = identical) between the CHECK rows of a migrated database (`table`, `name`, `definition`, `validated`) and a committed golden (`{ count, constraints[] }`, the shape Provider PR 190 committed). Exact compare by table and name: an unlisted, missing, renamed, redefined or duplicated CHECK, a flipped validated flag and a wrong golden count all fail; only whitespace in definitions is normalised. No allowlist, no wildcard. A NOT VALID golden entry must carry `expires` (YYYY-MM-DD) and `reason` and fails after its expiry; a validated entry must not carry `expires`. An empty or unreadable database set, a malformed row or a malformed golden fails closed. `CHECK_SQL` (parameterised on the schema) and `normalizeDefinition` are exported.
+- **CLI wrapper**: `node tools/ci-gates/check-constraint-judge.mjs --golden <file> (--rows <json> | --database-url <url> [--schema public]) [--today YYYY-MM-DD]` and `--print-sql`. Exit 0 equal, 1 judged different, 2 usage or unreadable input. `--database-url` needs `pg` in the calling repo and fails closed without it.
+- **Tests** (`tools/ci-gates/check-constraint-judge.test.mjs`, wired into CI next to `own-registry.test.mjs`; FIXTURE_TESTED): 12 tests including the mutants renamed constraint with the same count, changed definition, dropped row, added row, validated flag flip (both directions) and duplicate row, each of which must fail, plus NOT VALID expiry rules and the CLI exit codes.
+- **Adoption (not done here)**: Provider keeps its own judge until it swaps to this module in a separate PR (its golden needs `expires` and `reason` on the one NOT VALID entry first); Marketplace and the platform kernel (criterion 7 step B) and Clinic (step C) consume this module by pinned version or SHA instead of copying it. Nothing is wired, deployed or flagged by this change.
+
 ## 0.71.0 (minor, additive; P12-02-1 notify route step and timer guards: `installNotifyRoute` / `NotifyRouteInstaller`, `EngagementService.notify` through the existing durable `notify.send` in REMOTE mode; flag default OFF, nothing wired in Marketplace)
 
 Version assigned here by the builder as the next free minor after **0.70.0** (P12-02-6 PR 219 merged; backend-components main carried 0.69.0 from PR 222 before it); the coordinator re-assigns at merge if the queue moved.
