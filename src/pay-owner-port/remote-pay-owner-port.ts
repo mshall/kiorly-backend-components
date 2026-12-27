@@ -36,18 +36,24 @@ export class RemotePayOwnerPort implements PayOwnerPort {
   requestPayout(c: PayOwnerPayoutRequestCommand) { return this.call<PayOwnerPayoutView>('requestPayout', c); }
   createPayLink(c: PayOwnerPayLinkCommand) { return this.call<PayOwnerPayLinkView>('createPayLink', c); }
   async getIntent(q: PayOwnerIntentQuery) { const r = await this.call<PayOwnerIntentView | null>('getIntent', q); return r ?? null; }
-  /** F4 tenant lookup over the signed port. Local 400 validation runs before the wire (bad product/paymentId never leaves the process). Any owner outage, timeout or 5xx answer fails closed as 503 PAY_OWNER_UNAVAILABLE; only a real null body means unknown. */
+  /**
+   * F4 tenant lookup over the signed port. Local 400 validation runs before the wire (bad product/paymentId never leaves the process).
+   * ONLY a genuine `{ result: null }` body gives `null`: an undefined result from an empty / `{}` / non-JSON 200 body is a broken envelope and fails 503.
+   * Only genuine validation/auth refusals (401, 403, and 400 with PAY_OWNER_BAD_INPUT or PAY_OWNER_CARD_DATA_REFUSED) keep their status; stale-owner or
+   * unserved-port 404s (PORT_NOT_SERVED / PORT_UNKNOWN_OP / PORT_REJECTED), 409 and every 5xx/timeout fail closed as 503 PAY_OWNER_UNAVAILABLE.
+   */
   async getPaymentTenant(q: PayOwnerPaymentTenantQuery): Promise<PayOwnerPaymentTenantView | null> {
     assertPayOwnerCommand('getPaymentTenant', q);
     try {
       const r = await this.call<PayOwnerPaymentTenantView | null>('getPaymentTenant', q);
-      if (r === null || r === undefined) return null;
-      if (typeof r.tenantRef !== 'string' || !r.tenantRef) throw new PayOwnerPortError(503, PAY_OWNER_ERROR.UNAVAILABLE, 'the Pay owner tenant lookup answer is invalid', true);
+      if (r === null) return null;
+      if (typeof r !== 'object' || typeof r.tenantRef !== 'string' || !r.tenantRef) throw new PayOwnerPortError(503, PAY_OWNER_ERROR.UNAVAILABLE, 'the Pay owner tenant lookup answer is invalid', true);
       return { tenantRef: r.tenantRef, bookingId: typeof r.bookingId === 'string' ? r.bookingId : null };
     }
     catch (e) {
       const m = payOwnerHttpError(e);
-      if (m.status < 500 && m.code !== PAY_OWNER_ERROR.UNAVAILABLE) throw m;
+      const keepRefusal = m.status === 401 || m.status === 403 || (m.status === 400 && (m.code === PAY_OWNER_ERROR.BAD_INPUT || m.code === PAY_OWNER_ERROR.CARD_DATA));
+      if (keepRefusal) throw m;
       throw new PayOwnerPortError(503, PAY_OWNER_ERROR.UNAVAILABLE, 'the Pay owner did not answer the tenant lookup', true, m.extra);
     }
   }

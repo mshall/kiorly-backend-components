@@ -130,14 +130,14 @@ export class LocalPayOwnerPort implements PayOwnerPort {
 
   /**
    * F4 tenant lookup by payment id alone (owner side, on the ledger database). Validates `product` and `paymentId` before reading; never requires `tenantRef`.
-   * Returns ONLY `{ tenantRef, bookingId }` (never amount, status, card or recipient fields). Only a real 404 / missing row gives null; ANY other read failure
+   * Returns ONLY `{ tenantRef, bookingId }` (never amount, status, card or recipient fields). Only a real 404 from `PayService.getIntent` gives null; a found row without a usable `clinicId` and ANY read failure
    * (database down, connection refused, 5xx) fails closed as typed 503 PAY_OWNER_UNAVAILABLE so a caller never mistakes an owner outage for an unknown payment.
    */
   async getPaymentTenant(q: PayOwnerPaymentTenantQuery): Promise<PayOwnerPaymentTenantView | null> {
     assertPayOwnerCommand('getPaymentTenant', q);
     try {
       const p = await this.pay.getIntent(q.paymentId);
-      if (!p || typeof p.clinicId !== 'string' || !p.clinicId) return null;
+      if (!p || typeof p.clinicId !== 'string' || !p.clinicId) throw new PayOwnerPortError(503, PAY_OWNER_ERROR.UNAVAILABLE, 'the Pay owner returned a payment row without a tenant');
       return { tenantRef: p.clinicId, bookingId: p.bookingId ?? null };
     } catch (e) {
       const x = asPayError(e);
