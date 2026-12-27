@@ -13,3 +13,6 @@ export type { ReplicaChange } from './data-split/replica';
 export { CrossDbEvents, encodeTargets, consumeOnce } from './data-split/cross-db-events';
 export type { XdbEvent } from './data-split/cross-db-events';
 export { DataSplitModule } from './data-split/data-split.module';
+
+// P12-30 owner audit chain (see audit-outbox/audit-outbox-public.ts; one implementation).
+export * from './audit-chain/audit-chain-public';

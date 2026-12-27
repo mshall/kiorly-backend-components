@@ -77,3 +77,42 @@ Condition C2 (open): the first Clinic consumer PR must add one test that runs `a
    - Status at the B4 gate 3 PR: hosted in this repo by the coordinator ruling above; `src/audit-outbox/audit-clinic-schema-real-client.outbox-db.spec.ts` is the gate evidence (real Postgres; on the shared PR review by Kimi plus one independent reviewer; the gate closes at merge on the exact head).
 4. Version: this stack is `0.67.0` in `CHANGELOG.md` (gate 1 follow-up: `0.68.0`); the coordinator re-assigns at merge if the queue moved.
    - Owner: claude-coordinator (assigns versions at merge). Closing condition: the merged `CHANGELOG.md` heading and `package.json` version agree and the version is not already taken on `origin/main`.
+
+## P12-30 owner audit chain (0.80.0): `AuditChainCheckpoint` moves to the owner — both chains, drain-gated, one transaction
+
+Design: `_docs/separation/AH_C2_P12_30_AUDIT_CHAIN_CHECKPOINT_DESIGN_2026-12-27.md` (Clinic, merged). This is P12-30-A (backend-components library slice); P12-30-B owner app wiring, P12-30-C Marketplace cleanup/routing, P12-30-D backfill and P12-30-E evidence are separate PRs. No schema change: one `AuditChainCheckpoint` table, two chain labels (`orgId` = `kiorly` whole log, `comms` only `comms.*` rows), unique `(orgId, seq)`.
+
+Files: `src/outbox/audit-chain/**` (module `outbox`, exported from the `audit-outbox` public facade and `outbox-public`; placed under `outbox` so the `comms-core` entry closure does not add a module). `AUDIT_ORG = 'kiorly'` and `COMMS_AUDIT_CHAIN = 'comms'` keep their names and values where they were.
+
+Owner composition (owner app; NOT bound by this PR):
+
+```ts
+import { AuditChainOwnerModule, auditDrainProducer } from '@kiorly/platform/audit-outbox';
+@Module({ imports: [AuditChainOwnerModule.forRoot({
+  producers: (prisma) => [auditDrainProducer('marketplace', prisma)], // EVERY audit producer; [] = fail closed
+  commsTimer: { onAlert: (a) => metrics.increment('audit_chain_seal', a) }, // hourly `comms` seal, actor system:comms, alerts on failure/hold
+})] })
+```
+
+What the module provides (@Global, over the plain owner `PrismaService`): `AUDIT_CHAIN_OWNER` (the `AuditChainOwner`: seal / verify / latest) and `AUDIT_CHAIN_READER` (the narrow `latest({ chain })` read for the legal dashboard card). `AuditIntegrityService` and `CommsAdminService`/`CommsAuditChain` inject `AUDIT_CHAIN_OWNER` optionally. An unbound composition gets a local owner with an EMPTY producer registry: verify/latest read the local database, but `seal` returns `{ sealed: false, reason: 'DRAIN_UNAVAILABLE', ... }` and writes nothing. The old ungated two-insert seal (checkpoint, then a separate `auditLog.create`) no longer exists.
+
+Seal algorithm (`AuditChainOwner.seal({ chain, actor, marginMs = 60_000, now })`):
+
+1. Drain gate over EVERY registered producer: `auditDrainState` = same predicate as `auditPendingBefore` (`xdb.audit.recorded.v1`, `status <> 'SENT'`, DEAD included) without an end-of-day bound. Empty registry, throw, timeout (3000 ms default) or unusable answer -> `DRAIN_UNAVAILABLE` (no checkpoint). Well-formed pending state whose oldest is null/unreadable -> `PENDING_DRAIN` (no checkpoint).
+2. `cutoff = min(now - marginMs, oldestPendingOrDead.createdAt - 1 ms)`. The `- 1 ms` is strict: the engine seals `at <= cutoff`, and a pending row may share a millisecond with the last candidate row.
+3. One interactive owner transaction: `pg_advisory_xact_lock(hashtextextended('kiorly.audit_chain:' || chain, 0))` (one lock per chain; `kiorly` and `comms` seal concurrently and independently), the unchanged `@kiorly/engines` `sealAudit` over the transaction client with its clock pinned so `now() - marginMs` equals the cutoff.
+4. Checkpoint insert = `createMany({ data: [checkpoint], skipDuplicates: true })` -> PostgreSQL `INSERT ... ON CONFLICT DO NOTHING`; rowcount 1 = CREATED, 0 = CONFLICT. No caught P2002 inside the transaction (a unique violation would abort it); the advisory lock makes a clash unexpected and the unique index stays the backstop.
+5. If sealed, the SAME transaction inserts the seal audit row: `audit.seal` (kiorly, resourceId `String(seq)`) / `comms.audit_seal` (comms, resourceId `comms:<seq>`), resource `AuditChainCheckpoint`, metadata `{ rows, upTo }`, actor as passed, `createdAt` from the database now(). Any failure rolls both back.
+6. Result = today's `AuditSealResultDto` shape (`sealed, seq, rows, upTo, chainHash` or `reason: NOTHING_TO_SEAL | CONFLICT`) plus `chain`; additive `PENDING_DRAIN` / `DRAIN_UNAVAILABLE` results write nothing. Failures throw; nothing is caught or swallowed; no row is ever deleted.
+
+Verify (`verify({ chain, now?, marginMs? })`): unchanged `verifyAudit` fields plus `chain`, `pendingDrain: { pending, dead, oldest } | null`, `pendingDrainState: 'PENDING_DRAIN' | 'DRAIN_UNAVAILABLE' | null` (and `drainUnavailableProducers` with `DRAIN_UNAVAILABLE`). `pendingDrain` is null only when the drain is clean AND every row up to `now - marginMs` is sealed; a clean drain with an unsealed tail older than the margin is the marker `{ pending: 0, dead: 0, oldest: null }` + `PENDING_DRAIN`. `failures` stays the tampering answer; an unsealed tail is never a failure.
+
+Owner read op (`latest({ chain })`): `{ orgId, seq, upToAt, rowCount } | null` scoped to the chain label; null only when the read succeeded and the chain has no checkpoint yet; a read error throws `AuditOwnerUnavailableError` (`code: 'AUDIT_OWNER_UNAVAILABLE'`). The legal dashboard `auditSeal` card (`InternalDashboardsService.legal()`) reads it through the injected `AUDIT_CHAIN_READER` (never `auditChainCheckpoint.findFirst`); unbound or failing reader -> `{ id: 'auditSeal', state: 'unavailable', figures: [] }` (`Section.state` union gained `'unavailable'`).
+
+Producer path (`CommsService.tick`): the hourly `auditChain.seal('system:comms').catch(warn)` is REMOVED. The owner runs `AuditChainSealTimer` (hourly, chain `comms`, actor `system:comms`); a rejected tick increments `failureCount` + `SEAL_FAILED` alert hook + error log, a held tick (`PENDING_DRAIN` / `DRAIN_UNAVAILABLE` / `CONFLICT`) increments `heldCount` + `SEAL_HELD` alert; `NOTHING_TO_SEAL` is quiet; the next tick retries.
+
+Static guard: `scanAuditChainGuard(files, opts)` / `scanAuditChainGuardDir(root, opts)` exported from `@kiorly/platform/audit-outbox` — C1 checkpoint delegate writes (`auditChainCheckpoint.create|createMany|upsert|update|updateMany|delete|deleteMany`), C2 raw `INSERT INTO|UPDATE|DELETE FROM "AuditChainCheckpoint"` outside migrations/seeds/test files, C3 seal calls (`<...audit|integrity|chain...>.seal(`, `this.<...>.seal(` in a file mentioning `AuditIntegrityService`/`CommsAuditChain`, direct `sealAudit(`). `opts.owner` exempts owner path fragments from C1/C3 only. Limits: computed member access, aliased receivers, split SQL strings and a non-`this` receiver named neither class are not detected.
+
+Tests: 42 unit tests (`audit-chain-drain`, `audit-chain-guard`, `audit-chain-timer`, `audit-chain.owner-writers` *.unit.spec.ts) + 19 real-PostgreSQL tests (`audit-chain-owner.outbox-db.spec.ts`: A4 atomic pair/fault injection/concurrency, A5 drain gate/margin, A6 chain parity oracle both chains, A8 F-1 latest fixture + typed unavailable, A10 no dropped seal). Run: `npx jest --selectProjects unit --runInBand "src/outbox/audit-chain/"` and `npm run test:outbox-db -- audit-chain-owner`.
+
+Not in this PR: binding the owner application (P12-30-B: remote producer drain port, owner admin slice, timer activation); Marketplace producer cleanup, exact owner routes and remote dashboard reader (P12-30-C); checkpoint backfill (P12-30-D); 3-run replay evidence A1-A3 (P12-30-E). None of the AH-C2 criteria is claimed MET.

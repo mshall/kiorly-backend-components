@@ -269,7 +269,21 @@
   "common/ports/product-key-owner-port.ts",
   "product-key-owner-port/remote-product-key-owner-port.ts",
   "product-key-owner-port/product-key-owner-port-public.ts",
-  "product-key-owner-port/product-key-owner-port.unit.spec.ts"
+  "product-key-owner-port/product-key-owner-port.unit.spec.ts",
+  "common/audit-events.ts",
+  "outbox/audit-chain/audit-chain-contract.ts",
+  "outbox/audit-chain/audit-chain-drain.ts",
+  "outbox/audit-chain/audit-chain-store.ts",
+  "outbox/audit-chain/audit-chain-owner.ts",
+  "outbox/audit-chain/audit-chain-guard.ts",
+  "outbox/audit-chain/audit-chain-timer.ts",
+  "outbox/audit-chain/audit-chain.module.ts",
+  "outbox/audit-chain/audit-chain-public.ts",
+  "outbox/audit-chain/audit-chain-owner.outbox-db.spec.ts",
+  "outbox/audit-chain/audit-chain-drain.unit.spec.ts",
+  "outbox/audit-chain/audit-chain-guard.unit.spec.ts",
+  "outbox/audit-chain/audit-chain-timer.unit.spec.ts",
+  "outbox/audit-chain/audit-chain.owner-writers.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",

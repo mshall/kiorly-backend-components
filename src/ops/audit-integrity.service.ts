@@ -1,49 +1,44 @@
-import { Injectable } from '@nestjs/common';
-import { auditChain } from '@kiorly/engines';
-import { Prisma } from '@kiorly/prisma-client';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  AUDIT_CHAIN_KIORLY, AUDIT_CHAIN_OWNER, AUDIT_SEAL_MARGIN_MS, AuditChainOwner,
+  type AuditChainDb, type AuditChainId, type AuditChainLatest, type AuditChainOwnerLike, type AuditChainSealResult, type AuditChainVerifyResult,
+} from '../outbox/audit-chain/audit-chain-public';
 
-export const AUDIT_ORG = 'kiorly'; // the whole-log chain label; the one-shot re-chain (audit-rechain.ts) moved every legacy checkpoint to it
-const PAGE = 500;
+/** Whole-log chain label (`kiorly`): every AuditLog row. The label lives in the owner chain contract (P12-30); the exported name is unchanged. */
+export const AUDIT_ORG = AUDIT_CHAIN_KIORLY;
 
 /**
- * G-P1-04 / E48: the Kiorly AuditLog becomes tamper-evident through the shared @kiorly/engines auditChain (the same seal and verify the Pharmacy and Lab
- * use), instead of a local copy. This file is only the storage port. Seal writes a checkpoint over rows older than the margin; verify recomputes every
- * sealed segment and names the failing one. An edit, a delete or a back-dated insert inside a sealed range is detected.
+ * G-P1-04 / E48 / P12-30: the Kiorly AuditLog becomes tamper-evident through the shared @kiorly/engines auditChain (the same seal and verify the
+ * Pharmacy and Lab use). This is the OWNER-SIDE writer of the whole-log chain `kiorly`: seal delegates to the owner chain (AuditChainOwner), which
+ * asks every registered audit producer for its non-SENT audit-event state, clamps the cutoff strictly below the oldest pending row, and inserts the
+ * checkpoint AND its `audit.seal` row in ONE owner transaction (advisory lock per chain, ON CONFLICT DO NOTHING checkpoint insert).
+ *
+ * Bound by the owner composition only: `AuditChainOwnerModule.forRoot({ producers })` provides AUDIT_CHAIN_OWNER over the plain owner PrismaService.
+ * When no owner chain is bound this service builds a local owner with an EMPTY producer registry: verify/latest still read the local database, but
+ * seal returns DRAIN_UNAVAILABLE and writes nothing (fail closed: an ungated two-insert seal is no longer possible). No checkpoint payload is accepted
+ * from a producer; no hash/checkpoint logic is duplicated here.
  */
-class PrismaAuditStore implements auditChain.AuditStore {
-  constructor(private readonly prisma: PrismaService) {}
-  private cp(r: { seq: number; upToAt: Date; upToId: string; rowCount: number; chainHash: string; prevChainHash: string }): auditChain.Checkpoint { return { seq: r.seq, upToAt: r.upToAt, upToId: r.upToId, rowCount: r.rowCount, chainHash: r.chainHash, prevChainHash: r.prevChainHash }; }
-  async checkpoints(orgId: string) { return (await this.prisma.auditChainCheckpoint.findMany({ where: { orgId }, orderBy: { seq: 'asc' } })).map((r) => this.cp(r)); }
-  async latestCheckpoint(orgId: string) { const r = await this.prisma.auditChainCheckpoint.findFirst({ where: { orgId }, orderBy: { seq: 'desc' } }); return r ? this.cp(r) : null; }
-  async *rows(_orgId: string, after: auditChain.Cursor | null, upTo: auditChain.Cursor | null): AsyncIterable<auditChain.ChainRow> {
-    let cur = after;
-    for (;;) {
-      const where: Prisma.AuditLogWhereInput = { AND: [
-        ...(cur ? [{ OR: [{ createdAt: { gt: cur.at } }, { createdAt: cur.at, id: { gt: cur.id } }] }] : []),
-        ...(upTo ? [{ OR: [{ createdAt: { lt: upTo.at } }, { createdAt: upTo.at, id: { lte: upTo.id } }] }] : []),
-      ] };
-      const page = await this.prisma.auditLog.findMany({ where, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: PAGE });
-      for (const r of page) yield { id: r.id, orgId: AUDIT_ORG, actorId: r.actor, action: r.action, entityType: r.resource, entityId: r.resourceId ?? '', meta: r.metadata ?? null, at: r.createdAt };
-      if (page.length < PAGE) return;
-      const last = page[page.length - 1]!; cur = { at: last.createdAt, id: last.id };
-    }
-  }
-  async insertCheckpoint(orgId: string, cp: auditChain.Checkpoint) {
-    try { await this.prisma.auditChainCheckpoint.create({ data: { orgId, ...cp } }); return 'CREATED' as const; }
-    catch (e) { if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return 'CONFLICT' as const; throw e; }
-  }
-}
-
 @Injectable()
 export class AuditIntegrityService {
-  private readonly store: PrismaAuditStore;
-  constructor(private readonly prisma: PrismaService) { this.store = new PrismaAuditStore(prisma); }
+  private readonly chainOwner: AuditChainOwnerLike;
 
-  async seal(actor: string, marginMs = 60_000, now?: () => Date) {
-    const r = await auditChain.sealAudit(this.store, AUDIT_ORG, { marginMs, now });
-    if (r.sealed) await this.prisma.auditLog.create({ data: { actor, action: 'audit.seal', resource: 'AuditChainCheckpoint', resourceId: String(r.seq), metadata: { rows: r.rows, upTo: r.upTo.toISOString() } } });
-    return r;
+  constructor(prisma: PrismaService, @Optional() @Inject(AUDIT_CHAIN_OWNER) owner?: AuditChainOwnerLike) {
+    this.chainOwner = owner ?? new AuditChainOwner(prisma as unknown as AuditChainDb, []);
   }
-  verify(now?: () => Date) { return auditChain.verifyAudit(this.store, AUDIT_ORG, now); }
+
+  /** Drain-gated transactional seal of chain `kiorly`. Result = today's AuditSealResultDto shape plus `chain` and the additive PENDING_DRAIN / DRAIN_UNAVAILABLE reasons. */
+  seal(actor: string, marginMs = AUDIT_SEAL_MARGIN_MS, now?: () => Date): Promise<AuditChainSealResult> {
+    return this.chainOwner.seal({ chain: AUDIT_ORG, actor, marginMs, now });
+  }
+
+  /** Recompute every sealed segment over owner rows + checkpoints; additive pendingDrain / pendingDrainState (never a tampering failure). */
+  verify(now?: () => Date): Promise<AuditChainVerifyResult> {
+    return this.chainOwner.verify({ chain: AUDIT_ORG, now });
+  }
+
+  /** Owner read op `auditChain.latest({ chain })`, defaulting to the whole-log chain `kiorly` (never mixes the two chains). */
+  latest(input: { chain?: AuditChainId } = {}): Promise<AuditChainLatest | null> {
+    return this.chainOwner.latest({ chain: input.chain ?? AUDIT_ORG });
+  }
 }
