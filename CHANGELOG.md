@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.54.1 (patch, bug fix only; PlatformScopedLocalReadsAdapter Nest DI metadata, found by Kimi on Marketplace PR 631; on 0.54.0, the fix was first written against 0.50.0)
+
+- `platform-model-reader.ts`: `PrismaService` is now a value import (was `import type`). With `import type` TypeScript emitted `Object` in `design:paramtypes`, so listing the exported `PlatformScopedLocalReadsAdapter` (0.50.0 to 0.54.0) in a Nest module `providers` failed at boot with `UnknownDependenciesException` (ZoneReads, ?). `PrismaService` is already a value import elsewhere in `service-ports` and `prisma` sits below it, so no new module cycle (`cycle-gate` 0 cycles).
+- New real `Test.createTestingModule` spec (`platform-model-reader.di.unit.spec.ts`): asserts `design:paramtypes` and boots a module that lists the adapter as a provider (red on 0.50.0, green here). No API or behaviour change: `registerLocalPlatformScopedReaders`, `createLocalScopedZoneReader` and the adapter signature are unchanged; a factory provider with explicit `inject: [ZoneReads, PrismaService]` keeps working.
+- Scan of the other decorated `service-ports` classes: none has the same pattern (container-resolved classes import injected service classes by value; `OwnerAccessFlow` and `OwnerAccessOutbox` are built by factory providers; `PassportService` and `PassportKeys` use explicit `@Inject` tokens with array types).
+
 ## 0.54.0 (PROVISIONAL, renumber at merge: 0.50.0 is merged (PR 201), then P12-02-4a 0.51.0, BC-1/BC-2 0.52.0, P12-02-4b 0.53.0; minor, additive; Admin Control Center separation step E1, design `ADMIN_RUNTIME_AND_EDGE_DESIGN_2026-12-27.md` section 5.1 and decision AD-1)
 
 - New service role `admin` (`KIORLY_SERVICE_ROLE=admin`), the fourth role next to `all`, `marketplace` and `provider`. It composes the `ADMIN` zone plus SHARED roots through the existing `selectRoots` and `createServiceModule`, with the same exclusion rules; no second selection mechanism. An old pin refuses `admin` at start (fail closed); nothing in this version composes it, no consumer sets it, no flag, no deploy.
