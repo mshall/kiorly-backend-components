@@ -283,7 +283,9 @@
   "outbox/audit-chain/audit-chain-drain.unit.spec.ts",
   "outbox/audit-chain/audit-chain-guard.unit.spec.ts",
   "outbox/audit-chain/audit-chain-timer.unit.spec.ts",
-  "outbox/audit-chain/audit-chain.owner-writers.unit.spec.ts"
+  "outbox/audit-chain/audit-chain.owner-writers.unit.spec.ts",
+  "pay/patient-payment-view.ts",
+  "pay/pay-reads-owner-ops.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
