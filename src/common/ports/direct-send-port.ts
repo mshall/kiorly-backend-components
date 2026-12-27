@@ -242,7 +242,7 @@ export function toReceiveInboundAnswer(raw: unknown): ReceiveInboundAnswer {
 }
 /** Keyed hash of the NON-text fields, so the stored idempotency record never holds a patient's message text (a plain sha256 of a short text is guessable). Label `notify.receiveInbound.bodyhash`. */
 export function receiveInboundHashBody(input: unknown, ctx: { secret?: string; idempotencyKey?: string }): string {
-  const i = isObj(input) ? input : {};
+  const i = assertReceiveInboundInput(input); // B2 (W1002): a malformed delivery is a 400 BEFORE hashing and before the idempotency key is claimed, so it can never be stored under the key of a clean one
   const canonical = JSON.stringify(['notify.receiveInbound.v1', String(i.channel ?? ''), String(i.from ?? ''), String(i.providerRef ?? ''), String(i.kind ?? ''), String(i.contextRef ?? ''), String(i.market ?? ''), ctx.idempotencyKey ?? '']);
   return createHmac('sha256', ctx.secret ? hkdfKey(ctx.secret, 'notify.receiveInbound.bodyhash') : ephemeralKey()).update(canonical).digest('hex');
 }

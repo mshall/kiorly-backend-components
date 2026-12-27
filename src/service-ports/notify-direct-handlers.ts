@@ -79,9 +79,14 @@ export class NotifyDirectHandlers implements OnModuleInit {
   private async walk(i: SendDirectInput | SendSecureInput, addrs: Addr[], cls: FailoverClass, deadlineAtMs: number | undefined, logBody: string | undefined): Promise<Walk> {
     const hub = this.hubOrThrow();
     const byChannel = new Map(addrs.map((a) => [a.channel, a.value] as const));
-    const configured = (DIRECT_SEND_PURPOSE_ORDER[i.purpose] as MsgChannel[] | undefined) ?? failoverOrderFor(await hub.config(i.market), cls);
+    const fixedOrder = DIRECT_SEND_PURPOSE_ORDER[i.purpose] as MsgChannel[] | undefined;
+    const configured = fixedOrder ?? failoverOrderFor(await hub.config(i.market), cls);
     // PUSH is addressed by a device token, not by a person's phone or e-mail: it is not part of the person-channel failover order, so an explicit PUSH target is always tried (first, as the caller named it).
-    const order = [...(byChannel.has('PUSH') && !configured.includes('PUSH') ? ['PUSH' as MsgChannel] : []), ...configured].filter((c) => byChannel.has(c));
+    // B1 (W1002): the class order decides the PRIORITY among the targets, it never removes a channel the caller named (the repo default SECURITY order has no EMAIL, yet the cost-cap alert is an e-mail): a named channel outside the class order is tried after the listed ones. A purpose with a FIXED channel order (one-time code, reveal link) stays closed.
+    const extras = fixedOrder ? [] : [...new Set(addrs.map((a) => a.channel))].filter((c) => c !== 'PUSH' && !configured.includes(c));
+    const order = [...(byChannel.has('PUSH') && !configured.includes('PUSH') ? ['PUSH' as MsgChannel] : []), ...configured, ...extras].filter((c) => byChannel.has(c));
+    // never a final answer for an attempt that never happened: no usable channel is a loud 400 BEFORE anything is stored or sent
+    if (order.length === 0) throw bad('targets');
     let last: Walk = { outcome: 'FAILED', channel: null, messageLogId: null, retryable: false, invalidToken: false };
     let suppressed = 0, tried = 0;
     for (const channel of order) {
