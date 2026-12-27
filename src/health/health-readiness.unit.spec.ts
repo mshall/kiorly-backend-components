@@ -28,13 +28,17 @@ async function build(opts: { withReadiness: boolean; extraChecks?: ReadinessChec
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   void (await exportJWK(publicKey));
   let open: () => void = () => undefined;
-  const world = { keysUp: true, now: 10_000_000, gate: opts.gateProbe ? new Promise<void>((res) => { open = res; }) : (undefined as undefined | Promise<void>), open: () => open() };
+  const world = { keysUp: true, now: 10_000_000, emptyKeys: false, gate: opts.gateProbe ? new Promise<void>((res) => { open = res; }) : (undefined as undefined | Promise<void>), open: () => open() };
   const outage = () => Object.assign(new Error('timeout'), { code: 'ERR_JWKS_TIMEOUT' });
-  const resolver = (async () => { if (!world.keysUp) throw outage(); return publicKey; }) as never;
+  const resolver = Object.assign((async () => {
+    if (!world.keysUp) throw outage();
+    if (world.emptyKeys) throw Object.assign(new Error('no match'), { code: 'ERR_JWKS_NO_MATCHING_KEY' });
+    return publicKey;
+  }) as never, { jwks: () => ({ keys: world.emptyKeys ? [] : [{ kty: 'RSA' }] }) }) as never;
   const fetchFn = async () => {
     if (world.gate) await world.gate;
     if (!world.keysUp) throw new TypeError('fetch failed');
-    return { ok: true, status: 200, json: async () => ({ keys: [{ kty: 'RSA' }] }) };
+    return { ok: true, status: 200, json: async () => ({ keys: world.emptyKeys ? [] : [{ kty: 'RSA' }] }) };
   };
   const prismaStub = { $queryRaw: async () => { if (opts.dbUp && !opts.dbUp()) throw new Error('db down'); return [1]; } };
   @Global() @Module({ providers: [{ provide: PrismaService, useValue: prismaStub }], exports: [PrismaService] })
@@ -134,6 +138,34 @@ describe('with the readiness module (Admin runtime)', () => {
     await warmup.warm();
     expect((await request(app.getHttpServer()).get('/probe/protected').set('authorization', `Bearer ${await sign()}`)).status).toBe(200);
     await app.close();
+  });
+  it('blocker 2 over HTTP: an issuer that publishes an empty key set is 503 AUTH_UNAVAILABLE on requests AND on ready (one answer, not 401 on one and 503 on the other), and a good probe restores 200', async () => {
+    const { app, world, sign, mod } = await build({ withReadiness: true });
+    const warmup = mod.get<AuthKeyWarmup>(AUTH_KEY_WARMUP);
+    await warmup.warm();
+    world.emptyKeys = true; world.now += 5_000;
+    await warmup.warm();
+    const ready = await request(app.getHttpServer()).get('/health/ready').set('x-forwarded-for', '203.0.113.9');
+    expect([ready.status, ready.body.code]).toEqual([503, 'AUTH_UNAVAILABLE']);
+    const authed = await request(app.getHttpServer()).get('/probe/protected').set('authorization', `Bearer ${await sign()}`);
+    expect([authed.status, authed.body.code]).toEqual([503, 'AUTH_UNAVAILABLE']);
+    world.emptyKeys = false; world.now += 5_000;
+    await warmup.warm();
+    expect((await request(app.getHttpServer()).get('/probe/protected').set('authorization', `Bearer ${await sign()}`)).status).toBe(200);
+    expect((await request(app.getHttpServer()).get('/health/ready').set('x-forwarded-for', '203.0.113.9')).status).toBe(200);
+    await app.close();
+  });
+  it('blocker 1 over HTTP: probes that never succeed do not keep cached keys trusted past the hard expiry (24 h on the injected clock)', async () => {
+    const { app, world, sign } = await build({ withReadiness: true, gateProbe: true });
+    expect((await request(app.getHttpServer()).get('/probe/protected').set('authorization', `Bearer ${await sign({ exp: '48h' })}`)).status).toBe(200);
+    world.now += 24 * 3_600_000;
+    const r = await request(app.getHttpServer()).get('/probe/protected').set('authorization', `Bearer ${await sign({ exp: '48h' })}`);
+    expect([r.status, r.body.code]).toEqual([503, 'AUTH_UNAVAILABLE']);
+    await app.close();
+  });
+  it('forRoot refuses url names the verifier does not record under (hardening)', () => {
+    expect(() => ReadinessModule.forRoot({ auth: { urls: { acces: 'https://x.test/jwks' } } })).toThrow();
+    expect(() => ReadinessModule.forRoot({ auth: { urls: { access: 'https://x.test/jwks', privileged: 'https://y.test/jwks' } } })).not.toThrow();
   });
   it('an expired token with healthy keys is 401 INVALID_TOKEN, not 503', async () => {
     const { app, mod, sign } = await build({ withReadiness: true });

@@ -127,4 +127,78 @@ describe('JoseTokenVerifier with readiness (opt-in)', () => {
     const tok = await new SignJWT({ events: { 'http://schemas.openid.net/event/backchannel-logout': {} } }).setProtectedHeader({ alg: 'RS256' }).setIssuer(ISS).setAudience(AUD).setSubject('u1').setExpirationTime('5m').sign(privateKey);
     await expect(v.verifyAccess(tok)).rejects.toThrow('logout token');
   });
+  it('blocker 1: cached keys keep verifying while probes never succeed, but only until hardExpiryMs after start; then 503 and the resolver is not consulted', async () => {
+    const s = await signer('k1'); const c = clock();
+    const r = new AuthKeyReadiness({ issuers: ['access'], hardExpiryMs: 60_000, now: c.now });
+    const resolver = jest.fn(s.resolver as never);
+    const v = new JoseTokenVerifier(resolver as never, undefined, { readiness: r });
+    const tok = await s.sign(ISS, { exp: '48h' });
+    r.recordFailure('access');
+    expect((await v.verifyAccess(tok)).sub).toBe('u1');
+    c.advance(24 * 3_600_000);
+    r.recordFailure('access');
+    resolver.mockClear();
+    await expect(v.verifyAccess(tok)).rejects.toBeInstanceOf(AuthUnavailableError);
+    expect(resolver).not.toHaveBeenCalled();
+  });
+  it('blocker 2: an authoritative EMPTY key set is an outage (AuthUnavailableError, failure recorded), agreeing with the probe, never a 401 path', async () => {
+    const s = await signer('k1'); const c = clock();
+    const r = new AuthKeyReadiness({ issuers: ['access'], hardExpiryMs: 60_000, now: c.now });
+    r.recordSuccess('access');
+    const empty = Object.assign((async () => { throw Object.assign(new Error('no match'), { code: 'ERR_JWKS_NO_MATCHING_KEY' }); }) as never as JWTVerifyGetKey, { jwks: () => ({ keys: [] }) });
+    const v = new JoseTokenVerifier(empty, undefined, { readiness: r });
+    await expect(v.verifyAccess(await s.sign(ISS))).rejects.toBeInstanceOf(AuthUnavailableError);
+    expect(r.state()).toBe('DEGRADED');
+    expect(r.isReady()).toBe(false);
+  });
+  it('blocker 2: no match while the issuer is not READY (failing probes) is also an outage', async () => {
+    const s = await signer('k1'); const c = clock();
+    const r = new AuthKeyReadiness({ issuers: ['access'], hardExpiryMs: 60_000, now: c.now });
+    r.recordSuccess('access'); r.recordFailure('access');
+    const v = new JoseTokenVerifier((async () => { throw Object.assign(new Error('no match'), { code: 'ERR_JWKS_NO_MATCHING_KEY' }); }) as never, undefined, { readiness: r });
+    await expect(v.verifyAccess(await s.sign(ISS))).rejects.toBeInstanceOf(AuthUnavailableError);
+  });
+  it('an unknown kid on a NON-empty key set while READY stays a plain token problem (401 path), unchanged', async () => {
+    const s = await signer('k1'); const c = clock();
+    const r = new AuthKeyReadiness({ issuers: ['access'], hardExpiryMs: 60_000, now: c.now });
+    r.recordSuccess('access');
+    const nonEmpty = Object.assign((async () => { throw Object.assign(new Error('no match'), { code: 'ERR_JWKS_NO_MATCHING_KEY' }); }) as never as JWTVerifyGetKey, { jwks: () => ({ keys: [{ kid: 'other' }] }) });
+    const err = await new JoseTokenVerifier(nonEmpty, undefined, { readiness: r }).verifyAccess(await s.sign(ISS)).catch((e) => e);
+    expect(isAuthUnavailableError(err)).toBe(false);
+    expect(r.state()).toBe('READY');
+  });
+  it('hardening: a logout token is also refused past the hard expiry', async () => {
+    const s = await signer('k1'); const c = clock();
+    const r = new AuthKeyReadiness({ issuers: ['access'], hardExpiryMs: 60_000, now: c.now });
+    r.recordSuccess('access'); c.advance(60_000);
+    await expect(new JoseTokenVerifier(s.resolver, undefined, { readiness: r }).verifyLogout('x')).rejects.toBeInstanceOf(AuthUnavailableError);
+  });
+  it('MEASURED shape: real jose remote key set against a real loopback issuer publishing {"keys":[]} is AuthUnavailableError, and a non-empty set with an unknown kid is not', async () => {
+    const { createServer } = await import('node:http');
+    const s = await signer('k1');
+    let body: unknown = { keys: [] };
+    const srv = createServer((_req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)); });
+    await new Promise<void>((ok) => srv.listen(0, 'localhost', ok));
+    const port = (srv.address() as { port: number }).port;
+    const prev = process.env.OIDC_ISSUER; process.env.OIDC_ISSUER = `http://localhost:${port}`;
+    try {
+      const c = clock();
+      const r = new AuthKeyReadiness({ issuers: ['access'], hardExpiryMs: 60_000, now: c.now });
+      r.recordSuccess('access');
+      const iss = `http://localhost:${port}`;
+      const tok = await new SignJWT({}).setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer(iss).setAudience(AUD).setSubject('u1').setExpirationTime('5m').sign(s.privateKey);
+      const v = new JoseTokenVerifier(undefined, undefined, { readiness: r });
+      await expect(v.verifyAccess(tok)).rejects.toBeInstanceOf(AuthUnavailableError);
+      expect(r.state()).toBe('DEGRADED');
+      body = { keys: [{ ...s.jwk, kid: 'someone-else' }] };
+      r.recordSuccess('access');
+      const v2 = new JoseTokenVerifier(undefined, undefined, { readiness: r });
+      const err = await v2.verifyAccess(tok).catch((e) => e);
+      expect(isAuthUnavailableError(err)).toBe(false);
+      expect((err as { code?: string }).code).toBe('ERR_JWKS_NO_MATCHING_KEY');
+    } finally {
+      process.env.OIDC_ISSUER = prev;
+      await new Promise((ok) => srv.close(ok));
+    }
+  });
 });

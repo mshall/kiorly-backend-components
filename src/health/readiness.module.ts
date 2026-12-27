@@ -18,7 +18,7 @@ export interface ReadinessModuleOptions {
 /**
  * E2-T2 opt-in wiring (nothing imports it by default). Global so the shared `HealthController` and `AuthModule` find the providers without
  * changing their imports: `AUTH_READINESS` (consumed optionally by the token verifier provider), the warm-up (starts at module init and never blocks it) and
- * `READINESS_CHECKS`.
+ * `READINESS_CHECKS`. Extra checks MUST be passed through `forRoot({ checks })`: a second provider of `READINESS_CHECKS` elsewhere would shadow this array and drop the auth check.
  */
 @Global()
 @Module({})
@@ -28,6 +28,9 @@ export class ReadinessModule {
     const exported: string[] = [READINESS_CHECKS];
     if (o.auth) {
       const a = o.auth;
+      // The verifier records failures under exactly these names; any other name would record into the void.
+      const bad = Object.keys(a.urls).filter((k) => k !== 'access' && k !== 'privileged');
+      if (bad.length > 0 || !('access' in a.urls)) throw new Error('ReadinessModule.forRoot: auth.urls must have `access` and may have `privileged`, nothing else');
       providers.push(
         { provide: AUTH_READINESS, useFactory: () => new AuthKeyReadiness({ issuers: Object.keys(a.urls), hardExpiryMs: a.hardExpiryMs ?? 120_000, now: a.now ?? Date.now }) },
         { provide: AUTH_KEY_WARMUP, useFactory: (r: AuthKeyReadiness) => new AuthKeyWarmup({ readiness: r, urls: a.urls, fetchFn: a.fetchFn, timeoutMs: a.timeoutMs, intervalMs: a.intervalMs, jitter: a.jitter, setIntervalFn: a.setIntervalFn, clearIntervalFn: a.clearIntervalFn }), inject: [AUTH_READINESS] },

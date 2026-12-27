@@ -88,6 +88,16 @@ describe('schema gate', () => {
     await gate.check();
     expect(load).toHaveBeenCalledTimes(4);
   });
+  it('a backward clock step cannot stretch the positive cache (hardening)', async () => {
+    const c = { t: 10_000 };
+    let applied = ['m1'];
+    const load = jest.fn(async () => applied);
+    const gate = createSchemaGateCheck({ required: ['m1'], loadApplied: load, ttlMs: 1000, now: () => c.t });
+    await gate.check();
+    c.t = 0;
+    applied = [];
+    expect(await gate.check()).toEqual({ ok: false, code: 'SCHEMA_BEHIND' });
+  });
   it('prismaAppliedMigrations reads finished, not rolled back, names only', async () => {
     const q = jest.fn(async () => [{ migration_name: 'm1' }, { migration_name: 'm2' }]);
     expect(await prismaAppliedMigrations({ $queryRaw: q } as never)()).toEqual(['m1', 'm2']);

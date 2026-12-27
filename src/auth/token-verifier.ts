@@ -29,20 +29,29 @@ export class JoseTokenVerifier implements TokenVerifier {
       try {
         return await resolver(header, input);
       } catch (e) {
-        if (!isKeyUnavailableError(e)) throw e;
+        // "No matching key" is a token problem on a healthy, non-empty key set (unknown kid: 401). It is an outage when the issuer's published set is
+        // EMPTY (the same condition the probe calls a failure) or when this issuer is already not READY: then the process knows its keys are not trustworthy.
+        const noMatch = (e as { code?: unknown } | null)?.code === 'ERR_JWKS_NO_MATCHING_KEY';
+        const set = noMatch ? (resolver as unknown as { jwks?: () => { keys?: unknown[] } | undefined }).jwks?.() : undefined;
+        const emptySet = noMatch && Array.isArray(set?.keys) && set.keys.length === 0;
+        if (!(isKeyUnavailableError(e) || emptySet || (noMatch && readiness.issuerStateOf(name) !== 'READY'))) throw e;
         readiness.recordFailure(name);
         throw new AuthUnavailableError();
       }
     }) as JWTVerifyGetKey;
   }
+  /** With readiness on, the key fetch is bounded by the same 2 s as the probe so resolver and probe cannot disagree on a slow issuer; without it, jose's own default as before. */
+  private remoteOptions() {
+    return this.readiness ? { cooldownDuration: 10_000, timeoutDuration: 2_000 } : { cooldownDuration: 10_000 };
+  }
   private privilegedKeys(issuer: string): JWTVerifyGetKey {
     if (this.privilegedKeyResolver) return this.guarded('privileged', this.privilegedKeyResolver);
-    this.privilegedJwks ??= createRemoteJWKSet(new URL(issuerJwksUrls({ oidcIssuer: cfg().oidcIssuer, oidcPrivilegedIssuer: issuer }).privileged as string), { cooldownDuration: 10_000 });
+    this.privilegedJwks ??= createRemoteJWKSet(new URL(issuerJwksUrls({ oidcIssuer: cfg().oidcIssuer, oidcPrivilegedIssuer: issuer }).privileged as string), this.remoteOptions());
     return this.guarded('privileged', this.privilegedJwks);
   }
   private keys(): JWTVerifyGetKey {
     if (this.keyResolver) return this.guarded('access', this.keyResolver);
-    this.jwks ??= createRemoteJWKSet(new URL(issuerJwksUrls({ oidcIssuer: cfg().oidcIssuer }).access), { cooldownDuration: 10_000 });
+    this.jwks ??= createRemoteJWKSet(new URL(issuerJwksUrls({ oidcIssuer: cfg().oidcIssuer }).access), this.remoteOptions());
     return this.guarded('access', this.jwks);
   }
   /**
@@ -70,6 +79,7 @@ export class JoseTokenVerifier implements TokenVerifier {
     return payload;
   }
   async verifyLogout(token: string) {
+    this.readiness?.assertUsable();
     const { payload } = await jwtVerify(token, this.keys(), { issuer: cfg().oidcIssuer, algorithms: ['RS256', 'ES256'] });
     return payload;
   }

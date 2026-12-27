@@ -16,11 +16,12 @@ export interface SchemaGateOptions {
 export function createSchemaGateCheck(o: SchemaGateOptions): ReadinessCheck {
   if (!o.required || o.required.length === 0) throw new Error('createSchemaGateCheck needs at least one required migration');
   const ttl = o.ttlMs ?? 0;
-  let okUntil = -Infinity;
+  let okAt = -Infinity;
   return {
     name: 'schema',
     async check() {
-      if (ttl > 0 && o.now() < okUntil) return { ok: true };
+      // `0 <= age < ttl`: a clock that steps backwards invalidates the cache instead of stretching it.
+      if (ttl > 0) { const age = o.now() - okAt; if (age >= 0 && age < ttl) return { ok: true }; }
       let applied: readonly string[];
       try {
         applied = await o.loadApplied();
@@ -29,7 +30,7 @@ export function createSchemaGateCheck(o: SchemaGateOptions): ReadinessCheck {
       }
       const have = new Set(applied);
       if (o.required.some((m) => !have.has(m))) return { ok: false, code: 'SCHEMA_BEHIND' };
-      if (ttl > 0) okUntil = o.now() + ttl;
+      if (ttl > 0) okAt = o.now();
       return { ok: true };
     },
   };

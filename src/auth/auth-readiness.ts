@@ -69,6 +69,7 @@ export class AuthKeyReadiness {
   private readonly names: string[];
   private readonly hardExpiryMs: number;
   private readonly now: () => number;
+  private readonly startedAt: number;
   private readonly lastOk = new Map<string, number>();
   private readonly failures = new Map<string, number>();
 
@@ -78,6 +79,7 @@ export class AuthKeyReadiness {
     this.names = [...o.issuers];
     this.hardExpiryMs = o.hardExpiryMs;
     this.now = o.now;
+    this.startedAt = o.now();
     for (const n of this.names) this.failures.set(n, 0);
   }
 
@@ -94,9 +96,16 @@ export class AuthKeyReadiness {
 
   private issuerState(name: string): AuthKeyState {
     const ok = this.lastOk.get(name);
-    if (ok === undefined) return 'WARMING';
+    // WARMING is a bounded cold-start grace, never an unbounded state: with no good probe yet the clock runs from the start of this object,
+    // so cached keys are trusted for at most hardExpiryMs whether or not an issuer was ever probed successfully.
+    if (ok === undefined) return this.now() - this.startedAt >= this.hardExpiryMs ? 'UNAVAILABLE' : 'WARMING';
     if (this.now() - ok >= this.hardExpiryMs) return 'UNAVAILABLE';
     return (this.failures.get(name) ?? 0) > 0 ? 'DEGRADED' : 'READY';
+  }
+
+  /** State of one issuer (UNAVAILABLE for a name that is not configured: fail closed). */
+  issuerStateOf(name: string): AuthKeyState {
+    return this.failures.has(name) ? this.issuerState(name) : 'UNAVAILABLE';
   }
 
   state(): AuthKeyState {
@@ -184,17 +193,26 @@ export class AuthKeyWarmup {
 
   private async probe(name: string, url: string): Promise<void> {
     const ac = new AbortController();
-    const t = setTimeout(() => ac.abort(), this.o.timeoutMs);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    // The abort signal alone is not a bound: a fetch or a body read that ignores it would pin the round forever. The race bounds both.
+    const bound = new Promise<never>((_, rej) => { t = setTimeout(() => { ac.abort(); rej(new Error('timeout')); }, this.o.timeoutMs); });
     try {
-      const res = await this.o.fetchFn(url, { signal: ac.signal });
-      if (!res.ok) throw new Error('status');
-      const body = (await res.json()) as { keys?: unknown };
+      const body = (await Promise.race([
+        (async () => {
+          const res = await this.o.fetchFn(url, { signal: ac.signal });
+          if (!res.ok) throw new Error('status');
+          return (await res.json()) as { keys?: unknown };
+        })(),
+        bound,
+      ])) as { keys?: unknown };
+      // An empty key set is a failure here and on the request path alike (the verifier maps "no match" on an empty set to AUTH_UNAVAILABLE).
       if (!Array.isArray(body?.keys) || body.keys.length === 0) throw new Error('empty key set');
       this.o.readiness.recordSuccess(name);
     } catch {
       this.o.readiness.recordFailure(name);
     } finally {
-      clearTimeout(t);
+      if (t) clearTimeout(t);
+      bound.catch(() => undefined);
     }
   }
 }

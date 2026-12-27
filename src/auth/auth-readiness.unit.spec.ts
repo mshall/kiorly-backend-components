@@ -14,6 +14,27 @@ describe('AuthKeyReadiness state machine', () => {
     expect(r.isReady()).toBe(false);
     expect(() => r.assertUsable()).not.toThrow();
   });
+  it('WARMING is a bounded cold-start grace, never an unbounded state: an issuer with no good probe hard-expires hardExpiryMs after the readiness started (Kimi blocker 1)', () => {
+    const { c, r } = mk();
+    r.recordFailure('access'); r.recordFailure('privileged');
+    c.advance(59_999);
+    expect(r.state()).toBe('WARMING');
+    expect(() => r.assertUsable()).not.toThrow();
+    c.advance(1);
+    expect(r.state()).toBe('UNAVAILABLE');
+    expect(() => r.assertUsable()).toThrow(AuthUnavailableError);
+    c.advance(24 * 3_600_000);
+    expect(r.state()).toBe('UNAVAILABLE');
+    expect(() => r.assertUsable()).toThrow(AuthUnavailableError);
+  });
+  it('a never-warmed issuer expires even when another issuer is healthy', () => {
+    const { c, r } = mk();
+    r.recordSuccess('access');
+    c.advance(30_000); r.recordSuccess('access');
+    c.advance(30_000); r.recordSuccess('access');
+    expect(r.snapshot().issuers.privileged.state).toBe('UNAVAILABLE');
+    expect(r.state()).toBe('UNAVAILABLE');
+  });
   it('is READY only when every configured issuer has a good key fetch', () => {
     const { r } = mk();
     r.recordSuccess('access');
@@ -189,6 +210,25 @@ describe('AuthKeyWarmup (boot warm-up and refresh, injected fetch and scheduler)
     await w.warm();
     expect(r.isReady()).toBe(true);
     expect(timers.length).toBeGreaterThanOrEqual(0);
+  });
+  it('a fetch that ignores the abort signal and never settles cannot pin the round: the probe times out, records a failure and the next round starts (hardening)', async () => {
+    const f = jest.fn(() => new Promise<never>(() => undefined));
+    const { w, r } = make(f as never, { access: 'https://a.test/jwks' });
+    const w2 = new AuthKeyWarmup({ readiness: r, urls: { access: 'https://a.test/jwks' }, fetchFn: f as never, timeoutMs: 20, intervalMs: 1000, jitter: () => 0, setIntervalFn: (() => 1) as never, clearIntervalFn: (() => undefined) as never });
+    void w;
+    await w2.warm();
+    expect(r.snapshot().issuers.access.consecutiveFailures).toBe(1);
+    await w2.warm();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(r.snapshot().issuers.access.consecutiveFailures).toBe(2);
+  });
+  it('a body that never settles is bounded the same way', async () => {
+    const f = jest.fn(async () => ({ ok: true, status: 200, json: () => new Promise<never>(() => undefined) }));
+    const c = clock();
+    const r = new AuthKeyReadiness({ issuers: ['access'], hardExpiryMs: 60_000, now: c.now });
+    const w = new AuthKeyWarmup({ readiness: r, urls: { access: 'https://a.test/jwks' }, fetchFn: f as never, timeoutMs: 20, jitter: () => 0, setIntervalFn: (() => 1) as never, clearIntervalFn: (() => undefined) as never });
+    await w.warm();
+    expect(r.snapshot().issuers.access.consecutiveFailures).toBe(1);
   });
   it('each probe is bounded by an abort signal (a hung issuer cannot hold the loop forever)', async () => {
     const f = okFetch();
