@@ -4,7 +4,6 @@ import { AuthModule } from '../auth/auth-public';
 import { ControlCenterEmergencyGuard } from './control-center-emergency.guard';
 
 import { OpsController } from './ops.controller';
-import { AuditIntegrityController } from './audit-integrity.controller';
 import { AuditIntegrityService } from './audit-integrity.service';
 import { InternalDashboardsController } from './internal-dashboards.controller';
 import { ControlCenterCustomerSuccessController } from './control-center-customer-success.controller';
@@ -63,7 +62,6 @@ import { ControlCenterRevenueFeedService } from './control-center-revenue-feed.s
   imports: [AuthModule],
   controllers: [
     OpsController,
-    AuditIntegrityController,
     InternalDashboardsController,
     ControlCenterCustomerSuccessController,
     ControlCenterProvider360Controller,
@@ -136,6 +134,7 @@ import { ControlCenterRevenueFeedService } from './control-center-revenue-feed.s
     ControlCenterCustomerSuccessService,
     ACTIVITY_SIGNAL_PORT,
     AuditIntegrityService,
+    InternalDashboardsService,
     ControlCenterP12Service,
     ControlCenterPatientAdminService,
     ControlCenterJitService,

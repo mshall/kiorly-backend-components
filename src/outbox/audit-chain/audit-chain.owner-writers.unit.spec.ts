@@ -11,8 +11,7 @@ import { CommsAdminService } from '../../comms/comms-admin.service';
 import { InternalDashboardsService } from '../../ops/internal-dashboards.service';
 import { ROLES_KEY, STEP_UP_KEY } from '../../common/auth';
 import { AuditIntegrityController } from '../../ops/audit-integrity.controller';
-import { CommsAdminController } from '../../comms/comms-admin.controller';
-import { InternalDashboardsController } from '../../ops/internal-dashboards.controller';
+import { CommsAuditAdminController, LegalSealVerifyAdminController } from '../../audit-outbox/audit-chain/audit-chain-admin.controller';
 
 const T = new Date('2026-03-01T12:00:00.000Z');
 
@@ -254,14 +253,14 @@ describe('P12-30 A7 route/auth parity: the five chain routes keep their roles an
   it('role metadata on the audit-integrity and comms audit routes is unchanged', () => {
     expect(Reflect.getMetadata(ROLES_KEY, AuditIntegrityController.prototype.seal)).toEqual(['super_admin']);
     expect(Reflect.getMetadata(ROLES_KEY, AuditIntegrityController.prototype.verify)).toEqual(['ops_admin', 'super_admin']);
-    expect(Reflect.getMetadata(ROLES_KEY, CommsAdminController.prototype.sealAudit)).toEqual(['super_admin']);
-    expect(Reflect.getMetadata(ROLES_KEY, CommsAdminController.prototype.verifyAudit)).toEqual(['ops_admin', 'super_admin']);
+    expect(Reflect.getMetadata(ROLES_KEY, CommsAuditAdminController.prototype.sealAudit)).toEqual(['super_admin']);
+    expect(Reflect.getMetadata(ROLES_KEY, CommsAuditAdminController.prototype.verifyAudit)).toEqual(['ops_admin', 'super_admin']);
   });
 
   it('legal seal-verify keeps super-admin roles + step-up', () => {
-    const roles = Reflect.getMetadata(ROLES_KEY, InternalDashboardsController.prototype.sealVerify);
+    const roles = Reflect.getMetadata(ROLES_KEY, LegalSealVerifyAdminController.prototype.sealVerify);
     expect(roles).toEqual(expect.arrayContaining(['super_admin', 'platform_owner', 'marketplace_super_admin', 'business_super_admin']));
-    expect(Reflect.getMetadata(STEP_UP_KEY, InternalDashboardsController.prototype.sealVerify)).toBe(true);
+    expect(Reflect.getMetadata(STEP_UP_KEY, LegalSealVerifyAdminController.prototype.sealVerify)).toBe(true);
   });
 
   it('controller payloads: seal result passes sealed/seq/rows/chain/reason/pendingDrain through (and still omits upTo when sealed); verify serialises lastSealedAt and keeps the additive fields', async () => {
