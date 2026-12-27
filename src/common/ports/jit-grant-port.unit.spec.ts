@@ -87,7 +87,7 @@ describe('jit-grant-port leaf contract', () => {
     it('the leaf imports nothing (no Nest, no Prisma, no src/auth) and nothing in src outside tests imports it yet', () => {
       const leaf = readFileSync(join(__dirname, 'jit-grant-port.ts'), 'utf8');
       expect(/^\s*(import|export .* from)\b/m.test(leaf)).toBe(false);
-      const users = walk(join(__dirname, '..', '..')).filter((f) => !/jit-grant-port\.ts$|jit-grant-envelope\.ts$/.test(f) && /jit-grant-port['"]|jit-grant-envelope['"]/.test(readFileSync(f, 'utf8')));
+      const users = walk(join(__dirname, '..', '..')).filter((f) => !/jit-grant-port\.ts$|jit-grant-envelope\.ts$|jit-grant-port-public\.ts$/.test(f) && /jit-grant-port(-public)?['"]|jit-grant-envelope['"]/.test(readFileSync(f, 'utf8')));
       expect(users).toEqual([]);
     });
   });

@@ -152,6 +152,7 @@
   "common/ports/jit-grant-port.unit.spec.ts",
   "jit-grant-port/jit-grant-envelope.ts",
   "jit-grant-port/jit-grant-envelope.unit.spec.ts",
+  "jit-grant-port/jit-grant-port-public.ts",
   "common/ports/pay-owner-port.ts",
   "pay-owner-port/fixture-pay-owner.ts",
   "pay-owner-port/local-pay-owner-port.ts",

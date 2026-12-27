@@ -1,8 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { canonicalJson } from '../canonical-json/canonical-json';
-import { PortError } from '../service-ports/port-contract';
-import { isElevatableRole } from '../auth/break-glass';
-import { grantAppliesTo } from '../auth/control-center-jit';
+import { canonicalJson } from '../canonical-json/canonical-json-public';
+import { PortError } from '../service-ports/service-ports-public';
+import { isElevatableRole, grantAppliesTo } from '../auth/auth-public';
 import {
   JIT_GRANT_ENVELOPE_CLOCK_SKEW_MS, JIT_GRANT_ENVELOPE_DEFAULT_TTL_MS, JIT_GRANT_ENVELOPE_MAX_TTL_MS, JIT_GRANT_ERROR, JIT_GRANT_OP, JIT_GRANT_PORT_NAME, MAX_JIT_READER_GRANTS,
   assertActiveJitGrantsQuery, type CanonicalJitGrantScope, type JitReaderGrant, type SignedJitGrantsResult,
