@@ -9,7 +9,8 @@ import { isPortServed } from './port-config';
 import { PortRegistry } from './port-registry';
 import { ACCESS_OPS, OWNED_DELEGATES, OWNER_TOKEN_PORTS, SERVICE_HANDLE_EXPOSURE, ZONE_READ_OWNER, isReadOp, isZoneReadOpAllowed, zoneSlug, type OwnerTokenPortSpec, type OwnerZone } from './owner-port-catalogue';
 import { decodeWire, encodeWire } from './port-wire-codec';
-import { projectPlatformRow, sanitizePlatformZoneRead } from './platform-zone-read-policy';
+import { PLATFORM_ZONE_READ_POLICY, projectPlatformRow, runScopedPlatformRead, sanitizePlatformZoneRead } from './platform-zone-read-policy';
+import { rawPlatformModelFindMany } from './platform-model-reader';
 
 const TOKENS = { PROVIDER: { reads: PROVIDER_OWNED_READS, access: PROVIDER_OWNED_ACCESS }, MARKETPLACE: { reads: MARKETPLACE_OWNED_READS, access: MARKETPLACE_OWNED_ACCESS } } as const;
 const str = (v: unknown, f: string) => { if (typeof v !== 'string' || !v) throw new PortError(400, 'INVALID_INPUT', `${f} is required`); return v; };
@@ -49,6 +50,14 @@ export class OwnerPortHandlers implements OnModuleInit {
           const model = str(i?.model, 'model') as keyof typeof ZONE_READ_OWNER, op = str(i?.op, 'op');
           if (ZONE_READ_OWNER[model] !== zone) throw refuse(`${String(model)} is not read through this port`);
           if (!isZoneReadOpAllowed(String(model), op)) throw refuse(`${op} is not a read operation of ${String(model)}`);
+          if (zone === 'PLATFORM' && PLATFORM_ZONE_READ_POLICY[String(model)]?.scoped) {
+            // AH-C2 P12-13b: scoped policy read runs directly on the raw delegate (never through the policy-wrapped local reader, which would sanitise twice)
+            let prisma: PrismaService | undefined;
+            try { prisma = this.moduleRef.get(PrismaService, { strict: false }); } catch { prisma = undefined; } // Nest throws UnknownElementException when unbound
+            if (!prisma) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
+            const rows = await runScopedPlatformRead((a) => rawPlatformModelFindMany(prisma, String(model), a), String(model), op, argsOf(i.args), i?.scope);
+            return encodeWire(rows);
+          }
           const reader = this.zoneReads?.local(model) as unknown as Record<string, (a?: unknown) => Promise<unknown>> | undefined;
           if (!reader) throw new PortError(503, 'ZONE_READ_UNAVAILABLE');
           if (zone === 'PLATFORM') {

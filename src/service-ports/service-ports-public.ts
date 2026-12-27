@@ -19,5 +19,8 @@ export { peerUrl, portSecrets, allowedCallers, callerName, type Env } from './po
 export type { PortCallContext } from './port-contract';
 export type { TransportOptions } from './http-port-transport';
 export { execIdempotent, type IdempotencyOptions } from './idempotent-exec';
+export { validateOffboardingRevokeInput, type OffboardingRevokeInput, type OffboardingRevokeAnswer } from './offboarding-revoke-contract';
+export { revokeOffboardingRelationships } from './offboarding-relationship-store';
+export { createLocalScopedZoneReader, registerLocalPlatformScopedReaders, PlatformScopedLocalReadsAdapter } from './platform-model-reader';
 export { PortServerController } from './port-server';
 export { PATIENT_IDENTITY_MARKET_RESOLVER, PATIENT_MARKET_SIGNAL_VAR, asMarketCode, defaultPatientIdentityMarket, isPatientMarketSignalOff, type PatientIdentityMarketResolver } from './patient-identity-market';

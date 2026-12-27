@@ -9,13 +9,13 @@ import path from 'node:path';
  *   KIORLY_CONSUMER_INPUTS_DIR   directory holding the three files (absolute, or relative to the working directory);
  *                                default: <cwd>/boundaries/generated
  *   model-databases.json         { "<PrismaModel>": "MARKETPLACE" | "PROVIDER" | "PLATFORM" | "ALL" }
- *   module-zones.json            { "<RootModuleClass>": { "dir": string, "zone": "MARKETPLACE" | "PROVIDER" | "SHARED" | "UNCLASSIFIED" } }
- *   service-dependencies.json    { "marketplace": [{ "module": string, "reason": string }], "provider": [...] }
+ *   module-zones.json            { "<RootModuleClass>": { "dir": string, "zone": "MARKETPLACE" | "PROVIDER" | "ADMIN" | "SHARED" | "UNCLASSIFIED" } }
+ *   service-dependencies.json    { "marketplace": [{ "module": string, "reason": string }], "provider": [...], "admin"?: [...] }  (`admin` is optional: absent = none)
  *
  * The files are read lazily on first use, so a process that never touches them (a plain library import) needs none of them.
  * A missing or malformed file fails with the path and the variable to set; nothing falls back to a built-in table.
  */
-export type Zone = 'MARKETPLACE' | 'PROVIDER' | 'SHARED' | 'UNCLASSIFIED';
+export type Zone = 'MARKETPLACE' | 'PROVIDER' | 'ADMIN' | 'SHARED' | 'UNCLASSIFIED';
 export type DatabaseName = 'MARKETPLACE' | 'PROVIDER' | 'PLATFORM';
 
 export const CONSUMER_INPUTS_ENV = 'KIORLY_CONSUMER_INPUTS_DIR';
@@ -54,4 +54,5 @@ export const MODEL_DATABASE: Readonly<Record<string, DatabaseName | 'ALL'>> = la
 /** AppModule root class name to its directory and zone. A class missing from the table is treated as SHARED. */
 export const ROOT_MODULE_ZONES: Readonly<Record<string, { dir: string; zone: Zone }>> = lazyRecord(() => loadConsumerInput<Record<string, { dir: string; zone: Zone }>>('module-zones'));
 /** Other-zone roots a service still needs for Nest DI; each entry is a measured hidden coupling and the list only shrinks. */
-export const DEPENDENCY_ROOTS: Readonly<Record<'marketplace' | 'provider', ReadonlyArray<{ module: string; reason: string }>>> = lazyRecord(() => loadConsumerInput<Record<'marketplace' | 'provider', Array<{ module: string; reason: string }>>>('service-dependencies'));
+type DependencyRoot = { module: string; reason: string };
+export const DEPENDENCY_ROOTS: Readonly<Record<'marketplace' | 'provider', ReadonlyArray<DependencyRoot>> & { admin?: ReadonlyArray<DependencyRoot> }> = lazyRecord(() => loadConsumerInput<Record<'marketplace' | 'provider', DependencyRoot[]> & { admin?: DependencyRoot[] }>('service-dependencies'));

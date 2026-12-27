@@ -153,7 +153,8 @@ export function projectPlatformRow(model: string, value: unknown): unknown {
 // AH-C2 P12-13a (W987): scoped reads. Same rules as above (fresh args, closed key sets, fixed refusal messages that echo nothing), plus a caller scope.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 
-export interface EntitySetScope { kind: 'ENTITY_SET'; ids: string[] }
+import type { EntitySetScope } from '../common/ports/entity-set-scope';
+export type { EntitySetScope };
 export interface SanitizedScopedRead { args: Record<string, unknown>; scope: EntitySetScope; /** scope keys added to `select` for the owner check; remove them after `enforceEntitySetScope` */ stripKeys: string[] }
 
 const SCOPE_IDS_MAX = 50;
@@ -307,4 +308,23 @@ export function enforceEntitySetScope(model: string, rows: unknown, rawScope: un
     if (!inScope) throw deny('TENANT_SCOPE_MISMATCH', 'a row is outside the requested scope');
     return Object.fromEntries(Object.entries(o).filter(([k]) => !stripKeys.includes(k)));
   });
+}
+
+/**
+ * AH-C2 P12-13b: one scoped read end to end for an owner: sanitise fresh args and scope, run the caller-supplied raw `findMany`, refuse any row outside
+ * the scope (`enforceEntitySetScope`, which also drops the scope keys it added for the check), project to policy columns and narrow to the caller's select.
+ */
+export async function runScopedPlatformRead(
+  findRows: (args: Record<string, unknown>) => Promise<unknown>,
+  model: string,
+  op: string,
+  rawArgs: unknown,
+  rawScope: unknown,
+): Promise<Record<string, unknown>[]> {
+  const s = sanitizeScopedPlatformZoneRead(model, op, rawArgs, rawScope);
+  const rows = await findRows(s.args);
+  const projected = projectPlatformRow(model, enforceEntitySetScope(model, rows, s.scope, s.stripKeys));
+  const list = Array.isArray(projected) ? (projected as Record<string, unknown>[]) : [];
+  const wanted = Object.keys((s.args.select ?? {}) as Record<string, true>);
+  return list.map((r) => Object.fromEntries(wanted.filter((k) => has(r, k)).map((k) => [k, r[k]])));
 }
