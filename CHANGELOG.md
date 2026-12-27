@@ -2,6 +2,10 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.60.0 (patch-level fix numbered 0.60.0 by the coordinator, after the 0.59.0 chain; no API change)
+
+- Fix (NT-03 flake, Marketplace main run 52034878295): `EngagementService.notify` is idempotent under concurrent delivery. The dedupe lookup and the `message.create` were not atomic, so two deliveries of one event (webhook replay, outbox retry) could both pass the lookup and the loser threw a unique-key violation on `Message.dedupeKey` (HTTP 500, no `status`). Only a P2002 on the `dedupeKey` constraint is treated as already created: matched by the Prisma 7 driver-adapter index name (`meta.driverAdapterError.cause.constraint.index`, `Message_dedupeKey_key`; the adapter sends no `meta.target`) or a legacy `meta.target`; a P2002 on another constraint, or one that names none, and every other error are rethrown (fail closed; BC 209 review by Kimi). Red-first test: `src/engagement/notify-idempotent.unit.spec.ts`.
+
 ## 0.59.0 (PROVISIONAL, renumber at merge: 0.55.0 PR 204, 0.56.0 bc12, 0.57.0 -4b and 0.58.0 PR 205 (E2-T2) are merged; this is next, PR 209 (0.60.0) waits behind; minor, additive; Admin runtime step E2-T3, design `ADMIN_RUNTIME_AND_EDGE_DESIGN_2026-12-27.md` sections 3.1, 3.3, 3.5)
 
 - New module `src/admin-runtime` (public file `admin-runtime-public.ts`), mounted by no composition in this version (E2-T4b mounts it for role `admin`): `GET admin/runtime/status` (role, artifact id, uptime, flag snapshot id and age, auth key set state and age, schema expected versus seen) and `GET admin/runtime/dependencies` (one row per dependency: `marketplace`, `provider`, `pay`, `passport`, `messaging`, `control-plane`, `event-bus`; states `ok`, `degraded`, `unavailable`, `unknown`, `stale`, `unauthorized`).
