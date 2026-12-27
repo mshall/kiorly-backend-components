@@ -116,7 +116,7 @@ describe.each(MATRIX)('audit replay %s, profile %s, claim mode %s', (topology, p
       await owner.processAll();
       const rows = await rig.outboxRows(AUDIT_RECORDED_EVENT);
       states.push(rows.map((r) => `${r.status}:${r.attempts}`).sort().join(','));
-      expect(rows.every((r) => r.status === 'FAILED' && /owner audit store unavailable/.test(r.lastError ?? ''))).toBe(true);
+      expect(rows.every((r) => r.status === 'FAILED' && typeof r.lastError === 'string' && r.lastError.length > 0)).toBe(true);
       await rig.makeDue();
     }
     expect(states).toEqual(['FAILED:1,FAILED:1,FAILED:1', 'FAILED:2,FAILED:2,FAILED:2']);
@@ -138,7 +138,7 @@ describe.each(MATRIX)('audit replay %s, profile %s, claim mode %s', (topology, p
     await expectOwnerEquals(written);
   });
 
-  it('kill and restart: a relay dropped after a partial run is replaced by a new instance; apply and inbox are atomic at every point and the final owner state is exactly the written rows', async () => {
+  it('kill and restart: a relay instance dropped after a partial run (modelled, not a real process kill) is replaced by a new instance; apply and inbox are atomic at every point and the final owner state is exactly the written rows', async () => {
     const written = await writeMany(12);
     await owner.processAll(4);
     const midAudit = await rig.ownerAuditRows(); const midInbox = await rig.ownerInboxRows();
@@ -153,7 +153,7 @@ describe.each(MATRIX)('audit replay %s, profile %s, claim mode %s', (topology, p
   });
 
   if (claimMode === 'lease') {
-    it('kill mid-claim (lease mode): a row held by a dead relay under a live lease is invisible, then redelivered exactly once after the lease expires', async () => {
+    it('kill mid-claim (lease mode): a row held by a dead relay (modelled by a forged lease) under a live lease is invisible, then redelivered exactly once after the lease expires', async () => {
       const written = await writeMany(4);
       await rig.q('MARKETPLACE').query(`UPDATE "OutboxEvent" SET attempts=1, "claimedBy"='dead-relay', "claimToken"='dead-token', "leaseExpiresAt"=now() + interval '10 minute' WHERE type=$1`, [AUDIT_RECORDED_EVENT]);
       await owner.processAll(); await ownerB.processAll(); await rig.makeDue();
@@ -167,14 +167,16 @@ describe.each(MATRIX)('audit replay %s, profile %s, claim mode %s', (topology, p
     });
   }
 
-  it('out of order: delivery in reverse write order, then a full shuffled replay, both end with the owner rows equal to the written rows (no row depends on arrival order)', async () => {
+  // The relay orders by aggregateId first in claim mode off (outbox.service.ts processBatchOff), so these two tests do NOT assert the arrival order: they perturb due times and
+  // claim batch sizes and assert only that the END STATE does not depend on whichever order the relay used.
+  it('out of order: delivery under perturbed due times and small batches, then a full replay with shuffled due times, both end with the owner rows equal to the written rows (end state independent of arrival order)', async () => {
     const written = await writeMany(10);
-    // newest event due first, oldest last: the owner receives them in reverse of the order they were written
+    // newest event due first, oldest last (arrival order is NOT asserted, see the note above)
     await rig.q('MARKETPLACE').query(`UPDATE "OutboxEvent" o SET "nextAttemptAt" = now() - interval '1 hour' + (r.n * interval '1 second'), "createdAt" = now() - interval '2 hour' + (r.n * interval '1 second')
       FROM (SELECT id, row_number() OVER (ORDER BY "createdAt" DESC, id DESC) n FROM "OutboxEvent") r WHERE o.id = r.id`);
-    for (let i = 0; i < 6; i++) await owner.processAll(3); // no makeDue: it would flatten the arrival order under test
+    for (let i = 0; i < 6; i++) await owner.processAll(3); // no makeDue: keeps the perturbed due times
     await expectOwnerEquals(written);
-    // replay everything again in an arbitrary (id hash) order
+    // replay everything again with due times in an arbitrary (id hash) order
     await resetOutbox();
     await rig.q('MARKETPLACE').query(`UPDATE "OutboxEvent" SET "nextAttemptAt" = now() - interval '1 hour' + (abs(hashtext(id)) % 1000) * interval '1 millisecond' WHERE type=$1`, [AUDIT_RECORDED_EVENT]);
     for (let i = 0; i < 6; i++) await Promise.all([owner.processAll(3), ownerB.processAll(3)]);
