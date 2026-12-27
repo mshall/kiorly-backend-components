@@ -103,6 +103,12 @@ export class SharedPortHandlers implements OnModuleInit {
       this.registry.register('patient-identity', 'updateProfile', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.updateProfileCommand(i); });
       this.registry.register('patient-identity', 'incrementNoShow', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.incrementNoShowCommand(i); });
       this.registry.register('patient-identity', 'performDeletion', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.performDeletionCommand(i); });
+      // AH-C2 P12-12d: the three Dependant write commands (DW1 addDependant, DW2 updateDependant, DW3 removeDependant). Same owner-only
+      // registration and per-handler re-check; DW4 (dependant anonymisation) is NOT a separate command: it stays inside performDeletion's
+      // W4 transaction above. Rules in patient/dependant-write-ops.ts and patient/patient.service.ts.
+      this.registry.register('patient-identity', 'addDependant', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.addDependantCommand(i); });
+      this.registry.register('patient-identity', 'updateDependant', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.updateDependantCommand(i); });
+      this.registry.register('patient-identity', 'removeDependant', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.removeDependantCommand(i); });
     }
     this.registry.register('pay', 'intentForBooking', async (i: { bookingId: string }) => {
       const p = i?.bookingId ? await this.pay.intentForBooking(String(i.bookingId)) : null;

@@ -1,5 +1,6 @@
 import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { dependantsLive, guardianDependantIds, guardianFacts, guardianSummary } from './guardian-read-ops';
+import { dependantAddLedgerKey, ledgerDependantId, prepareDependantPatch, prepareNewDependant, validateAddDependantInput, validateRemoveDependantInput, validateUpdateDependantInput, type AddDependantAnswer, type RemoveDependantAnswer, type UpdateDependantAnswer } from './dependant-write-ops';
 import { contactChannelState, profileFacts, resolveSubByAccountId, scanProfiles, surgicalIntakeMissing } from './profile-read-ops';
 import { noShowLedgerKey, profileCommandAnswer, validateEnsureProfileInput, validateIncrementNoShowInput, validatePerformDeletionInput, validateUpdateProfileInput, type ProfileCommandAnswer, type ProfileSeed } from './profile-write-ops';
 import { PatientProfile } from '@kiorly/prisma-client';
@@ -31,8 +32,6 @@ type Contributor = (sub: string) => Promise<unknown>;
 export interface ProfileInput {
   nameEn?: string; nameAr?: string; dateOfBirth?: string; gender?: string; nationalId?: string | null; preferredLocale?: string; email?: string; phone?: string; market?: string;
 }
-
-const AGE_OF_MAJORITY = 18;
 
 @Injectable()
 export class PatientService implements OnModuleInit {
@@ -230,22 +229,17 @@ export class PatientService implements OnModuleInit {
   // ── dependants (KXM-AC-03) ──
   async addDependant(u: AuthUser, i: { nameEn: string; nameAr?: string; dateOfBirth: string; gender?: string; relationship: string; evidence?: string }) {
     await this.ensureProfile(u);
-    const dob = birthDate(i.dateOfBirth);
-    const nameEn = personName(i.nameEn);
-    const nameAr = i.nameAr ? personName(i.nameAr) : i.nameAr;
-    const expiresAt = new Date(dob);
-    expiresAt.setUTCFullYear(expiresAt.getUTCFullYear() + AGE_OF_MAJORITY);
-    if (expiresAt <= new Date()) throw badRequest('DEPENDANT_ADULT', 'Dependants must be under 18; adults create their own account (KA06)');
-    return this.prisma.dependant.create({ data: { guardianSub: u.sub, nameEn, nameAr, dateOfBirth: dob, gender: i.gender, relationship: i.relationship, evidence: i.evidence, expiresAt } });
+    // AH-C2 P12-12d: the legacy preparation (birthDate, personName, expiresAt = dob + 18 years, under-18 rule) is shared with
+    // the owner command `addDependant` (dependant-write-ops.ts); the legacy method keeps its row answer for current callers.
+    return this.prisma.dependant.create({ data: { guardianSub: u.sub, ...prepareNewDependant(i, new Date()) } });
   }
   async listDependants(sub: string) {
     const rows = await this.prisma.dependant.findMany({ where: { guardianSub: sub, deletedAt: null }, orderBy: { createdAt: 'asc' } });
     return rows.map((d) => ({ ...d, guardianAccessExpired: !!d.expiresAt && d.expiresAt <= new Date() }));
   }
   async updateDependant(sub: string, id: string, i: { nameEn?: string; nameAr?: string; gender?: string; relationship?: string }) {
-    const data = { ...i };
-    if (data.nameEn !== undefined) data.nameEn = personName(data.nameEn);
-    if (data.nameAr) data.nameAr = personName(data.nameAr);
+    // AH-C2 P12-12d: the legacy normalisation is shared with the owner command `updateDependant` (dependant-write-ops.ts).
+    const data = prepareDependantPatch(i);
     const r = await this.prisma.dependant.updateMany({ where: { id, guardianSub: sub, deletedAt: null }, data });
     if (!r.count) throw notFound('DEPENDANT_NOT_FOUND', 'Dependant not found');
     return this.prisma.dependant.findUnique({ where: { id } });
@@ -254,6 +248,85 @@ export class PatientService implements OnModuleInit {
     const r = await this.prisma.dependant.updateMany({ where: { id, guardianSub: sub, deletedAt: null }, data: { deletedAt: new Date() } });
     if (!r.count) throw notFound('DEPENDANT_NOT_FOUND', 'Dependant not found');
     return { ok: true };
+  }
+
+  /**
+   * AH-C2 P12-12d `patient-identity.addDependant` owner command (DW1). Closed input
+   * `{ sub, callId, principal?, dependant: { nameEn, nameAr?, dateOfBirth, gender?, relationship, evidence? } }`; the answer is
+   * the narrow non-identifying acknowledgement `{ added, dependantId }` only - never the dependant row.
+   *
+   * Legacy order kept: ensure-first (the profile may be created and PatientRegistered fired once by the creator), then every
+   * legacy rule (birthDate -> INVALID_DOB, personName -> PERSON_NAME_INVALID, expiresAt = dob + 18 years, under-18 -> DEPENDANT_ADULT).
+   * Durable idempotency beyond the 24 h transport cache: the caller's `callId` of ONE logical add is remembered in `KvState`
+   * (`patient-identity:dependant-add:` + [sub, callId], value `{ dependantId, at }` only) in the SAME owner transaction as the
+   * `Dependant` create. A replay with a new transport key answers `{ added: false, dependantId }` and creates nothing; a concurrent
+   * duplicate (P2002 on the ledger key) rolls its transaction (including its create) back, re-reads the committed ledger row and
+   * replays. Transport key recipe: `dependant-add:<sub>:<callId>`.
+   */
+  async addDependantCommand(input: unknown): Promise<AddDependantAnswer> {
+    const { sub, callId, principal, dependant } = validateAddDependantInput(input);
+    await this.ensureProfileWithOutcome({ sub, ...(principal ?? {}) });
+    const now = new Date();
+    const prepared = prepareNewDependant(dependant, now);
+    const key = dependantAddLedgerKey(sub, callId);
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const existing = await tx.kvState.findUnique({ where: { key } });
+        if (existing) {
+          const dependantId = ledgerDependantId(existing);
+          if (!dependantId) throw conflict('DEPENDANT_ADD_KEY_REUSED', 'callId ledger row for this subject is unreadable');
+          return { added: false, dependantId };
+        }
+        // The ledger row is written after the create but inside the SAME transaction: a concurrent duplicate blocks on the unique
+        // `KvState.key`, then rolls back as a whole (its Dependant insert included) and replays the committed ledger row below.
+        const created = await tx.dependant.create({ data: { guardianSub: sub, ...prepared } });
+        await tx.kvState.create({ data: { key, value: { dependantId: created.id, at: now.toISOString() } } });
+        return { added: true, dependantId: created.id };
+      });
+    } catch (e) {
+      // only a concurrent P2002 on the ledger key takes this branch; the loser's Dependant insert rolled back with its transaction
+      if ((e as { code?: unknown })?.code === 'P2002') {
+        const ledger = await this.prisma.kvState.findUnique({ where: { key } });
+        const dependantId = ledgerDependantId(ledger);
+        if (dependantId) return { added: false, dependantId };
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * AH-C2 P12-12d `patient-identity.updateDependant` owner command (DW2). Closed input `{ sub, dependantId, patch: { nameEn?, nameAr?, gender?, relationship? } }`;
+   * the answer is `{ updated: true, dependantId }` only (no row read back). Same legacy rules and normalisation as `updateDependant`
+   * (prepareDependantPatch: personName on a present nameEn and on a truthy nameAr; gender/nameAr null clear their nullable column;
+   * relationship is written as sent). Scoped to `{ id: dependantId, guardianSub: sub, deletedAt: null }`: a missing id, another
+   * guardian's row or a soft-deleted row is the legacy 404 DEPENDANT_NOT_FOUND and nothing is written. Naturally idempotent: the
+   * patch is an absolute assignment, so a retry with a new transport key leaves the same row values. Transport key recipe:
+   * `dependant-update:<sub>:<dependantId>:<callId>`.
+   */
+  async updateDependantCommand(input: unknown): Promise<UpdateDependantAnswer> {
+    const { sub, dependantId, patch } = validateUpdateDependantInput(input);
+    const data = prepareDependantPatch(patch);
+    const r = await this.prisma.dependant.updateMany({ where: { id: dependantId, guardianSub: sub, deletedAt: null }, data });
+    if (!r.count) throw notFound('DEPENDANT_NOT_FOUND', 'Dependant not found');
+    return { updated: true, dependantId };
+  }
+
+  /**
+   * AH-C2 P12-12d `patient-identity.removeDependant` owner command (DW3). Closed input `{ sub, dependantId }`; the answer is
+   * `{ removed, dependantId }` only. Plain legacy soft delete of the guardian-owned live row (`deletedAt = now`, never the DW4
+   * anonymisation: names stay until W4 runs, which anonymises every dependant of the subject regardless of this flag).
+   * Durable idempotency on the row state: a repeat for the same guardian (new transport key, after the TTL) matches no live row,
+   * reads only `{ guardianSub, deletedAt }` and answers `{ removed: false, dependantId }` without rewriting `deletedAt`; an unknown
+   * id or another guardian's row (live or already deleted) is the legacy 404 DEPENDANT_NOT_FOUND. Transport key recipe:
+   * `dependant-remove:<sub>:<dependantId>:<callId>`.
+   */
+  async removeDependantCommand(input: unknown): Promise<RemoveDependantAnswer> {
+    const { sub, dependantId } = validateRemoveDependantInput(input);
+    const r = await this.prisma.dependant.updateMany({ where: { id: dependantId, guardianSub: sub, deletedAt: null }, data: { deletedAt: new Date() } });
+    if (r.count) return { removed: true, dependantId };
+    const row = await this.prisma.dependant.findUnique({ where: { id: dependantId }, select: { guardianSub: true, deletedAt: true } });
+    if (row && row.guardianSub === sub && row.deletedAt) return { removed: false, dependantId };
+    throw notFound('DEPENDANT_NOT_FOUND', 'Dependant not found');
   }
   /** Guardian access ends at age of majority. */
   async assertGuardian(sub: string, dependantId: string) {

@@ -188,7 +188,9 @@
   "service-ports/patient-account-card-op.ts",
   "service-ports/patient-profile-read-ops.unit.spec.ts",
   "patient/profile-write-ops.ts",
-  "service-ports/patient-profile-write-ops.unit.spec.ts"
+  "service-ports/patient-profile-write-ops.unit.spec.ts",
+  "patient/dependant-write-ops.ts",
+  "service-ports/patient-dependant-write-ops.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
