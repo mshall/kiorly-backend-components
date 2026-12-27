@@ -9,13 +9,14 @@ import { PortClients } from './port-clients';
 import { PortRegistry } from './port-registry';
 import { PortServerController } from './port-server';
 import { KvPortStateStore, PortStateStore } from './port-state-store';
+import { NotifyDirectHandlers } from './notify-direct-handlers';
 import { SharedPortHandlers } from './shared-port-handlers';
 
 /** Not in AppModule: the monolith has no remote ports. The service entry points add it (service-bootstrap). */
 @Module({
   imports: [OutboxModule, PatientModule, PayModule, EngagementModule],
   controllers: [PortServerController],
-  providers: [PortRegistry, { provide: PortStateStore, useClass: KvPortStateStore }, { provide: HttpPortTransport, useFactory: () => new HttpPortTransport() }, PortClients, SharedPortHandlers, OwnerPortHandlers],
+  providers: [PortRegistry, { provide: PortStateStore, useClass: KvPortStateStore }, { provide: HttpPortTransport, useFactory: () => new HttpPortTransport() }, PortClients, SharedPortHandlers, NotifyDirectHandlers, OwnerPortHandlers],
   exports: [PortRegistry, PortClients, PortStateStore, HttpPortTransport],
 })
 export class ServicePortsModule {}
