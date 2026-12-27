@@ -41,7 +41,13 @@ export interface DependencyReport { dependencies: DependencyRow[] }
 
 const PROBED: readonly string[] = ['ok', 'degraded', 'unavailable', 'unauthorized'];
 const SAFE_ID = /^[A-Za-z0-9._:@/-]{1,128}$/;
-const iso = (ms: number | undefined): string | null => (typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+const MAX_DATE_MS = 8.64e15;
+/** A usable timestamp: a finite number inside the Date range. `iso` never throws; anything else is null. */
+const validMs = (ms: unknown): ms is number => typeof ms === 'number' && Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS;
+const iso = (ms: unknown): string | null => {
+  if (!validMs(ms)) return null;
+  try { return new Date(ms).toISOString(); } catch { return null; }
+};
 
 /** Peer fields come from a remote answer: bounded and character-filtered, never free text. */
 export function sanitizePeerArtifact(p: PeerArtifact | undefined): { role: string | null; artifactId: string | null } | null {
@@ -64,7 +70,9 @@ export function buildDependencyReport(
     const r = results.get(dependency);
     if (!r || r.dependency !== dependency) return unknownRow(dependency);
     // A timestamp that is not a finite number, or lies in the future, proves nothing about freshness: unknown, never ok.
-    if (typeof r.observedAt !== 'number' || !Number.isFinite(r.observedAt) || r.observedAt > nowMs) return unknownRow(dependency);
+    if (!validMs(r.observedAt) || r.observedAt > nowMs) return unknownRow(dependency);
+    // A present but unusable lastOkAt makes the whole result corrupt: unknown, never ok.
+    if (r.lastOkAt !== undefined && (!validMs(r.lastOkAt) || r.lastOkAt > nowMs)) return unknownRow(dependency);
     const ageMs = nowMs - r.observedAt;
     const base = {
       dependency,

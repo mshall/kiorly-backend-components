@@ -6,6 +6,7 @@ import {
   STALE_AFTER_INTERVALS,
   buildDependencyReport,
   type DependencyProbeResult,
+  type DependencyReport,
 } from './dependency-report';
 
 const NOW = 1_800_000_000_000;
@@ -93,5 +94,22 @@ describe('dependency report (design 3.3): the first user of the unknown/stale/un
     const p = r.dependencies.find((x) => x.dependency === 'marketplace')!.peerArtifact!;
     expect((p.role ?? '').length).toBeLessThanOrEqual(64);
     expect(p.artifactId).toBeNull();
+  });
+
+  it('finite but out-of-range timestamps never raise and never report ok (F2)', () => {
+    for (const bad of [-1e20, 1e20, 8.64e15 + 1, -8.64e15 - 1]) {
+      for (const field of ['observedAt', 'lastOkAt'] as const) {
+        const r = result({ dependency: 'pay', [field]: bad } as never);
+        let rep: DependencyReport | undefined;
+        expect(() => { rep = buildDependencyReport(new Map([['pay', r]]), NOW); }).not.toThrow();
+        const d = rep!.dependencies.find((x) => x.dependency === 'pay')!;
+        expect(d.state).not.toBe('ok');
+        if (field === 'lastOkAt') expect(d.lastOkAt).toBeNull();
+      }
+    }
+    const nan = buildDependencyReport(new Map([['pay', result({ dependency: 'pay', lastOkAt: Number.NaN })]]), NOW);
+    expect(nan.dependencies.find((x) => x.dependency === 'pay')!.lastOkAt).toBeNull();
+    const future = buildDependencyReport(new Map([['pay', result({ dependency: 'pay', lastOkAt: NOW + 60_000 })]]), NOW);
+    expect(future.dependencies.find((x) => x.dependency === 'pay')!.lastOkAt).toBeNull();
   });
 });
