@@ -4,7 +4,7 @@ Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the 
 
 ## 0.60.0 (patch-level fix numbered 0.60.0 by the coordinator, after the 0.59.0 chain; no API change)
 
-- Fix (NT-03 flake, Marketplace main run 52034878295): `EngagementService.notify` is idempotent under concurrent delivery. The dedupe lookup and the `message.create` were not atomic, so two deliveries of one event (webhook replay, outbox retry) could both pass the lookup and the loser threw a unique-key violation on `Message.dedupeKey` (HTTP 500, no `status`). A P2002 on `dedupeKey` is now treated as already created and skipped; any other error is rethrown. Red-first test: `src/engagement/notify-idempotent.unit.spec.ts`.
+- Fix (NT-03 flake, Marketplace main run 52034878295): `EngagementService.notify` is idempotent under concurrent delivery. The dedupe lookup and the `message.create` were not atomic, so two deliveries of one event (webhook replay, outbox retry) could both pass the lookup and the loser threw a unique-key violation on `Message.dedupeKey` (HTTP 500, no `status`). Only a P2002 on the `dedupeKey` constraint is treated as already created: matched by the Prisma 7 driver-adapter index name (`meta.driverAdapterError.cause.constraint.index`, `Message_dedupeKey_key`; the adapter sends no `meta.target`) or a legacy `meta.target`; a P2002 on another constraint, or one that names none, and every other error are rethrown (fail closed; BC 209 review by Kimi). Red-first test: `src/engagement/notify-idempotent.unit.spec.ts`.
 
 ## 0.56.0 (minor, additive; AH-C2 P12-02-5a BC-1 and BC-2 (W984) stacked on -4a 0.55.0; numbered 0.56.0 by the coordinator merge order: -4a 0.55.0, BC-1/BC-2 0.56.0, -4b 0.57.0)
 

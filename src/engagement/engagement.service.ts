@@ -47,6 +47,14 @@ export function rawTimesOf(params: Record<string, unknown>): { __raw?: Record<st
 }
 const sha = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 24);
 
+/** P2002 on Message.dedupeKey only. Prisma 7 driver-adapter errors carry the index name at meta.driverAdapterError.cause.constraint.index ("Message_dedupeKey_key") and NO meta.target; older engines give meta.target (column list). An error that names neither is NOT treated as a duplicate (fail closed: it is rethrown, never a silently dropped message). */
+export function isDedupeKeyViolation(e: any): boolean {
+  if (e?.code !== 'P2002') return false;
+  const idx = e?.meta?.driverAdapterError?.cause?.constraint?.index;
+  const target = e?.meta?.target ?? (typeof idx === 'string' ? idx : undefined);
+  return Array.isArray(target) ? target.includes('dedupeKey') : typeof target === 'string' && target.includes('dedupeKey');
+}
+
 @Injectable()
 export class EngagementService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
@@ -136,7 +144,7 @@ export class EngagementService implements OnModuleInit, OnModuleDestroy {
       const exists = await this.prisma.message.findUnique({ where: { dedupeKey } });
       if (exists) continue;
       // NT-03 flake: the lookup above and this insert are not atomic; a concurrent delivery of the same event (webhook replay, outbox retry) may insert first. The unique dedupeKey makes that a no-op, not an error.
-      const m = await this.prisma.message.create({ data: { sub, bookingId: o.bookingId, channel, templateId: t.templateId, locale, params: { kind: o.kind, ...humanizeTimes(o.params ?? {}, locale), ...rawTimesOf(o.params ?? {}) } as any, scheduledFor: o.scheduledFor ?? new Date(), dedupeKey } }).catch((e: any) => { if (e?.code === 'P2002' && String(e?.meta?.target ?? 'dedupeKey').includes('dedupeKey')) return null; throw e; });
+      const m = await this.prisma.message.create({ data: { sub, bookingId: o.bookingId, channel, templateId: t.templateId, locale, params: { kind: o.kind, ...humanizeTimes(o.params ?? {}, locale), ...rawTimesOf(o.params ?? {}) } as any, scheduledFor: o.scheduledFor ?? new Date(), dedupeKey } }).catch((e: any) => { if (isDedupeKeyViolation(e)) return null; throw e; });
       if (!m) continue;
       created.push(m.id);
       if (m.scheduledFor <= new Date()) await this.deliver(m.id);
