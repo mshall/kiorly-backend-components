@@ -1,7 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { DataClients } from './data-split/data-clients';
 import { PrismaService } from './prisma.service';
-import { hasPrismaServiceBeenConstructed, resetPrismaServiceConstructedForTests } from './prisma-construction';
 import { ZoneReads } from './zone-reads';
 
 // DataClients: per-database clients behind the PrismaService seam. Default (DATA_SPLIT_ENABLED not "true"): all three names are the PrismaService instance.
@@ -29,7 +28,6 @@ function configurePrismaModule(opts: PrismaModuleRegisterOptions): void {
     if (configuredExtend === opts.extend) return;
     throw new Error('PrismaModule.configure: already configured with a different extend function (one extension per process)');
   }
-  if (hasPrismaServiceBeenConstructed()) throw new Error('PrismaModule.configure: a PrismaService was already constructed; call configure before the Nest application is created');
   configuredExtend = opts.extend;
   const extend = opts.extend;
   // Same shape as the former PrismaRegisteredModule providers, on the static module class: real class under PRISMA_RAW (lifecycle runs on it), public token = extend(raw).
@@ -44,7 +42,6 @@ function configurePrismaModule(opts: PrismaModuleRegisterOptions): void {
 /** Test seam only: restores the default (unconfigured) providers so specs can configure again. Never call it in application code. */
 export function resetPrismaModuleConfigurationForTests(): void {
   configuredExtend = undefined;
-  resetPrismaServiceConstructedForTests();
   Reflect.defineMetadata('providers', [...DEFAULT_PROVIDERS], PrismaModule);
 }
 
