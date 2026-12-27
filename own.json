@@ -3,6 +3,8 @@
  "files": [
   "common/minor-units.ts",
   "common/minor-units.unit.spec.ts",
+ "policy/policy-readers.module.ts",
+ "policy/policy-readers.module.unit.spec.ts",
   "patient/consent/consent-port.ts",
   "patient/consent/consent-port.contract.unit.spec.ts",
   "wallet-issuance/vocabulary.ts",

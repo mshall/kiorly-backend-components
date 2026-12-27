@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.64.0 (minor, additive; `PolicyReadersModule`, the policy readers without the admin routes, P12-04)
+
+- New `PolicyReadersModule` in `src/policy/policy-readers.module.ts`, exported from `policy/policy-public` (so `@kiorly/platform/policy/policy-public` and `controlPlane`-style barrels see it next to `PolicyModule`). Global, provides and exports `PolicyService` (resolver and cache), declares NO controller: `GET /admin/policy`, `PUT` and `DELETE /admin/policy/{key}` are not mounted and not in the OpenAPI document. For a process that only reads policy values in-process (the Provider's `CatalogService` and `PharmacyService`) while the admin routes belong to the policy owner (kernel, P12-08).
+- `PolicyModule` is unchanged (controller, provider and export as before); existing consumers need no change. Mount `PolicyReadersModule` OR `PolicyModule` in one process, never both.
+- Tests (FIXTURE_TESTED): `policy-readers.module.unit.spec.ts` (metadata: no controller; the three operations answer 404 on a booted app with the readers module and are mounted with `PolicyModule`; the `PolicyService` resolves; public barrel export). Nothing migrated, deployed or flagged by this release.
+
 ## 0.63.1 (patch, observability/logging only; P12-23 Wave 8: weekly payout timer logs gate refusal instead of silently swallowing)
 
 - `PayService` weekly payout timer (Sunday 06:00 UTC hourly tick) no longer uses `.catch(() => undefined)`. A rejected run now logs ONE `error`-level line from `Logger('pay')` carrying ONLY a static code (`PAYOUT_GATE_UNBOUND` when the run failed with code `PAYOUT_GATE_UNBOUND`, otherwise `PAYOUT_RUN_FAILED`) and never the error message/detail or amounts. Fail-closed behaviour is unchanged: `runPayouts` still refuses in real mode before any read/write, and the timer catch still absorbs the rejection so the timer never throws or leaves an unhandled rejection. No behaviour or logging change when the gate is bound and the run resolves. The daily reconcile timer path and the real-mode status poll timer are unchanged.
