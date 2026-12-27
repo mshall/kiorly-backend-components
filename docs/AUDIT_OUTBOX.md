@@ -11,7 +11,7 @@ Not here (PR A alone): the DI seam, drain watermark and CI guard came with PR B,
 
 ## PR B additions (W826)
 
-- `PrismaModule.register({ extend })`: real `PrismaService` under `PRISMA_RAW`, public token maps to `extend(raw)`, hooks hidden on the public object (measured double `$connect` otherwise). See the CHANGELOG entry for the measured results.
+- `PrismaModule.configure({ extend })` (process-level, before the app is created; `register` is a deprecated alias returning the static module): real `PrismaService` under `PRISMA_RAW`, public token maps to `extend(raw)`, hooks hidden on the public object (measured double `$connect` otherwise). See the CHANGELOG entry for the measured results.
 - `auditPendingBefore` and `drainVerdict` (day seal), `scanAuditGuard` and `scanAuditGuardDir` (CI guard for consumers), `AuditOutboxProducerModule` and `AuditOutboxOwnerModule.forRoot`.
 - Real-database proof: `npm run test:outbox-db -- audit-extends` (private database per run on `AUDIT_TEST_ADMIN_URL`, else `OUTBOX_TEST_ADMIN_URL`, else the local cluster on 5433).
 - Still not decided here: the `DEAD` rule, retention, deletion, demo-reset (class F or G).
