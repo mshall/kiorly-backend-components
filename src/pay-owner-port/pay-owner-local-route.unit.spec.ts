@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { ApiError } from '../common/errors';
 import { HttpPortTransport, PortRegistry } from '../service-ports/service-ports-public';
 import { PAY_OWNER_OPS, PAY_OWNER_PORT_NAME, PayOwnerPortError, payOwnerKey, payOwnerPortMode, safeKey, type PayOwnerPort } from '../common/ports/pay-owner-port';
@@ -218,6 +220,7 @@ describe('getPaymentTenant on LocalPayOwnerPort and through the routed money pat
       if (id === 'pay_found') return { id, clinicId: 'clinic_a', bookingId: 'bk_9', sub: 'sub_secret', status: 'CAPTURED', amountMinor: 54321, currency: 'EGP', purpose: 'DEPOSIT' } as IntentRow;
       if (id === 'pay_order') return { id, clinicId: 'lab:l1', orderRef: 'o1', sub: null, status: 'CREATED', amountMinor: 999, currency: 'EGP', purpose: 'LAB' } as IntentRow;
       if (id === 'pay_down') throw new Error('database connection refused');
+      if (id === 'pay_badrow') return { id, clinicId: '', bookingId: 'bk_bad', sub: null, status: 'CREATED', amountMinor: 100, currency: 'EGP' } as IntentRow;
       throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
     };
     const p = LocalPayOwnerPort.over(pay);
@@ -229,6 +232,7 @@ describe('getPaymentTenant on LocalPayOwnerPort and through the routed money pat
     expect(await gpt(p, { product: 'marketplace', paymentId: 'pay_order' })).toEqual({ tenantRef: 'lab:l1', bookingId: null });
     expect(await gpt(p, { product: 'marketplace', paymentId: 'pay_missing' })).toBeNull();
     expect(await code(gpt(p, { product: 'marketplace', paymentId: 'pay_down' }))).toBe('503 PAY_OWNER_UNAVAILABLE');
+    await expect(gpt(p, { product: 'marketplace', paymentId: 'pay_badrow' })).rejects.toMatchObject({ status: 503, code: 'PAY_OWNER_UNAVAILABLE' }); // existing row with empty clinicId is a data failure, never null
     const moneyCalls = calls.filter((c) => !['getIntent', 'intentForBooking'].includes(c[0] as string));
     expect(moneyCalls).toEqual([]);
   });
@@ -306,4 +310,49 @@ describe('getPaymentTenant on LocalPayOwnerPort and through the routed money pat
       expect(localRan).toEqual([]); // never fell back to local DB money code
     } finally { inst.uninstall(); }
   });
+
+  it('RemotePayOwnerPort over real HttpPortTransport loopback HTTP: only {result:null} gives null; malformed/empty 200 and stale-owner 404s fail 503; 400/401/403 validation preserved', async () => {
+    const responses = [
+      { key: 'ok', status: 200, body: JSON.stringify({ result: { tenantRef: 'clinic_a', bookingId: 'bk_1', amountMinor: 50 } }) },
+      { key: 'null', status: 200, body: JSON.stringify({ result: null }) },
+      { key: 'emptyobj', status: 200, body: JSON.stringify({}) },
+      { key: 'emptybody', status: 200, body: '' },
+      { key: 'html', status: 200, body: '<html>ok</html>' },
+      { key: 'undefResult', status: 200, body: JSON.stringify({ result: undefined }) },
+      { key: 'str', status: 200, body: JSON.stringify({ result: 'oops' }) },
+      { key: 'notServed', status: 404, body: JSON.stringify({ code: 'PORT_NOT_SERVED' }) },
+      { key: 'unknownOp', status: 404, body: JSON.stringify({ code: 'PORT_UNKNOWN_OP' }) },
+      { key: 'rejected', status: 404, body: JSON.stringify({ code: 'PORT_REJECTED' }) },
+      { key: 'badInput', status: 400, body: JSON.stringify({ code: 'PAY_OWNER_BAD_INPUT' }) },
+      { key: 'cardData', status: 400, body: JSON.stringify({ code: 'PAY_OWNER_CARD_DATA_REFUSED' }) },
+      { key: 'forbidden', status: 403, body: JSON.stringify({ code: 'CALLER_NOT_ALLOWED' }) },
+      { key: 'unauth', status: 401, body: JSON.stringify({ code: 'BAD_SIGNATURE' }) },
+      { key: 'conflict', status: 409, body: JSON.stringify({ code: 'IDEMPOTENCY_KEY_REUSED' }) },
+    ];
+    let mode = 'ok';
+    const server = createServer((_req, res) => {
+      const r = responses.find((x) => x.key === mode)!;
+      res.statusCode = r.status;
+      res.setHeader('content-type', 'application/json');
+      res.end(r.body);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const remote = new RemotePayOwnerPort(new HttpPortTransport({ env: { SEPARATION_PEER_SHARED_URL: url, SEPARATION_PORT_SECRET: SECRET, SEPARATION_PORT_CALLER: 'marketplace' }, retryBudget: false, random: () => 0, sleep: async () => undefined } as never));
+      const call = async (k: string) => { mode = k; return gpt(remote as unknown as PayOwnerPort, { product: 'marketplace', paymentId: 'pay_x' }); };
+      expect(await call('ok')).toEqual({ tenantRef: 'clinic_a', bookingId: 'bk_1' });
+      expect(await call('null')).toBeNull();
+      for (const k of ['emptyobj', 'emptybody', 'html', 'undefResult', 'str', 'notServed', 'unknownOp', 'rejected', 'conflict']) {
+        await expect(call(k)).rejects.toMatchObject({ status: 503, code: 'PAY_OWNER_UNAVAILABLE' });
+      }
+      await expect(call('badInput')).rejects.toMatchObject({ status: 400, code: 'PAY_OWNER_BAD_INPUT' });
+      await expect(call('cardData')).rejects.toMatchObject({ status: 400, code: 'PAY_OWNER_CARD_DATA_REFUSED' });
+      await expect(call('forbidden')).rejects.toMatchObject({ status: 403 });
+      await expect(call('unauth')).rejects.toMatchObject({ status: 401 });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
 });
