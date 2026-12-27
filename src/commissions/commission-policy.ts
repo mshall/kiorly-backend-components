@@ -116,6 +116,15 @@ export interface GateDecision { allowed: boolean; reason: GateReason; status: Co
  * May `key` (a collection mode or a payout route) run in REAL mode for a market? Mock is always allowed. In real mode the record must be APPROVED or APPROVED_WITH_CONDITIONS AND list the key:
  * NOT_REVIEWED (the default) and REJECTED keep every real-money mode closed. Pure: callers pass the record in force.
  */
+type CounselReadLike = { state: 'OK'; row: { payload: unknown } | null } | { state: 'UNAVAILABLE'; cause?: string };
+
+/** Shared pure gate decision from a counsel read thunk (never invokes read in mock mode). Written once, used by CommissionPolicyService and OwnerCounselGateService. */
+export async function counselGateFromRead(kind: GateKind, key: string, market: string, real: boolean, read: () => Promise<CounselReadLike>): Promise<GateDecision> {
+  if (!real) return gateDecision(null, { kind, key, market, real });
+  const r = await read();
+  return gateDecision(r.state === 'OK' && r.row ? parseCounsel(r.row.payload) : { ...COUNSEL_DEFAULT }, { kind, key, market, real, unavailable: r.state === 'UNAVAILABLE' });
+}
+
 export function gateDecision(record: CounselSignoff | null | undefined, i: { kind: GateKind; key: string; market: string; real: boolean; unavailable?: boolean }): GateDecision {
   const r = record ?? COUNSEL_DEFAULT;
   const base = { status: r.status, kind: i.kind, key: i.key, market: i.market, conditions: r.status === 'APPROVED_WITH_CONDITIONS' ? r.conditions : null };
