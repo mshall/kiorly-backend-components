@@ -1,7 +1,7 @@
 export {
   PAY_OWNER_PORT, PAY_OWNER_PORT_NAME, PAY_OWNER_OPS, PAY_OWNER_ERROR, PayOwnerPortError, assertPayOwnerCommand, carriesCardData, payOwnerPortMode, payOwnerKey, safeKey,
   type PayOwnerPort, type PayOwnerEnvelope, type PayOwnerIntentCommand, type PayOwnerRefundCommand, type PayOwnerReleaseCommand, type PayOwnerCaptureCommand, type PayOwnerHoldCommand, type PayOwnerPayoutRequestCommand, type PayOwnerPayLinkCommand,
-  type PayOwnerIntentQuery, type PayOwnerIntentView, type PayOwnerRefundView, type PayOwnerReleaseView, type PayOwnerCaptureView, type PayOwnerHoldView, type PayOwnerPayoutView, type PayOwnerPayLinkView, type PayOwnerOp, type PayOwnerPortMode,
+  type PayOwnerIntentQuery, type PayOwnerIntentView, type PayOwnerPaymentTenantQuery, type PayOwnerPaymentTenantView, type PayOwnerRefundView, type PayOwnerReleaseView, type PayOwnerCaptureView, type PayOwnerHoldView, type PayOwnerPayoutView, type PayOwnerPayLinkView, type PayOwnerOp, type PayOwnerPortMode,
 } from '../common/ports/pay-owner-port';
 export { LocalPayOwnerPort, type PayOwnerPayService } from './local-pay-owner-port';
 export { RemotePayOwnerPort, payOwnerHttpError } from './remote-pay-owner-port';
