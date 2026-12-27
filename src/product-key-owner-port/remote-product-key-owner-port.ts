@@ -1,6 +1,5 @@
-import { HttpPortTransport, PortError, PortUnavailableError } from '../service-ports/service-ports-public';
+import { HttpPortTransport, PortError, PortUnavailableError, peerUrl, portSecrets, type Env } from '../service-ports/service-ports-public';
 import { PORT_DEFS } from '../common/ports/port-definitions';
-import { peerUrl, portSecrets, type Env } from '../service-ports/port-config';
 import {
   PRODUCT_KEY_OWNER_ERROR, PRODUCT_KEY_OWNER_PORT_NAME, ProductKeyOwnerPortError, assertProductKeyOwnerCall, normalizeProductSecretAnswer,
   productKeyOwnerPortMode, type ProductKeyOwnerPort, type ProductKeyOwnerPortMode, type ProductSecretAnswer,
