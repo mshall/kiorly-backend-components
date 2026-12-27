@@ -55,7 +55,7 @@ Resolution: `applyAuditEvent` maps a wire `null` metadata to `Prisma.DbNull` for
 
 Condition C2 (open): the first Clinic consumer PR must add one test that runs `applyAuditEvent` with a wire `null` metadata through the real Clinic Prisma client and asserts `metadata IS NULL` in SQL. This repo cannot build that test (its generated client is actor-shaped).
 
-## Review fixes at rebuild (P12-19 on 0.66.0, B1 to B4 of the Kimi review of 1babadd2)
+## Review fixes at rebuild (P12-19 on 0.67.0, B1 to B4 of the Kimi review of 1babadd2)
 
 - B1 `createMany`: every row is validated before any enqueue, and outside a caller transaction all enqueues share one transaction (0 events when row k fails or a duplicate id has no `skipDuplicates`). Real-Postgres test `audit-extends` "B1" (red on the old code, green now). Inside a caller's interactive transaction nothing changes (events commit and roll back with the caller).
 - B1 batch `$transaction([ ... auditLog.create ... ])` stays UNSAFE and is a pre-wiring rule, not a fix: Prisma rejects the array but the override already committed an outbox row on the root client (orphan). Rewrite those sites to the interactive form first. A variable array `$transaction(ops)` is a blind spot of `scanAuditGuard`: forbidden by rule until the first consumer PR adds a test proving 0 orphan `OutboxEvent` rows for a rolled-back or rejected write.
@@ -71,5 +71,5 @@ Condition C2 (open): the first Clinic consumer PR must add one test that runs `a
    - Owner: owner to be assigned by claude-coordinator (the author of the first consumer PR; none is named yet). Closing condition: that PR is merged with the static `PrismaModule` removed from the root and transitive imports and the boot test green in CI.
 3. C2 (kept): the first Clinic consumer PR adds a real-Clinic-client test asserting `metadata IS NULL` for a null metadata audit row.
    - Owner: owner to be assigned by claude-coordinator (the author of the first Clinic consumer PR). Closing condition: that test is merged and green against the real generated Clinic client, with the SQL assertion `metadata IS NULL` on the stored row.
-4. Version: this stack is `0.66.0` in `CHANGELOG.md`; the coordinator re-assigns at merge if the queue moved.
+4. Version: this stack is `0.67.0` in `CHANGELOG.md`; the coordinator re-assigns at merge if the queue moved.
    - Owner: claude-coordinator (assigns versions at merge). Closing condition: the merged `CHANGELOG.md` heading and `package.json` version agree and the version is not already taken on `origin/main`.
