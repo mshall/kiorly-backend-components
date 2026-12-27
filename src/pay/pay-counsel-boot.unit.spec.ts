@@ -1,5 +1,8 @@
 import 'reflect-metadata';
+import { Logger } from '@nestjs/common';
 import { PayService } from './pay.service';
+import { PAYOUT_GATE_UNBOUND } from '../common/counsel-source-binding';
+import { unavailable } from '../common/errors';
 
 /**
  * AH-C2 P12-23 (finding F-4), failing-first reproduction. Real mode with no counsel source bound used to let the Pay owner boot and pay out with no counsel check
@@ -78,5 +81,79 @@ describe('P12-23 Pay owner boot assertion (counsel source)', () => {
         expect(findMany).toHaveBeenCalledTimes(1);
       });
     });
+  });
+});
+
+describe('weekly payout timer gate-refusal logging (Wave 8, P12-23 follow-up)', () => {
+  const outbox = { enqueue: async () => undefined, register: () => undefined };
+  const gate = { blockedReason: async () => null };
+  let captured: Array<{ cb: () => void; ms?: number }> = [];
+  let errorSpy: jest.SpyInstance;
+  const savedEnv = { ...process.env };
+  const flush = () => new Promise<void>((resolve) => { setImmediate(resolve); });
+
+  beforeEach(() => {
+    process.env.JOBS_ENABLED = 'true';
+    delete process.env.PAYMENT_MODE;
+    process.env.PSP_MODE = 'sandbox-fake';
+    captured = [];
+    errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.useFakeTimers({ now: new Date('2026-12-27T06:00:00Z'), doNotFake: ['setInterval', 'clearInterval', 'setImmediate'] });
+    jest.spyOn(global, 'setInterval').mockImplementation(((cb: () => void, ms?: number) => {
+      captured.push({ cb, ms });
+      return { unref: () => {} } as unknown as NodeJS.Timeout;
+    }) as typeof setInterval);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+    process.env = { ...savedEnv };
+  });
+
+  const runWeeklyTick = async (runPayoutsImpl: () => Promise<unknown>, withGate = true) => {
+    const prisma = {};
+    const args: unknown[] = [prisma, {}, outbox, {}, {}, undefined, undefined, undefined, undefined, undefined, undefined, undefined, withGate ? gate : undefined, undefined, undefined];
+    const svc = new (PayService as any)(...args) as PayService;
+    jest.spyOn(svc, 'runPayouts').mockImplementation(runPayoutsImpl as never);
+    svc.onModuleInit();
+    const hourTimer = captured.filter((c) => c.ms === 3600_000);
+    expect(hourTimer.length).toBe(1);
+    expect(new Date().getUTCDay()).toBe(0);
+    expect(new Date().getUTCHours()).toBe(6);
+    hourTimer[0].cb();
+    await flush();
+    return svc;
+  };
+
+  it('logs ERROR with stable code PAYOUT_GATE_UNBOUND when weekly payout run refuses with PAYOUT_GATE_UNBOUND (no error detail leaked, no throw out of tick)', async () => {
+    await runWeeklyTick(async () => { throw unavailable(PAYOUT_GATE_UNBOUND, 'internal-owner-detail-must-not-be-logged'); });
+    const texts = errorSpy.mock.calls.map((c) => String(c[0]));
+    expect(texts.some((m) => m.includes(PAYOUT_GATE_UNBOUND))).toBe(true);
+    expect(texts.join(' ')).not.toContain('internal-owner-detail-must-not-be-logged');
+  });
+
+  it('logs ERROR with stable generic code PAYOUT_RUN_FAILED for other weekly run errors (still swallowed from timer, no detail leak)', async () => {
+    await runWeeklyTick(async () => { throw new Error('db-secret-detail'); });
+    const texts = errorSpy.mock.calls.map((c) => String(c[0]));
+    expect(texts.some((m) => m.includes('PAYOUT_RUN_FAILED'))).toBe(true);
+    expect(texts.join(' ')).not.toContain('db-secret-detail');
+  });
+
+  it('logs NO error when gate is bound and weekly run resolves (no behaviour change when gate bound)', async () => {
+    await runWeeklyTick(async () => ({ payouts: [{ payoutRef: 'po_1' }] }));
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not run payouts outside Sunday 06:00 UTC even when timer ticks', async () => {
+    jest.setSystemTime(new Date('2026-12-27T07:00:00Z')); // Sunday 07:00 UTC, not 06:00
+    const prisma = {};
+    const args: unknown[] = [prisma, {}, outbox, {}, {}, undefined, undefined, undefined, undefined, undefined, undefined, undefined, gate, undefined, undefined];
+    const svc = new (PayService as any)(...args) as PayService;
+    const rp = jest.spyOn(svc, 'runPayouts').mockResolvedValue({ payouts: [] } as never);
+    svc.onModuleInit();
+    captured.find((c) => c.ms === 3600_000)!.cb();
+    await flush();
+    expect(rp).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.62.1 (patch, observability/logging only; P12-23 Wave 8: weekly payout timer logs gate refusal instead of silently swallowing)
+
+- `PayService` weekly payout timer (Sunday 06:00 UTC hourly tick) no longer uses `.catch(() => undefined)`. A rejected run now logs ONE `error`-level line from `Logger('pay')` carrying ONLY a static code (`PAYOUT_GATE_UNBOUND` when the run failed with code `PAYOUT_GATE_UNBOUND`, otherwise `PAYOUT_RUN_FAILED`) and never the error message/detail or amounts. Fail-closed behaviour is unchanged: `runPayouts` still refuses in real mode before any read/write, and the timer catch still absorbs the rejection so the timer never throws or leaves an unhandled rejection. No behaviour or logging change when the gate is bound and the run resolves. The daily reconcile timer path and the real-mode status poll timer are unchanged.
+- `src/common/payout-route-gate-port.ts` header comment corrected: real mode on BC >= 0.43.0/0.46.0 refuses boot and payout run when the gate is unbound (the old "no port registered = nothing is blocked" note now applies only to mock mode and pre-0.43.0/0.46.0 pins).
+- Tests: 4 tests added in `src/pay/pay-counsel-boot.unit.spec.ts` (red first: the 2 error-log tests failed pre-fix with `2 failed, 14 passed`; all 16 pass after fix). Mutant check: restoring `.catch(() => undefined)` turns the 2 log tests red again. Version `0.62.1` on `0.62.0` (`origin/main`); PR 212 `0.63.0` minor does not collide. No flag, schema, migration or wire-shape change.
+
 ## 0.62.0 (minor, additive; AH-C2 P12-11d: four PatientProfile write commands on the `patient-identity` port, W4 in ONE owner transaction; on 0.61.0)
 
 - New mutating, non-durable ops on the existing SHARED `patient-identity` port (no new port, no flag, no serve switch, no schema change, no migration; idempotency key REQUIRED at the transport, never outbox-queued on owner unavailability): `ensureProfile({ sub, phone?, name?, locale? })` (W1) -> `{ created, sub, live, profileComplete, market?, preferredLocale? }`; `updateProfile({ sub, principal?, patch })` (W2) -> `{ updated: true, sub, live, profileComplete, market?, preferredLocale? }`; `incrementNoShow({ sub, noShowId })` (W3) -> `{ applied }`; `performDeletion({ sub, dataRequestId })` (W4) -> `{ dataRequestId, completed: true }`.

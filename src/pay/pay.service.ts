@@ -122,7 +122,8 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
       // weekly payouts (checked hourly; idempotent by period), daily reconciliation
       this.timer = setInterval(() => {
         const n = new Date();
-        if (n.getUTCDay() === 0 && n.getUTCHours() === 6) void this.runPayouts().catch(() => undefined);
+        // P12-23 Wave 8: still caught (never throws out of timer), but a refused/failed run logs at ERROR with a static code only — never e.message or amounts. Gate-bound success is unchanged.
+        if (n.getUTCDay() === 0 && n.getUTCHours() === 6) void this.runPayouts().catch((e: unknown) => this.log.error(`weekly payout run failed (${(e as { code?: unknown })?.code === PAYOUT_GATE_UNBOUND ? PAYOUT_GATE_UNBOUND : 'PAYOUT_RUN_FAILED'})`));
         if (n.getUTCHours() === 1) void this.reconcileDaily().catch(() => undefined);
       }, 3600_000);
       this.timer.unref();
