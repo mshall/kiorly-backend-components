@@ -85,3 +85,22 @@ export function assertPortTransportConfig(env: Env = process.env): PortName[] {
   if (missing.length) throw new Error(`remote ports (${remote.join(', ')}) are on but not configured: ${missing.join(', ')}`);
   return remote;
 }
+
+/** P12-02-6 (design revision 5 section 3.4): the WhatsApp conversation cycle is all-or-nothing. */
+export const WA_CONVERSATION_REMOTE_FLAG = 'WA_CONVERSATION_REMOTE';
+/**
+ * Boot assertion of the one-cycle flag `WA_CONVERSATION_REMOTE`: it covers the three conversational purposes through `notify.sendDirect`,
+ * feeder (a) through `notify.receiveInbound` and feeder (b) the relay receiver together with the three conversational purposes. With the flag
+ * OFF all of it is LOCAL. A remote `receiveInbound` without the flag would let the owner relay inbound to a Marketplace that has no receiver;
+ * the flag without both ops remote would mix a remote inbound row with local replies (closed 24 h window). `sendDirect` remote alone stays
+ * valid for the non-conversational -5a/-5d sites. Returns the boolean value of the flag. Any value but `true`/`false` is a start-up error.
+ */
+export function assertWaConversationRemote(env: Env = process.env): boolean {
+  const wa = opFlag(WA_CONVERSATION_REMOTE_FLAG, env);
+  const receive = opFlag(OP_REMOTE_FLAGS['notify.receiveInbound'], env);
+  const sendDirect = opFlag(OP_REMOTE_FLAGS['notify.sendDirect'], env);
+  if (wa && !receive) throw new Error(`${WA_CONVERSATION_REMOTE_FLAG}=true needs ${OP_REMOTE_FLAGS['notify.receiveInbound']}=true`);
+  if (wa && !sendDirect) throw new Error(`${WA_CONVERSATION_REMOTE_FLAG}=true needs ${OP_REMOTE_FLAGS['notify.sendDirect']}=true`);
+  if (receive && !wa) throw new Error(`${OP_REMOTE_FLAGS['notify.receiveInbound']}=true needs ${WA_CONVERSATION_REMOTE_FLAG}=true`);
+  return wa;
+}
