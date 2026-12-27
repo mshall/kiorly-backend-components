@@ -12,6 +12,7 @@ import { maskedAccountCard } from './patient-account-card-op';
 import { PrismaService } from '../prisma/prisma.service';
 import { validateOffboardingRevokeInput } from './offboarding-revoke-contract';
 import { revokeOffboardingRelationships } from './offboarding-relationship-store';
+import { assertProductKeyOwnerCall } from '../common/ports/product-key-owner-port';
 
 const requiredString = (v: unknown, field: string): string => {
   if (typeof v !== 'string' || !v.trim()) throw badRequest('INVALID_INPUT', `${field} is required`);
@@ -93,6 +94,14 @@ export class SharedPortHandlers implements OnModuleInit {
     this.registry.register('patient-identity', 'identityDowngraded', async (i: unknown) => {
       if (!this.prisma) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
       return identityDowngradedRead(this.prisma, i);
+    });
+    // AH-C2 V22.5 CP-16b (W768 residual): the control-plane owner's product-key HMAC secret lookup. A read only; registered like the other narrow SHARED reads and
+    // reachable only when the owner serves the `product-key-owner` port (PortServerController answers 404 PORT_NOT_SERVED otherwise). The owner decides with its own
+    // FlagsService (real ControlPlaneModule on an owner composition; on the interim single-image owner the same class the flags root proxies), and an unknown or
+    // inactive key is null; malformed input is a typed 400 before any lookup. Never returned on the business composition unless the serve flag is explicitly on.
+    this.registry.register('product-key-owner', 'productSecret', async (i: unknown) => {
+      const { keyId } = assertProductKeyOwnerCall('productSecret', i);
+      return this.flags.productSecret(keyId);
     });
     if (isPortServed('patient-identity')) {
       // AH-C2 P12-13b (design section 4.4): a write command is registered ONLY on the serving owner. On Marketplace (SERVE false) PortRegistry never holds it.
