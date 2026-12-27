@@ -170,6 +170,18 @@ describe('SharedPortHandlers owner side: the lookup is FlagsService.productSecre
     expect(flags.productSecret).toHaveBeenNthCalledWith(2, 'ff_synthetic_unknown');
   });
 
+  it('projects the owner answer to exactly { product, secret }: extra registration fields never leave the owner', async () => {
+    const flags = { productSecret: jest.fn(async (): Promise<Record<string, unknown> | null> => ({ product: 'kiorly', secret: SECRET, active: true, id: 'reg_synthetic_1', keyId: KEY, secretEnc: 'synthetic-cipher', webhookUrl: 'https://example.invalid/hook' })) };
+    const registry = registryWith(flags);
+    const out = await callOwner(registry, { keyId: KEY });
+    expect(out).toEqual({ product: 'kiorly', secret: SECRET });
+    expect(Object.keys(out as object).sort()).toEqual(['product', 'secret']);
+    expect(JSON.stringify(out)).not.toContain('secretEnc');
+    expect(JSON.stringify(out)).not.toContain('synthetic-cipher');
+    flags.productSecret.mockResolvedValueOnce(null);
+    await expect(callOwner(registry, { keyId: 'ff_synthetic_unknown' })).resolves.toBeNull();
+  });
+
   it('validates again on the owner: malformed or widened input is a typed 400 before FlagsService.productSecret is called', async () => {
     const flags = { productSecret: jest.fn(async () => null) };
     const registry = registryWith(flags);

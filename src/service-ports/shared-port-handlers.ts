@@ -101,7 +101,9 @@ export class SharedPortHandlers implements OnModuleInit {
     // inactive key is null; malformed input is a typed 400 before any lookup. Never returned on the business composition unless the serve flag is explicitly on.
     this.registry.register('product-key-owner', 'productSecret', async (i: unknown) => {
       const { keyId } = assertProductKeyOwnerCall('productSecret', i);
-      return this.flags.productSecret(keyId);
+      const r = await this.flags.productSecret(keyId);
+      // Owner-side projection (review finding): only the two contract fields ever leave the owner, even if FlagsService.productSecret grows another field later.
+      return r ? { product: r.product, secret: r.secret } : null;
     });
     if (isPortServed('patient-identity')) {
       // AH-C2 P12-13b (design section 4.4): a write command is registered ONLY on the serving owner. On Marketplace (SERVE false) PortRegistry never holds it.
