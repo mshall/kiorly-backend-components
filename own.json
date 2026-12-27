@@ -251,7 +251,9 @@
   "service-ports/wa-conversation-remote.unit.spec.ts",
   "audit-outbox/audit-delivery.testutil.ts",
   "audit-outbox/audit-delivery-topology.outbox-db.spec.ts",
-  "outbox/data-split/cross-db-subscription-only.unit.spec.ts"
+  "outbox/data-split/cross-db-subscription-only.unit.spec.ts",
+  "service-ports/notify-route.ts",
+  "service-ports/notify-route.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",
