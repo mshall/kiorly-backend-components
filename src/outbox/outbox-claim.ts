@@ -157,6 +157,8 @@ export interface ClaimBatchOptions {
   ids?: string[];
   /** Claim only rows of these types (W478 handled scope). Absent = every type (the pre-W478 behaviour, and the xdb pass). An empty array claims nothing. */
   types?: readonly string[];
+  /** Never claim rows of these types (B4 gate 1: a relay with no subscription for a subscription-only type leaves the row PENDING for its owner). Absent or empty = no exclusion. */
+  excludeTypes?: readonly string[];
   /** Per-target fairness (phase 1: cap each target at ceil(limit / activeTargets)); default true. */
   fair?: boolean;
 }
@@ -184,10 +186,11 @@ export async function claimBatch(client: Pick<OutboxClaimClient, '$queryRawUnsaf
   let typesClause = '';
   if (opts.types) typesClause = ` AND type = ANY(${p([...opts.types])}::text[])`;
 
+  const excludeClause = opts.excludeTypes && opts.excludeTypes.length ? ` AND NOT (type = ANY(${p([...opts.excludeTypes])}::text[]))` : '';
   const where = `status IN ('PENDING','FAILED')
       AND "nextAttemptAt" <= now() + interval '50 milliseconds'
       AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" < now())
-      AND attempts < ${capOf('type')}${targetClause}${idsClause}${typesClause}`;
+      AND attempts < ${capOf('type')}${targetClause}${idsClause}${typesClause}${excludeClause}`;
   const setClause = `SET "claimedBy" = ${ownerP}, "claimToken" = ${tokenP}, "leaseExpiresAt" = now() + (${leaseP} * interval '1 millisecond'), attempts = o.attempts + 1`;
   const fair = (opts.fair ?? true) && !(opts.ids && opts.ids.length);
   const sql = fair
@@ -231,11 +234,11 @@ export async function claimBatch(client: Pick<OutboxClaimClient, '$queryRawUnsaf
  * Rows already at the attempt cap whose lease is gone (expired, or never leased after a crash at the cap) become DEAD. Without this a poison row that
  * kills the process on every claim would be picked again forever; attempts already rose at each claim.
  */
-export async function expireExhaustedOutboxLeases(client: Pick<OutboxClaimClient, '$queryRawUnsafe'>, caps: OutboxAttemptCaps | number, target: OutboxTargetFilter = 'all', types?: readonly string[]): Promise<Array<{ id: string; type: string; attempts: number }>> {
+export async function expireExhaustedOutboxLeases(client: Pick<OutboxClaimClient, '$queryRawUnsafe'>, caps: OutboxAttemptCaps | number, target: OutboxTargetFilter = 'all', types?: readonly string[], excludeTypes?: readonly string[]): Promise<Array<{ id: string; type: string; attempts: number }>> {
   const params: unknown[] = [];
   const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
   const capOf = attemptCapSql(typeof caps === 'number' ? { fallback: caps, byType: {} } : caps, p);
-  const typesClause = types ? ` AND type = ANY(${p([...types])}::text[])` : '';
+  const typesClause = (types ? ` AND type = ANY(${p([...types])}::text[])` : '') + (excludeTypes && excludeTypes.length ? ` AND NOT (type = ANY(${p([...excludeTypes])}::text[]))` : '');
   const targetClause = (target === 'exclude-xdb' ? ` AND target NOT LIKE 'DB:%'` : target === 'only-xdb' ? ` AND target LIKE 'DB:%'` : '') + typesClause;
   const rows = await client.$queryRawUnsafe<Array<{ id: string; type: string; attempts: number }>>(
     `UPDATE "OutboxEvent"
