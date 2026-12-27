@@ -16,7 +16,10 @@ export const COLLECTION_GATE_UNBOUND = 'COLLECTION_GATE_UNBOUND';
  * Run-time fail-closed guard mirroring `payoutGateRefusal` (common/counsel-source-binding.ts): in real payment mode, with NEITHER a
  * `CollectionGatePort` NOR a legacy policy gate bound, an absent gate must never mean "nothing is blocked". Mock mode never refuses.
  */
-export function collectionGateRefusal(i: { real: boolean; gateBound: boolean }): string | null {
-  if (!i.real || i.gateBound) return null;
-  return 'COLLECTION_GATE_PORT is not bound: refusing to run commission collection in real payment mode (an absent gate would mean nothing is blocked)';
+export function collectionGateRefusal(i: { real: boolean; collectionGate?: CollectionGatePort | null; policy?: { gate?: unknown } | null }): string | null {
+  if (!i.real) return null;
+  const portOk = typeof i.collectionGate?.modeDecision === 'function';
+  const policyOk = typeof i.policy?.gate === 'function';
+  if (portOk || policyOk) return null;
+  return 'COLLECTION_GATE_PORT is not bound (no modeDecision function and no policy.gate function): refusing to run commission collection in real payment mode (an absent gate would mean nothing is blocked)';
 }

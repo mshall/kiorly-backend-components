@@ -12,7 +12,10 @@ import { commissionCoreProviders, COMMISSION_CORE_EXPORTS } from './commissions-
 /**
  * Owner-composition entry module for the commission runtime (P12-16 PR-4): mounts runtime controllers and both narrow counsel gate ports
  * over one `OwnerCounselGateService` (`COUNSEL_RECORD_SOURCE` non-optional), and NEVER mounts `CommissionPolicyController` (governance write
- * routes `/admin/commissions/policy` stay on Marketplace). Alternative to `CommissionsModule` — never import both in one process.
+ * routes `/admin/commissions/policy` stay on Marketplace). Mutually exclusive entry module: never co-mount with `CommissionsModule` or `CommissionPolicyGovernanceModule`
+ * (each entry module has its own core provider spread so the local `COLLECTION_GATE_PORT` reaches `CommissionCollectionService`).
+ * Host requirements: `COUNSEL_RECORD_SOURCE` must be exported by a `@Global()` host module (or a module imported here) — a provider placed only in the root
+ * application module's own `providers` is NOT visible inside this module's injector. `PrismaService` likewise comes from global `PrismaModule`; `OutboxModule` is imported.
  */
 @Module({
   imports: [OutboxModule],

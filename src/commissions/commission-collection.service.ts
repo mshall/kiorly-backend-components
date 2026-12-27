@@ -58,7 +58,7 @@ export class CommissionCollectionService implements OnModuleInit, CommissionNett
 
   async runForOrg(orgRef: string, now = new Date(), actor = 'system'): Promise<RunOutcome> {
     // P12-16 PR-4 Slice A: real mode with neither a collection gate port nor a legacy policy gate refuses BEFORE any DB read/write (never fail-open).
-    const gateRefusal = collectionGateRefusal({ real: this.isReal(), gateBound: !!(this.collectionGate || this.policy) });
+    const gateRefusal = collectionGateRefusal({ real: this.isReal(), collectionGate: this.collectionGate, policy: this.policy });
     if (gateRefusal) throw unavailable(COLLECTION_GATE_UNBOUND, gateRefusal);
     const sample = await this.prisma.commissionClaim.findFirst({ where: { orgRef }, select: { market: true, currency: true } });
     if (!sample) return { orgRef, status: 'NO_CLAIMS' };
@@ -82,8 +82,10 @@ export class CommissionCollectionService implements OnModuleInit, CommissionNett
     const saved = provider ? await this.prisma.commissionSavedMethod.findFirst({ where: { orgRef, provider, status: 'ACTIVE' } }) : null;
     const start = startingMode(settings, { provider, hasSavedMethod: !!saved, payableMinor: 0, savedMethodAllowed: eff.rate?.savedMethodChargeAllowed ?? null });
     // COM-3 counsel gate: in REAL mode the mode the run would start with must be approved by counsel for this market (mock always passes). Blocked = no run, claims stay uncollected, nothing is lost, care is never touched.
-    if (this.collectionGate || this.policy) {
-      const g = this.collectionGate ? await this.collectionGate.modeDecision(sample.market, start.mode) : await this.policy!.gate(sample.market, 'COLLECTION_MODE', start.mode);
+    const hasPort = typeof this.collectionGate?.modeDecision === 'function';
+    const hasPolicy = typeof this.policy?.gate === 'function';
+    if (hasPort || hasPolicy) {
+      const g = hasPort ? await this.collectionGate!.modeDecision(sample.market, start.mode) : await this.policy!.gate(sample.market, 'COLLECTION_MODE', start.mode);
       if (!g.allowed) { await this.noteBlocked(orgRef, due.periodKey, g.reason, start.mode); return { orgRef, status: 'COUNSEL_BLOCKED', periodKey: due.periodKey, claimsMinor: total, detail: `${g.reason}: ${start.mode} is not approved for real mode in ${sample.market}` }; }
     }
     let runId: string;

@@ -1,4 +1,4 @@
-import { Module, type Provider } from '@nestjs/common';
+import { type Provider } from '@nestjs/common';
 import { COMMISSION_NETTING_PORT } from '../common/commission-netting-port';
 import { CommissionClaimsService } from './commission-claims.service';
 import { COMMISSION_COLLECTOR, MockCommissionCollector, RealCommissionCollector, collectorForMode } from './commission-collector';
@@ -13,10 +13,16 @@ import { MarketplaceCommissionService } from './marketplace-commission.service';
 import { CommissionWebhookRoutes } from './commission-webhook.routes';
 
 /**
- * Single source for the shared commission domain provider definitions (P12-16 PR-4 split).
- * Excludes the PAYOUT_ROUTE_GATE_PORT and COUNSEL_GATE_PORT bindings (bound by each entry module) and COUNSEL_RECORD_SOURCE.
- * Entry modules spread `commissionCoreProviders()` in their own `providers` array so optional token injection into
- * `CommissionCollectionService` resolves within one module injector; entry modules are never mounted together in one process.
+ * Shared commission domain provider factory (P12-16 PR-4 Slice A). Deliberately a FACTORY spread into each entry module's own
+ * `providers` array, NOT a standalone `@Module` imported by entry modules:
+ *  - Nest resolves a provider's optional constructor dependencies (including `CommissionCollectionService`'s tail `@Optional() @Inject(COLLECTION_GATE_PORT)`)
+ *    inside the module injector that DECLARES the provider. If collection lived in a shared core module, a `COLLECTION_GATE_PORT` bound inside
+ *    `CommissionsOwnerRuntimeModule` (or by a consumer of a standalone core module) would NOT reach `CommissionCollectionService.collectionGate`,
+ *    silently falling back to legacy `policy.gate`.
+ *  - Cost of this choice: each entry module creates its OWN provider instances. Entry modules (`CommissionsModule`, `CommissionPolicyGovernanceModule`,
+ *    `CommissionsOwnerRuntimeModule`) are therefore STRICTLY MUTUALLY EXCLUSIVE: mount at most ONE of them in a process (never co-mount them).
+ *    A standalone `CommissionsCoreModule` class is intentionally not exported so consumers cannot mount it expecting an importer-supplied port to reach collection.
+ * Excludes the PAYOUT_ROUTE_GATE_PORT, COUNSEL_GATE_PORT and COLLECTION_GATE_PORT bindings (bound per entry module) and COUNSEL_RECORD_SOURCE.
  */
 export function commissionCoreProviders(): Provider[] {
   return [
@@ -30,7 +36,3 @@ export function commissionCoreProviders(): Provider[] {
 export const COMMISSION_CORE_EXPORTS = [
   CommissionClaimsService, CommissionConfigService, CommissionPolicyService, CommissionRateService, CommissionQueryService, CommissionCollectionService, COMMISSION_NETTING_PORT, CommissionPartnerStatementService, MarketplaceCommissionService,
 ];
-
-/** Standalone core module for consumers that want only the core providers and compose their own controllers/ports (never import together with an entry module). */
-@Module({ controllers: [], providers: commissionCoreProviders(), exports: COMMISSION_CORE_EXPORTS })
-export class CommissionsCoreModule {}

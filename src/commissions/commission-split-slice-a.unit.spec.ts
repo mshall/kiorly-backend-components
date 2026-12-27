@@ -1,8 +1,13 @@
+import { Global, Module } from '@nestjs/common';
 import { MODULE_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
 import { PrismaService } from '../prisma/prisma.service';
 import { PAYOUT_ROUTE_GATE_PORT } from '../common/payout-route-gate-port';
 import { COUNSEL_RECORD_SOURCE } from '../common/counsel-source-binding';
+import { COUNSEL_GATE_PORT } from '../common/counsel-gate-port';
+import { VERSIONED_CONFIG } from '../common/ports/versioned-config.port';
+import { ZoneReads } from '../prisma/zone-reads';
+import { OutboxService } from '../outbox/outbox-public';
 import { CommissionPolicyService } from './commission-policy.service';
 import { CommissionCollectionService } from './commission-collection.service';
 import { CommissionPolicyController } from './commission-policy.controller';
@@ -43,9 +48,14 @@ describe('Slice A: COLLECTION_GATE_PORT and collectionGateRefusal', () => {
     expect(P.COLLECTION_GATE_PORT).not.toBe(PAYOUT_ROUTE_GATE_PORT);
     expect(typeof P.collectionGateRefusal).toBe('function');
     expect(P.COLLECTION_GATE_UNBOUND).toBe('COLLECTION_GATE_UNBOUND');
-    expect(P.collectionGateRefusal({ real: true, gateBound: false })).toEqual(expect.stringMatching(/not bound/));
-    expect(P.collectionGateRefusal({ real: true, gateBound: true })).toBeNull();
-    expect(P.collectionGateRefusal({ real: false, gateBound: false })).toBeNull();
+    const okPort = { modeDecision: async () => ({ allowed: true }) };
+    const okPolicy = { gate: async () => ({ allowed: true }) };
+    expect(P.collectionGateRefusal({ real: true })).toEqual(expect.stringMatching(/not bound/));
+    expect(P.collectionGateRefusal({ real: true, collectionGate: {} as any, policy: {} as any })).toEqual(expect.stringMatching(/not bound/));
+    expect(P.collectionGateRefusal({ real: true, collectionGate: { modeDecision: 'not-a-fn' } as any })).toEqual(expect.stringMatching(/not bound/));
+    expect(P.collectionGateRefusal({ real: true, collectionGate: okPort })).toBeNull();
+    expect(P.collectionGateRefusal({ real: true, policy: okPolicy })).toBeNull();
+    expect(P.collectionGateRefusal({ real: false, collectionGate: {} as any, policy: {} as any })).toBeNull();
   });
 
   it('OwnerCounselGateService has non-optional COUNSEL_RECORD_SOURCE DI (fails to compile without source token)', async () => {
@@ -108,6 +118,59 @@ describe('Slice A: COLLECTION_GATE_PORT and collectionGateRefusal', () => {
       expect(await g.payoutRouteBlock('org_1', 'paymob')).toBeNull();
     }
   });
+
+  it('C2 parity: lowercase stored org market is normalized BEFORE the read thunk and gate decision on both services (source and legacy ZoneReads paths)', async () => {
+    const Gate = PSVC();
+    const prisma = { commissionOrgProvider: { findUnique: jest.fn(async () => ({ market: 'eg' })) }, commissionClaim: { findFirst: jest.fn(async () => null) } };
+    const source = { sourceKind: 'REPLICA', read: jest.fn(async (_kind: string, _market: string, _at: Date) => ({ state: 'OK' as const, row: { payload: counselPayload(true), version: 1, effectiveFrom: NOW } })) };
+    const legacy = new CommissionPolicyService(prisma as any, {} as any, {} as any, source as any);
+    legacy.isReal = () => true;
+    const g = new (Gate as any)(source, prisma) as any;
+    g.isReal = () => true;
+    expect(await legacy.payoutRouteBlock('org_1', 'paymob')).toBeNull();
+    expect(await g.payoutRouteBlock('org_1', 'paymob')).toBeNull();
+    expect(source.read).toHaveBeenCalledTimes(2);
+    for (const call of source.read.mock.calls) expect(call[1]).toBe('EG'); // never raw 'eg'
+
+    // Legacy Marketplace default path without a bound source reads GrowthConfigVersion with the normalized scopeId too:
+    source.read.mockClear();
+    const zrFind = jest.fn(async (_args: any) => null);
+    const zr = { of: jest.fn(() => ({ findFirst: zrFind })) };
+    const legacyNoSource = new CommissionPolicyService(prisma as any, { activateDue: jest.fn(async () => undefined) } as any, zr as any);
+    legacyNoSource.isReal = () => true;
+    expect(await legacyNoSource.payoutRouteBlock('org_1', 'paymob')).toBe('COUNSEL_NOT_REVIEWED');
+    expect(zrFind).toHaveBeenCalledTimes(1);
+    expect(zrFind.mock.calls[0]?.[0]?.where?.scopeId).toBe('EG');
+  });
+
+  it('C2 parity: padded or invalid stored market throws INVALID_MARKET (400) before any source read on BOTH services (old gate() invariant)', async () => {
+    const Gate = PSVC();
+    for (const badMarket of [' eg ', 'EGY', '1G']) {
+      const prisma = { commissionOrgProvider: { findUnique: jest.fn(async () => ({ market: badMarket })) }, commissionClaim: { findFirst: jest.fn(async () => null) } };
+      const source = { sourceKind: 'REPLICA', read: jest.fn(async () => ({ state: 'OK' as const, row: { payload: counselPayload(true), version: 1, effectiveFrom: NOW } })) };
+      const legacy = new CommissionPolicyService(prisma as any, {} as any, {} as any, source as any);
+      legacy.isReal = () => true;
+      const g = new (Gate as any)(source, prisma) as any;
+      g.isReal = () => true;
+      await expect(legacy.payoutRouteBlock('org_1', 'paymob')).rejects.toMatchObject({ status: 400, code: 'INVALID_MARKET' });
+      await expect(g.payoutRouteBlock('org_1', 'paymob')).rejects.toMatchObject({ status: 400, code: 'INVALID_MARKET' });
+      expect(source.read).not.toHaveBeenCalled();
+    }
+  });
+
+  it('N1 parity: a counsel source that rejects (contract violation) yields closed COUNSEL_STATE_UNAVAILABLE on owner and legacy paths instead of throwing', async () => {
+    const Gate = PSVC();
+    const source = { sourceKind: 'REPLICA', read: jest.fn(async () => { throw new Error('fixture source boom'); }) };
+    const legacy = new CommissionPolicyService(prismaStub() as any, {} as any, {} as any, source as any);
+    legacy.isReal = () => true;
+    const g = new (Gate as any)(source, prismaStub()) as any;
+    g.isReal = () => true;
+    expect(await g.modeDecision('eg', 'NET_FROM_PAYOUT')).toEqual(await legacy.gate('eg', 'COLLECTION_MODE', 'NET_FROM_PAYOUT'));
+    expect((await g.modeDecision('EG', 'NET_FROM_PAYOUT')).allowed).toBe(false);
+    expect((await g.modeDecision('EG', 'NET_FROM_PAYOUT')).reason).toBe('COUNSEL_STATE_UNAVAILABLE');
+    expect(await g.payoutRouteBlock('org_1', 'paymob')).toBe(await legacy.payoutRouteBlock('org_1', 'paymob'));
+    expect(await g.payoutRouteBlock('org_1', 'paymob')).toBe('COUNSEL_STATE_UNAVAILABLE');
+  });
 });
 
 describe('Slice A: CommissionCollectionService fail-closed guard and port preference', () => {
@@ -130,6 +193,18 @@ describe('Slice A: CommissionCollectionService fail-closed guard and port prefer
     const { svc, prisma } = mkCollection(undefined, undefined);
     await expect(svc.runForOrg('org_1', NOW)).rejects.toMatchObject({ status: 503, code: P.COLLECTION_GATE_UNBOUND });
     expect(prisma.commissionClaim.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('N2: malformed truthy gate bindings ({}) refuse 503 COLLECTION_GATE_UNBOUND before ANY DB read, and never TypeError after policy', async () => {
+    const { svc, prisma } = mkCollection({} as any, {} as any);
+    await expect(svc.runForOrg('org_1', NOW)).rejects.toMatchObject({ status: 503, code: P.COLLECTION_GATE_UNBOUND });
+    expect(prisma.commissionClaim.findFirst).not.toHaveBeenCalled();
+
+    const policy = { gate: jest.fn(async () => ({ allowed: false, reason: 'POLICY_VALID_BLOCK' })) };
+    const mixed = mkCollection({} as any, policy); // malformed port + valid policy must use policy.gate, never call missing modeDecision
+    const r = await mixed.svc.runForOrg('org_1', NOW);
+    expect(policy.gate).toHaveBeenCalledTimes(1);
+    expect(r.status).toBe('COUNSEL_BLOCKED');
   });
 
   it('when collectionGate is bound it is preferred over legacy policy and blocks the run on refusal', async () => {
@@ -221,8 +296,171 @@ describe('Slice A: module decomposition metadata and boundaries', () => {
     const G = GMOD();
     expect(G).toBeDefined();
     expect(ctrls(G)).toEqual([CommissionPolicyController]);
-    for (const name of ['COLLECTION_GATE_PORT', 'COLLECTION_GATE_UNBOUND', 'collectionGateRefusal', 'OwnerCounselGateService', 'CommissionsOwnerRuntimeModule', 'CommissionPolicyGovernanceModule', 'CommissionsCoreModule']) {
+    expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, G) ?? []).toEqual([]);
+    for (const name of ['COLLECTION_GATE_PORT', 'COLLECTION_GATE_UNBOUND', 'collectionGateRefusal', 'OwnerCounselGateService', 'CommissionsOwnerRuntimeModule', 'CommissionPolicyGovernanceModule', 'commissionCoreProviders']) {
       expect(P[name]).toBeDefined();
     }
+    // Standalone CommissionsCoreModule is intentionally NOT exported: it could not receive an importer-supplied port (C1 trap).
+    expect(P.CommissionsCoreModule).toBeUndefined();
+  });
+
+  it('entry modules are mutually exclusive: single-entry graphs resolve one entry, co-mounted CommissionsModule + Governance duplicate the policy service and controller', async () => {
+    const ENTRY = [pub.CommissionsModule, GMOD(), CMOD()];
+    const isMod = (x: any) => typeof x === 'function' && (Reflect.hasMetadata(MODULE_METADATA.IMPORTS, x) || Reflect.hasMetadata(MODULE_METADATA.PROVIDERS, x) || Reflect.hasMetadata(MODULE_METADATA.CONTROLLERS, x));
+    const entriesIn = (root: any): any[] => {
+      const seen = new Set<any>();
+      const out: any[] = [];
+      const visit = (m: any) => {
+        if (!isMod(m) || seen.has(m)) return;
+        seen.add(m);
+        if (ENTRY.includes(m)) out.push(m);
+        for (const imp of Reflect.getMetadata(MODULE_METADATA.IMPORTS, m) ?? []) if (imp && !imp.provide) visit(imp);
+      };
+      visit(root);
+      return out;
+    };
+    const makeRoot = (imports: any[]) => { class SingleRoot {} Module({ imports })(SingleRoot); return SingleRoot; };
+    const roots = ENTRY.map((E) => makeRoot([E]));
+    for (let i = 0; i < ENTRY.length; i++) expect(entriesIn(roots[i])).toEqual([ENTRY[i]]);
+    for (let i = 0; i < ENTRY.length; i++) {
+      for (let j = i + 1; j < ENTRY.length; j++) {
+        const dual = makeRoot([ENTRY[i], ENTRY[j]]);
+        expect(entriesIn(dual).sort()).toHaveLength(2);
+      }
+    }
+
+    const { hostModule } = buildHostModule([pub.CommissionsModule, GMOD()], [COUNSEL_RECORD_SOURCE]);
+    const dualMod = await Test.createTestingModule({ imports: [pub.CommissionsModule, GMOD(), hostModule] })
+      .overrideProvider(OutboxService).useValue({ register: jest.fn() })
+      .compile();
+    const modulesMap = (dualMod as any).container.getModules() as Map<any, any>;
+    const instIn = (token: any) => [...modulesMap.values()].find((m) => m.metatype === token)?.providers.get(CommissionPolicyService)?.instance;
+    expect(instIn(pub.CommissionsModule)).toBeDefined();
+    expect(instIn(GMOD())).toBeDefined();
+    expect(instIn(pub.CommissionsModule)).not.toBe(instIn(GMOD())); // why co-mounting is forbidden (split policy instances)
+    await dualMod.close();
+  });
+});
+
+/** Builds a @Global() host stub module supplying every external constructor/factory token of `entryModules` except `exclude`. */
+function buildHostModule(entryModules: any[], excludeIn: any[] = [], sourceValue?: any) {
+  // Never auto-stub port tokens: a port left unbound by an entry module must stay unbound (undefined collectionGate in CommissionsModule).
+  const exclude = [...excludeIn, P.COLLECTION_GATE_PORT, COUNSEL_GATE_PORT, PAYOUT_ROUTE_GATE_PORT];
+  const isMod = (x: any) => typeof x === 'function' && !!Reflect.getMetadata(MODULE_METADATA.PROVIDERS, x);
+  const owned = new Set<any>();
+  const visit = (m: any) => {
+    if (!isMod(m) || owned.has(m)) return;
+    owned.add(m);
+    for (const p of Reflect.getMetadata(MODULE_METADATA.PROVIDERS, m) ?? []) owned.add(typeof p === 'object' && p !== null ? p.provide : p);
+    for (const imp of Reflect.getMetadata(MODULE_METADATA.IMPORTS, m) ?? []) if (imp && !imp.provide) visit(imp);
+    for (const c of Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, m) ?? []) owned.add(c);
+  };
+  entryModules.forEach(visit);
+  for (const p of Reflect.getMetadata(MODULE_METADATA.PROVIDERS, (class {})) ?? []) owned.add(p);
+
+  const tokens = new Map<any, any>();
+  const addTok = (t: any) => {
+    if (!t || t === Object || t === String || owned.has(t) || exclude.includes(t)) return;
+    if (t === PrismaService || t === OutboxService || t === COUNSEL_RECORD_SOURCE) return;
+    if (!tokens.has(t)) {
+      if (t === VERSIONED_CONFIG) tokens.set(t, { activateDue: jest.fn(async () => undefined) });
+      else if (t === ZoneReads || t?.name === 'ZoneReads') tokens.set(t, { of: () => ({ findFirst: async () => null, findMany: async () => [] }) });
+      else if (t?.name === 'PspConfigService') tokens.set(t, { pspConfig: async () => ({ mode: 'mock' }), get: () => ({ mode: 'mock' }) });
+      else tokens.set(t, new Proxy({}, { get: (_o, k) => (k === 'then' ? undefined : jest.fn(async () => null)) }));
+    }
+  };
+  const scanCls = (cls: any) => {
+    if (typeof cls !== 'function') return;
+    const types = Reflect.getMetadata('design:paramtypes', cls) ?? [];
+    const selfP = Reflect.getMetadata('self:paramtypes', cls) ?? [];
+    const byIdx = new Map<number, any>();
+    for (const sp of selfP) if (sp && typeof sp.index === 'number') byIdx.set(sp.index, sp.param);
+    types.forEach((t: any, i: number) => addTok(byIdx.get(i) ?? t));
+  };
+  const scanMod = (m: any) => {
+    if (!isMod(m)) return;
+    for (const p of Reflect.getMetadata(MODULE_METADATA.PROVIDERS, m) ?? []) {
+      if (typeof p === 'function') scanCls(p);
+      else if (p && Array.isArray(p.inject)) for (const t of p.inject) addTok(typeof t === 'object' && t !== null && 'token' in t ? t.token : t);
+    }
+    for (const c of Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, m) ?? []) scanCls(c);
+    for (const imp of Reflect.getMetadata(MODULE_METADATA.IMPORTS, m) ?? []) if (imp && !imp.provide) scanMod(imp);
+  };
+  entryModules.forEach(scanMod);
+  const allProviders: any[] = [...tokens.entries()].map(([provide, useValue]) => ({ provide, useValue }));
+  allProviders.push({ provide: PrismaService, useValue: prismaStub() });
+  if (!exclude.includes(COUNSEL_RECORD_SOURCE)) {
+    allProviders.push({ provide: COUNSEL_RECORD_SOURCE, useValue: sourceValue ?? { sourceKind: 'REPLICA', read: jest.fn(async () => ({ state: 'OK', row: null })) } });
+  }
+  const exportTokens = allProviders.map((p) => p.provide);
+  class HostStubModule {}
+  Module({ providers: allProviders, exports: exportTokens })(HostStubModule);
+  Global()(HostStubModule);
+  return { hostModule: HostStubModule, allProviders };
+}
+
+describe('Slice A: real Nest Test.createTestingModule DI composition (coordinator C1 required tests)', () => {
+  const savedJobs = process.env.JOBS_ENABLED;
+  beforeEach(() => { process.env.JOBS_ENABLED = 'false'; });
+  afterAll(() => { if (savedJobs === undefined) delete process.env.JOBS_ENABLED; else process.env.JOBS_ENABLED = savedJobs; });
+
+  it('CommissionsOwnerRuntimeModule compiles in real Nest with a global COUNSEL_RECORD_SOURCE: ONE OwnerCounselGateService serves both ports and collection service', async () => {
+    const prisma = prismaStub();
+    const source = { sourceKind: 'REPLICA', read: jest.fn(async () => ({ state: 'OK' as const, row: { payload: counselPayload(true), version: 1, effectiveFrom: NOW } })) };
+    const { hostModule } = buildHostModule([CMOD()], [], source);
+    const mod = await Test.createTestingModule({ imports: [CMOD(), hostModule] })
+      .overrideProvider(OutboxService).useValue({ register: jest.fn() })
+      .compile();
+    try {
+      const gateInst = mod.get(PSVC());
+      expect(mod.get(P.COLLECTION_GATE_PORT)).toBe(gateInst);
+      expect((mod.get(CommissionCollectionService) as any).collectionGate).toBe(gateInst);
+      const spy = jest.spyOn(gateInst, 'payoutRouteBlock').mockResolvedValueOnce('BLOCK_FROM_SHARED_INSTANCE' as any);
+      expect(await mod.get(PAYOUT_ROUTE_GATE_PORT).blockedReason('org_1', 'paymob')).toBe('BLOCK_FROM_SHARED_INSTANCE');
+      expect(spy).toHaveBeenCalledWith('org_1', 'paymob');
+      spy.mockRestore();
+      expect(gateInst.modeDecision).toBeDefined();
+      expect(mod.get(CommissionOpsController)).toBeDefined();
+      expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, CMOD())).not.toContain(CommissionPolicyController);
+    } finally { await mod.close(); }
+  });
+
+  it('CommissionsOwnerRuntimeModule FAILS to compile naming COUNSEL_RECORD_SOURCE when no global/imported module supplies it', async () => {
+    const { hostModule } = buildHostModule([CMOD()], [COUNSEL_RECORD_SOURCE]);
+    await expect(Test.createTestingModule({ imports: [CMOD(), hostModule] })
+      .overrideProvider(OutboxService).useValue({ register: jest.fn() })
+      .compile()).rejects.toThrow(/COUNSEL_RECORD_SOURCE/);
+  });
+
+  it('CommissionsModule compiles in real Nest with its 5 controllers, legacy policy in collection service and undefined collectionGate', async () => {
+    const { hostModule } = buildHostModule([pub.CommissionsModule], [COUNSEL_RECORD_SOURCE]);
+    const mod = await Test.createTestingModule({ imports: [pub.CommissionsModule, hostModule] })
+      .overrideProvider(OutboxService).useValue({ register: jest.fn() })
+      .compile();
+    try {
+      for (const C of [CommissionOpsController, CommissionRatesController, CommissionPolicyController, CommissionPartnerStatementController, MarketplaceCommissionController]) {
+        expect(mod.get(C)).toBeDefined();
+      }
+      const policySvc = mod.get(CommissionPolicyService);
+      const colSvc = mod.get(CommissionCollectionService) as any;
+      expect(colSvc.policy).toBe(policySvc);
+      expect(colSvc.collectionGate).toBeUndefined();
+      expect(mod.get(COUNSEL_GATE_PORT)).toBe(policySvc);
+      const spy = jest.spyOn(policySvc, 'payoutRouteBlock').mockResolvedValueOnce(null);
+      expect(await mod.get(PAYOUT_ROUTE_GATE_PORT).blockedReason('org_1', 'paymob')).toBeNull();
+      expect(spy).toHaveBeenCalledWith('org_1', 'paymob');
+      spy.mockRestore();
+    } finally { await mod.close(); }
+  });
+
+  it('CommissionPolicyGovernanceModule compiles in real Nest with only CommissionPolicyController and exports []', async () => {
+    const { hostModule } = buildHostModule([GMOD()], [COUNSEL_RECORD_SOURCE]);
+    const mod = await Test.createTestingModule({ imports: [GMOD(), hostModule] })
+      .overrideProvider(OutboxService).useValue({ register: jest.fn() })
+      .compile();
+    try {
+      expect(mod.get(CommissionPolicyController)).toBeDefined();
+      expect(mod.get(CommissionPolicyService)).toBeDefined();
+    } finally { await mod.close(); }
   });
 });

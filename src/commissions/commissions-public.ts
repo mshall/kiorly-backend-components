@@ -1,5 +1,5 @@
 export { CommissionsModule } from './commissions.module';
-export { CommissionsCoreModule, commissionCoreProviders } from './commissions-core.module';
+export { commissionCoreProviders } from './commissions-core.module';
 export { CommissionPolicyGovernanceModule } from './commission-policy-governance.module';
 export { CommissionsOwnerRuntimeModule } from './commissions-owner-runtime.module';
 export { OwnerCounselGateService } from './owner-counsel-gate.service';

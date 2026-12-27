@@ -28,8 +28,10 @@ export async function marketOfOrgWithPrisma(prisma: Pick<PrismaService, 'commiss
 }
 
 /** Shared payout-route block decision given the market and read thunk. */
-export async function payoutRouteBlockVia(market: string, psp: string, read: () => Promise<CounselRead>): Promise<string | null> {
-  const d = await counselGateFromRead('PAYOUT_ROUTE', psp.toUpperCase().replace(/-/g, '_'), market, true, read);
+export async function payoutRouteBlockVia(market: string, psp: string, read: (market: string) => Promise<CounselRead>): Promise<string | null> {
+  // Normalize/validate ONCE before both the read thunk and the gate decision (parity with legacy gate(): INVALID_MARKET on padded/bad market, uppercase on lowercase).
+  const m = commissionMarketCode(market);
+  const d = await counselGateFromRead('PAYOUT_ROUTE', psp.toUpperCase().replace(/-/g, '_'), m, true, () => read(m));
   return d.allowed ? null : d.reason;
 }
 
@@ -90,8 +92,8 @@ export class CommissionPolicyService {
   /** Reason code when a deposit paid through `psp` may NOT be paid out in real mode for this organisation, else null. (The payout-run port.) */
   async payoutRouteBlock(orgRef: string, psp: string): Promise<string | null> {
     if (!this.isReal()) return null;
-    const m = await this.marketOfOrg(orgRef);
-    return payoutRouteBlockVia(m, psp, () => this.readInForce(COUNSEL_KIND, m, new Date()));
+    const m = commissionMarketCode(await this.marketOfOrg(orgRef));
+    return payoutRouteBlockVia(m, psp, (mc) => this.readInForce(COUNSEL_KIND, mc, new Date()));
   }
 
   /** The market of an organisation: its provider choice, else its newest claim, else the platform default market. */

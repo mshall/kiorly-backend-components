@@ -19,6 +19,7 @@ import { MarketplaceCommissionService } from './marketplace-commission.service';
 import { commissionCoreProviders } from './commissions-core.module';
 import { COMMISSION_NETTING_PORT } from '../common/commission-netting-port';
 
+// Mutual exclusion (Slice A): never co-mount with CommissionPolicyGovernanceModule or CommissionsOwnerRuntimeModule in one process (shared admin/commissions/policy route and per-module provider instances).
 @Global()
 @Module({
   imports: [OutboxModule],
