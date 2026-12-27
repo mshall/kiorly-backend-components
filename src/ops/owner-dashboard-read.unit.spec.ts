@@ -1,6 +1,6 @@
 /**
  * P12-31 item 5: RED tests FIRST for typed owner dashboard read op `dashboardRead` on the existing `owner-read-platform` port.
- * Design note (revision 2, addresses DeepSeek design review B1-B6): `design/p12-31-dashboard-owner-read-port.md`.
+ * Design note (revision 3: B1-B6 plus DeepSeek rev-2 F1-F4 red pins): `design/p12-31-dashboard-owner-read-port.md`.
  * Synthetic values only. Expected to FAIL on this draft PR (contract/client/handler not implemented yet); `tsc --noEmit` passes.
  * No production file is edited by this PR.
  */
@@ -81,6 +81,9 @@ describe('item 5 contract on existing owner-read-platform port (RED until built)
       { ...commQ, states: [123] },
       { ...commQ, createdAtAfter: 'not-a-date' },
       { ...commQ, createdAtAfter: undefined },
+      { ...commQ, createdAtAfter: new Date(NaN) },
+      { ...commQ, productEquals: 'kiorly' },
+      { kind: 'communicationFailedCount', productStartsWith: 'kiorly', createdAtAfter: d0 },
       { kind: 'unknownKind' },
       null,
     ]) expect(() => c.assertDashboardQuery(bad)).toThrow();
@@ -108,6 +111,10 @@ describe('item 5 contract on existing owner-read-platform port (RED until built)
       { kind: 'inboundCountByOrg', orgIds: ['o1'], states: ['PROCESSED'], _min: { createdAt: true } },
       { kind: 'inboundCountByOrg', orgIds: ['o'.repeat(129)], states: ['PROCESSED'] },
       { kind: 'inboundCountByOrg', orgIds: ['o1'], states: ['PROCESSED'], since: new Date(NaN) },
+      { kind: 'inboundCountByOrg', orgIds: ['o1'], states: ['x'.repeat(41)] },
+      { kind: 'inboundCountByOrg', orgIds: ['o1'], states: ['PROCESSED', 123] },
+      { kind: 'inboundCountByOrg', orgIds: ['o1'] },
+      { kind: 'inboundCountByOrg', orgIds: ['o1'], states: Array.from({ length: 11 }, (_, i) => `S${i}`) },
     ]) expect(() => c.assertDashboardQuery(bad)).toThrow();
   });
 
@@ -117,6 +124,11 @@ describe('item 5 contract on existing owner-read-platform port (RED until built)
     expect(c.buildDashboardPrismaArgs(first)).toEqual({ by: ['orgId'], where: { orgId: { in: ['o1'] }, state: 'PROCESSED' }, _min: { createdAt: true } });
     const latest = c.assertDashboardQuery({ kind: 'inboundLatestUpdatedAt' });
     expect(c.buildDashboardPrismaArgs(latest)).toEqual({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } });
+    for (const bad of [
+      { kind: 'inboundFirstAtByOrg', orgIds: ['o1'], extra: 1 },
+      { kind: 'inboundFirstAtByOrg', orgIds: ['o1'], where: { orgId: 'o1' } },
+      { kind: 'inboundLatestUpdatedAt', extra: 1 },
+    ]) expect(() => c.assertDashboardQuery(bad)).toThrow();
   });
 
   it('B1: fifth kind inboundFailedCount covers executive-dashboard inboundEventInbox.count by state', async () => {
@@ -130,6 +142,13 @@ describe('item 5 contract on existing owner-read-platform port (RED until built)
     const db = { communication: { count: jest.fn() }, inboundEventInbox: { count: jest.fn(async (_a?: unknown) => 0) } };
     await expect(c.runDashboardQueryOnPrisma(db, { kind: 'inboundFailedCount', states: ['FAILED', 'DEAD'] })).resolves.toBe(0);
     expect(db.inboundEventInbox.count).toHaveBeenCalledWith({ where: { state: { in: ['FAILED', 'DEAD'] } } });
+    expect(db.communication.count).not.toHaveBeenCalled();
+    for (const bad of [
+      { kind: 'inboundFailedCount', states: ['x'.repeat(41)] },
+      { kind: 'inboundFailedCount', states: [123] },
+      { kind: 'inboundFailedCount' },
+      { kind: 'inboundFailedCount', states: Array.from({ length: 11 }, (_, i) => `S${i}`) },
+    ]) expect(() => c.assertDashboardQuery(bad)).toThrow();
     const badDb = { communication: { count: jest.fn() }, inboundEventInbox: { count: jest.fn(async () => null) } };
     await expect(c.runDashboardQueryOnPrisma(badDb, { kind: 'inboundFailedCount', states: ['FAILED'] })).rejects.toMatchObject({ status: 503, code: 'DASHBOARD_READ_UNAVAILABLE' });
     const downDb = { communication: { count: jest.fn() }, inboundEventInbox: { count: jest.fn(async () => { throw new Error('db down'); }) } };
@@ -141,7 +160,7 @@ describe('item 5 contract on existing owner-read-platform port (RED until built)
     const db = {
       communication: { count: jest.fn() },
       inboundEventInbox: {
-        groupBy: jest.fn(async () => [{ orgId: 'o1', _count: { _all: 7, _sum: 99 }, payloadEnc: 'ciphertext' }]),
+        groupBy: jest.fn(async (args: { _count?: unknown }) => args && args._count ? [{ orgId: 'o1', _count: { _all: 7, _sum: 99 }, payloadEnc: 'ciphertext' }] : [{ orgId: 'o1', _min: { createdAt: d1, _avg: 1 }, payloadEnc: 'ciphertext' }]),
         findFirst: jest.fn(async () => ({ updatedAt: d1, payloadEnc: 'x' })),
       },
     };
@@ -152,6 +171,10 @@ describe('item 5 contract on existing owner-read-platform port (RED until built)
     const lr = await c.runDashboardQueryOnPrisma(db, { kind: 'inboundLatestUpdatedAt' }) as Q;
     expect(Object.keys(lr)).toEqual(['updatedAt']);
     expect(lr.updatedAt).toBeInstanceOf(Date);
+    const fr = await c.runDashboardQueryOnPrisma(db, { kind: 'inboundFirstAtByOrg', orgIds: ['o1'] }) as Array<Q>;
+    expect(fr).toEqual([{ orgId: 'o1', _min: { createdAt: d1 } }]);
+    expect(Object.keys(fr[0]!).sort()).toEqual(['_min', 'orgId']);
+    expect(Object.keys(fr[0]!._min as Q)).toEqual(['createdAt']);
   });
 
   it('result validator: valid 0/[]/null and null _min.createdAt pass; null count, non-Date times, missing _count fail 503', async () => {
@@ -163,8 +186,16 @@ describe('item 5 contract on existing owner-read-platform port (RED until built)
     for (const [kind, bad] of [
       ['communicationFailedCount', null], ['inboundFailedCount', -1], ['inboundFailedCount', 1.5], ['inboundFailedCount', '3'],
       ['inboundCountByOrg', [{ orgId: 'o1' }]],
+      ['inboundCountByOrg', [{ orgId: 123, _count: { _all: 1 } }]],
+      ['inboundCountByOrg', [{ orgId: 'o1', _count: { _all: -1 } }]],
+      ['inboundCountByOrg', [{ orgId: 'o1', _count: { _all: 1.5 } }]],
       ['inboundFirstAtByOrg', [{ orgId: 'o1', _min: { createdAt: '2026-12-28' } }]],
+      ['inboundFirstAtByOrg', [{ orgId: 'o1', _min: {} }]],
+      ['inboundFirstAtByOrg', [{ orgId: 'o1', _min: { createdAt: new Date(NaN) } }]],
+      ['inboundFirstAtByOrg', [{ orgId: 'o1', _min: null }]],
+      ['inboundFirstAtByOrg', [{ orgId: 'o1' }]],
       ['inboundLatestUpdatedAt', { updatedAt: null }], ['inboundLatestUpdatedAt', {}], ['inboundLatestUpdatedAt', { updatedAt: 'string' }],
+      ['inboundLatestUpdatedAt', { updatedAt: new Date(NaN) }], ['inboundLatestUpdatedAt', 'not-an-object'], ['inboundLatestUpdatedAt', 42], ['inboundLatestUpdatedAt', []],
     ] as Array<[string, unknown]>) {
       expect(() => c.assertDashboardResult(kind, bad)).toThrow();
     }
@@ -198,7 +229,42 @@ describe('item 5 contract on existing owner-read-platform port (RED until built)
     expect(JSON.stringify(wireOut)).toContain('"$t":"D"');
     const decoded = decodeWire(wireOut);
     expect(c_assertShape(decoded, d1)).toBe(true);
+    fakePrisma.communication.count.mockClear(); fakePrisma.inboundEventInbox.findFirst.mockClear();
     await expect(dash[0]!.fn({ kind: 'bogusKind' })).rejects.toMatchObject({ status: 400, code: DASHBOARD_READ_ERROR.BAD_INPUT });
+    expect(fakePrisma.communication.count).not.toHaveBeenCalled();
+    expect(fakePrisma.inboundEventInbox.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('B4 handler pins missing PrismaService -> 503 OWNER_BINDING_UNAVAILABLE and DB/malformed -> 503 DASHBOARD_READ_UNAVAILABLE PortError', async () => {
+    const prev = process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE;
+    process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE = 'true';
+    const build = (getImpl: () => unknown) => {
+      const registered: Array<{ port: string; op: string; fn: (i: unknown) => Promise<unknown> }> = [];
+      const fakeRegistry = { register: (port: string, op: string, fn: (i: unknown) => Promise<unknown>) => { registered.push({ port, op, fn }); } };
+      try {
+        const handlers = new OwnerPortHandlers(fakeRegistry as never, { get: getImpl } as never, undefined);
+        handlers.onModuleInit();
+      } finally {
+        if (prev === undefined) delete process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE; else process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE = prev;
+      }
+      const dash = registered.filter((r) => r.op === 'dashboardRead' && r.port === 'owner-read-platform');
+      expect(dash).toHaveLength(1);
+      return dash[0]!.fn;
+    };
+    try {
+      const fnUndef = build(() => undefined);
+      await expect(fnUndef({ kind: 'inboundLatestUpdatedAt' })).rejects.toMatchObject({ status: 503, code: 'OWNER_BINDING_UNAVAILABLE' });
+      const fnThrow = build(() => { throw new Error('UnknownDependenciesException'); });
+      await expect(fnThrow({ kind: 'inboundLatestUpdatedAt' })).rejects.toMatchObject({ status: 503, code: 'OWNER_BINDING_UNAVAILABLE' });
+      const dbErr = { communication: { count: jest.fn() }, inboundEventInbox: { findFirst: jest.fn(async () => { throw new Error('db down'); }) } };
+      const fnDbErr = build(() => dbErr);
+      await expect(fnDbErr({ kind: 'inboundLatestUpdatedAt' })).rejects.toMatchObject({ status: 503, code: 'DASHBOARD_READ_UNAVAILABLE' });
+      const dbBad = { communication: { count: jest.fn() }, inboundEventInbox: { findFirst: jest.fn(async () => ({ updatedAt: 'not-a-date' })) } };
+      const fnDbBad = build(() => dbBad);
+      await expect(fnDbBad({ kind: 'inboundLatestUpdatedAt' })).rejects.toMatchObject({ status: 503, code: 'DASHBOARD_READ_UNAVAILABLE' });
+    } finally {
+      if (prev === undefined) delete process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE; else process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE = prev;
+    }
   });
 });
 
@@ -225,8 +291,14 @@ describe('OwnerDashboardReads strict mode, validation boundary and remote fail-c
     const downDb = { communication: { count: jest.fn(async () => { throw new Error('local db fail'); }) }, inboundEventInbox: {} };
     const svcDown = new OwnerDashboardReads({ prisma: downDb, env: {} });
     await expect(svcDown.run({ ...commQ, productStartsWith: 'x' })).rejects.toMatchObject({ status: 503, code: 'DASHBOARD_READ_UNAVAILABLE' });
-    const badQ = new OwnerDashboardReads({ prisma, env: {} });
+    const badPrisma = localPrismaSpy();
+    const badRemote = jest.fn(async () => 1);
+    const badQ = new OwnerDashboardReads({ prisma: badPrisma, remote: { call: badRemote }, env: {} });
     await expect(badQ.run({ kind: 'bad' })).rejects.toMatchObject({ status: 400, code: 'DASHBOARD_READ_BAD_INPUT' });
+    expect(badPrisma.communication.count).not.toHaveBeenCalled();
+    expect(badPrisma.inboundEventInbox.count).not.toHaveBeenCalled();
+    expect(badPrisma.inboundEventInbox.findFirst).not.toHaveBeenCalled();
+    expect(badRemote).not.toHaveBeenCalled();
   });
 
   it('REMOTE on: validates query FIRST (400 with 0 remote calls on bad input), calls remote with normalized copied query, and returns projected result', async () => {
@@ -234,8 +306,24 @@ describe('OwnerDashboardReads strict mode, validation boundary and remote fail-c
     const prisma = localPrismaSpy();
     const call = jest.fn(async (_port: string, _op: string, _input: unknown) => ({ updatedAt: d1, payloadEnc: 'extra' }));
     const svc = new OwnerDashboardReads({ prisma, remote: { call }, env: remoteEnv });
-    await expect(svc.run({ ...commQ, extra: 1 })).rejects.toMatchObject({ status: 400 });
+    await expect(svc.run({ ...commQ, extra: 1 })).rejects.toMatchObject({ status: 400, code: 'DASHBOARD_READ_BAD_INPUT' });
     expect(call).not.toHaveBeenCalled();
+    expect(prisma.communication.count).not.toHaveBeenCalled();
+    expect(prisma.inboundEventInbox.findFirst).not.toHaveBeenCalled();
+    const dIn = new Date(d0.getTime());
+    const stIn = ['FAILED', 'EXPIRED'];
+    const qDate = { kind: 'communicationFailedCount', productStartsWith: 'kiorly', states: stIn, createdAtAfter: dIn };
+    const callComm = jest.fn(async (_port: string, _op: string, _input: unknown) => 12);
+    const svcComm = new OwnerDashboardReads({ prisma, remote: { call: callComm }, env: remoteEnv });
+    await expect(svcComm.run(qDate)).resolves.toBe(12);
+    const a3 = callComm.mock.calls[0]![2] as Q;
+    expect(a3).toEqual({ kind: 'communicationFailedCount', productStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: d0 });
+    expect(a3.createdAtAfter).toBeInstanceOf(Date);
+    expect(a3.createdAtAfter).not.toBe(dIn);
+    expect(a3.states).not.toBe(stIn);
+    stIn.push('SENT'); dIn.setTime(0);
+    expect((a3.states as string[]).length).toBe(2);
+    expect((a3.createdAtAfter as Date).getTime()).toBe(d0.getTime());
     const r = await svc.run({ kind: 'inboundLatestUpdatedAt' }) as Q;
     expect(call).toHaveBeenCalledTimes(1);
     expect(call.mock.calls[0]![0]).toBe('owner-read-platform');
@@ -298,5 +386,16 @@ describe('OwnerDashboardReads strict mode, validation boundary and remote fail-c
     expect(c.dashboardReadRemoteMode({ ...httpEnv })).toBe(isPortRemote('owner-read-platform', httpEnv));
     expect(c.dashboardReadRemoteMode({})).toBe(false);
     expect(c.dashboardReadRemoteMode({ SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE: ' TRUE ' })).toBe(true);
+  });
+
+  it('B3 client boundary: explicit false under KIORLY_PORT_TRANSPORT=http runs local and never calls remote', async () => {
+    const { OwnerDashboardReads } = await loadClient();
+    const prisma = localPrismaSpy();
+    const call = jest.fn(async () => 99);
+    const env = { SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE: 'false', KIORLY_PORT_TRANSPORT: 'http', KIORLY_SERVICE_ROLE: 'marketplace' };
+    const svc = new OwnerDashboardReads({ prisma, remote: { call }, env });
+    await expect(svc.run(commQ)).resolves.toBe(4);
+    expect(prisma.communication.count).toHaveBeenCalledTimes(1);
+    expect(call).not.toHaveBeenCalled();
   });
 });
