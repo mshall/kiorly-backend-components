@@ -7,7 +7,7 @@ import type { TokenVerifier } from '../auth/token-verifier';
 import type { AuthSessionService } from '../auth/auth-session.service';
 import { jitGrantCache } from '../ops/control-center-jit';
 import { LocalJitGrantReader } from './local-jit-grant-reader';
-import type { JitGrantReader, JitReaderGrant } from '../common/ports/jit-grant-port';
+import type { JitGrantReader, JitGrantScope, JitReaderGrant } from '../common/ports/jit-grant-port';
 
 const future = (ms = 3_600_000) => new Date(Date.now() + ms).toISOString();
 const wire = (over: Partial<JitReaderGrant> = {}): JitReaderGrant => ({
@@ -66,12 +66,12 @@ describe('JwtAuthGuard with JIT_GRANT_READER bound (port mode)', () => {
   });
 
   it('passes the raw route workspace/market scope (same keys as the legacy path) and applies a grant scoped to the uppercased request market', async () => {
-    const reader = mockReader(async () => [wire({ scopeMarket: 'SA' })]);
-    const h = harness({ sub: 'admin-merge', kx_roles: ['ops_admin'] }, reader, { 'x-kiorly-market': 'sa' });
+    const reader = mockReader(async () => [wire({ scopeMarket: 'EG' })]);
+    const h = harness({ sub: 'admin-merge', kx_roles: ['ops_admin'] }, reader, { 'x-kiorly-market': 'eg' });
     await expect(h.run()).resolves.toBe(true);
-    expect(reader.activeGrantsFor).toHaveBeenCalledWith('admin-merge', { workspace: null, market: 'sa' });
+    expect(reader.activeGrantsFor).toHaveBeenCalledWith('admin-merge', { workspace: null, market: 'eg' });
     expect((h.req.user as { roles: string[] }).roles).toEqual(['ops_admin', 'marketplace_super_admin']);
-    expect(jitSeats(h.req)[0]).toMatchObject({ role: 'marketplace_super_admin', countries: ['SA'] });
+    expect(jitSeats(h.req)[0]).toMatchObject({ role: 'marketplace_super_admin', countries: ['EG'] });
     expect(h.req.controlCenterElevation).toEqual({ tokenRoles: ['ops_admin'], jitGrantIds: ['g1'] });
   });
 
@@ -175,7 +175,7 @@ describe('JwtAuthGuard with JIT_GRANT_READER bound (port mode)', () => {
     try {
       const rows = [row()];
       const local = new LocalJitGrantReader({ controlCenterJitGrant: { findMany: async (args: any) => rows.filter((g) => g.granteeSub === args.where.granteeSub && g.revokedAt === args.where.revokedAt && g.status === args.where.status && g.expiresAt.getTime() > args.where.expiresAt.gt.getTime()) } } as never);
-      const reader = { activeGrantsFor: jest.fn((sub: string, scope: unknown) => local.activeGrantsFor(sub, scope)) };
+      const reader = { activeGrantsFor: jest.fn((sub: string, scope: unknown) => local.activeGrantsFor(sub, scope as JitGrantScope)) };
       const first = harness({ sub: 'admin-merge', kx_roles: ['ops_admin'] }, reader as unknown as Reader);
       await expect(first.run()).resolves.toBe(true);
       expect((first.req.user as { roles: string[] }).roles).toEqual(['ops_admin', 'marketplace_super_admin']);
@@ -207,7 +207,7 @@ describe('JwtAuthGuard with JIT_GRANT_READER bound (port mode)', () => {
     const local = new LocalJitGrantReader({ controlCenterJitGrant: { findMany: async (args: any) => rows
       .filter((g) => g.granteeSub === args.where.granteeSub && g.status === args.where.status && g.revokedAt === args.where.revokedAt && g.expiresAt.getTime() > args.where.expiresAt.gt.getTime())
       .sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime() || (a.id < b.id ? -1 : 1)) } } as never);
-    const reader = { activeGrantsFor: jest.fn((sub: string, scope: unknown) => local.activeGrantsFor(sub, scope)) };
+    const reader = { activeGrantsFor: jest.fn((sub: string, scope: unknown) => local.activeGrantsFor(sub, scope as JitGrantScope)) };
     const port = harness(payload, reader as unknown as Reader, headers);
     await expect(port.run()).resolves.toBe(true);
     const u1 = legacy.req.user as { roles: string[]; assignments: any[] };

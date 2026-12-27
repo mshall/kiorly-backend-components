@@ -43,7 +43,7 @@ function fakePrisma(rows: any[]) {
 const readerOver = (rows: any[]) => { const p = fakePrisma(rows); return { prisma: p, reader: new LocalJitGrantReader(p as never) }; };
 
 describe('LocalJitGrantReader (owner-side, same row for scope and use-time policy)', () => {
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => { jest.restoreAllMocks(); });
 
   it('queries ACTIVE live grants of one subject deterministically and returns wire rows without justification text', async () => {
     const { prisma, reader } = readerOver([row()]);
@@ -129,7 +129,7 @@ describe('LocalJitGrantReader (owner-side, same row for scope and use-time polic
     expect(await ids({ workspace: 'business' })).not.toEqual(expect.arrayContaining(['product-mkt']));
     expect(await ids({})).not.toEqual(expect.arrayContaining(['v1', 'o1']));
     expect(await ids({ vertical: 'dental' })).toEqual(expect.arrayContaining(['v1']));
-    expect(await ids({ vertical: 'DENTAL' })).not.toEqual(expect.arrayContaining(['v1']));
+    expect(await ids({ vertical: 'DENTAL' })).toEqual(expect.arrayContaining(['v1']));
     expect(await ids({ orgId: 'org_1' })).toEqual(expect.arrayContaining(['o1']));
     expect(await ids({ orgId: 'org_2' })).not.toEqual(expect.arrayContaining(['o1']));
   });

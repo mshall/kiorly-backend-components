@@ -19,7 +19,7 @@ import { TOKEN_VERIFIER, TokenVerifier } from './token-verifier';
 import { AUTH_UNAVAILABLE_CODE, isAuthUnavailableError } from './auth-readiness';
 import { hasKiorlyRole, kiorlyDecision, routeKeyOf } from './kiorly-roles';
 import { mfaClaims } from './mfa-claims';
-import { PrivilegedUse, PrivilegedUseLedger, elevatingRolesOf, mayCarryElevation, privilegedUseOf, requiresBreakGlassStepUp } from './break-glass';
+import { PrivilegedUse, PrivilegedUseLedger, elevatingRolesOf, isElevatableRole, mayCarryElevation, privilegedUseOf, requiresBreakGlassStepUp } from './break-glass';
 import {
   breakGlassNotifyOutboxEnforced,
   privilegedNotifyOutboxEvent,
@@ -31,7 +31,8 @@ import { allowedMarketsForAssignmentsEnv } from './control-center-markets-env';
 import { assertMarketAllowed, deploymentSupportedMarkets, shouldEnforceCountryScope } from './control-center-p12-core';
 import { controlCenterEnabled } from './control-center-enablement';
 import { isControlCenterKillSwitchPath } from './control-center-kill-switch-path';
-import { jitActiveGrantQuery, resolveActiveJitRoles } from './control-center-jit';
+import { grantAppliesTo, jitActiveGrantQuery, mayCarryJit, resolveActiveJitRoles } from './control-center-jit';
+import { JIT_GRANT_READER, MAX_JIT_READER_GRANTS, type JitGrantReader, type JitGrantScope, type JitReaderGrant } from '../common/ports/jit-grant-port';
 import {
   assignmentFromJitScope, effectiveRolesForClaimState, isFailClosedClaimState, resolveRoleAssignmentsDetailed,
   type RoleAssignment,
@@ -48,6 +49,7 @@ export class JwtAuthGuard implements CanActivate {
     @Inject(TOKEN_VERIFIER) private readonly verifier: TokenVerifier,
     private readonly sessions: AuthSessionService,
     @Optional() private readonly prisma?: PrismaService,
+    @Optional() @Inject(JIT_GRANT_READER) private readonly jitReader?: JitGrantReader,
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
@@ -89,60 +91,102 @@ export class JwtAuthGuard implements CanActivate {
     // resolveActiveJitRoles gates the lookup to internal principals and scopes ACTIVE grants to this route's workspace/market.
     // elevatingRolesOf then re-validates every grant at use time (live, not self-granted, justified, elevatable roles only).
     // Patient / clinician / partner traffic never queries the grant table. A lookup failure adds nothing.
-    const prisma = this.prisma;
-    if (prisma && payload.sub) {
-      const jit = await resolveActiveJitRoles(
-        String(payload.sub), tokenRoles, isInternalRoleName,
-        (sub) => prisma.controlCenterJitGrant.findMany(jitActiveGrantQuery(sub)),
-        { workspace: workspace ?? null, market: typeof marketHdr === 'string' ? marketHdr : null },
-      );
-      if (jit.length && mayCarryElevation(tokenRoles)) {
-        try {
-          const now = new Date();
-          const grants = await prisma.controlCenterJitGrant.findMany({
-            where: { granteeSub: String(payload.sub), status: 'ACTIVE', revokedAt: null, expiresAt: { gt: now } },
-            select: {
-              id: true, granteeSub: true, grantedBy: true, grantedRoles: true, reason: true,
-              expiresAt: true, revokedAt: true,
-              scopeProduct: true, scopeMarket: true, scopeVertical: true, scopeOrgId: true,
-            },
-            take: 20,
-          });
-          const allowed = new Set<string>();
-          for (const g of grants) {
-            const { roles: add, rejected } = elevatingRolesOf(g, now);
-            if (rejected.length) this.logger.warn(JSON.stringify({ event: 'CONTROL_CENTER_JIT_GRANT_REFUSED', grantId: g.id, rejected }));
-            if (!add.length) continue;
-            const scoped = add.filter((r) => jit.includes(r));
-            if (!scoped.length) continue;
-            for (const r of scoped) {
-              allowed.add(r);
-              // CC-SUP-004: the JIT seat keeps the grant's own scope. A pre-PAM row without a market is pinned to the market
-              // grantAppliesTo just matched (never '*'), and without a product to the role's own product.
-              jitExtras.push(assignmentFromJitScope({
-                role: r,
-                product: g.scopeProduct ?? internalRole(r)?.productScope ?? 'global',
-                market: g.scopeMarket ?? requestMarket,
-                vertical: g.scopeVertical,
-                orgId: g.scopeOrgId,
-                effectiveUntil: g.expiresAt,
-                grantedBy: g.grantedBy,
-              }));
+    const requestScope: JitGrantScope = { workspace: workspace ?? null, market: typeof marketHdr === 'string' ? marketHdr : null };
+    if (this.jitReader) {
+      // A0G-06 P1b: port mode. The signed owner read replaces BOTH local controlCenterJitGrant queries. Any failure grants NOTHING: no local Prisma
+      // fallback, no legacy role merge, no end-user 503. The reader answer is re-checked here (defence in depth for custom readers) and the resolved
+      // grants feed the same seat/elevation construction as before, so every downstream check and audit stays untouched.
+      const eligible = !!payload.sub && mayCarryJit(tokenRoles, isInternalRoleName) && mayCarryElevation(tokenRoles);
+      if (eligible) {
+        const sub = String(payload.sub);
+        let items: readonly JitReaderGrant[] = [];
+        try { items = await this.jitReader.activeGrantsFor(sub, requestScope); } catch { items = []; }
+        const now = new Date();
+        const allowed = new Set<string>();
+        const seen = new Set<string>();
+        const received: readonly JitReaderGrant[] = Array.isArray(items) ? items : [];
+        for (const g of received.slice(0, MAX_JIT_READER_GRANTS)) {
+          if (!g || typeof g !== 'object' || typeof g.id !== 'string' || !g.id || seen.has(g.id)) continue;
+          seen.add(g.id);
+          const until = typeof g.expiresAt === 'string' ? new Date(g.expiresAt) : null;
+          if (!until || !Number.isFinite(until.getTime()) || until.getTime() <= now.getTime()) continue;
+          if (!g.grantedBy || g.grantedBy === sub) continue;
+          if (!grantAppliesTo(g, requestScope)) continue;
+          const add = [...new Set((Array.isArray(g.roles) ? g.roles : []).filter((r): r is string => typeof r === 'string' && isElevatableRole(r)))];
+          if (!add.length) continue;
+          for (const r of add) {
+            allowed.add(r);
+            jitExtras.push(assignmentFromJitScope({
+              role: r,
+              product: g.scopeProduct ?? internalRole(r)?.productScope ?? 'global',
+              market: g.scopeMarket ?? requestMarket,
+              vertical: g.scopeVertical ?? null,
+              orgId: g.scopeOrgId ?? null,
+              effectiveUntil: new Date(g.expiresAt),
+              grantedBy: g.grantedBy,
+            }));
+          }
+          jitGrantIds.push(g.id);
+        }
+        if (allowed.size) roles = [...new Set([...roles, ...allowed])];
+        else { jitGrantIds.length = 0; jitExtras.length = 0; }
+      }
+    } else {
+      const prisma = this.prisma;
+      if (prisma && payload.sub) {
+        const jit = await resolveActiveJitRoles(
+          String(payload.sub), tokenRoles, isInternalRoleName,
+          (sub) => prisma.controlCenterJitGrant.findMany(jitActiveGrantQuery(sub)),
+          { workspace: workspace ?? null, market: typeof marketHdr === 'string' ? marketHdr : null },
+        );
+        if (jit.length && mayCarryElevation(tokenRoles)) {
+          try {
+            const now = new Date();
+            const grants = await prisma.controlCenterJitGrant.findMany({
+              where: { granteeSub: String(payload.sub), status: 'ACTIVE', revokedAt: null, expiresAt: { gt: now } },
+              select: {
+                id: true, granteeSub: true, grantedBy: true, grantedRoles: true, reason: true,
+                expiresAt: true, revokedAt: true,
+                scopeProduct: true, scopeMarket: true, scopeVertical: true, scopeOrgId: true,
+              },
+              take: 20,
+            });
+            const allowed = new Set<string>();
+            for (const g of grants) {
+              const { roles: add, rejected } = elevatingRolesOf(g, now);
+              if (rejected.length) this.logger.warn(JSON.stringify({ event: 'CONTROL_CENTER_JIT_GRANT_REFUSED', grantId: g.id, rejected }));
+              if (!add.length) continue;
+              const scoped = add.filter((r) => jit.includes(r));
+              if (!scoped.length) continue;
+              for (const r of scoped) {
+                allowed.add(r);
+                // CC-SUP-004: the JIT seat keeps the grant's own scope. A pre-PAM row without a market is pinned to the market
+                // grantAppliesTo just matched (never '*'), and without a product to the role's own product.
+                jitExtras.push(assignmentFromJitScope({
+                  role: r,
+                  product: g.scopeProduct ?? internalRole(r)?.productScope ?? 'global',
+                  market: g.scopeMarket ?? requestMarket,
+                  vertical: g.scopeVertical,
+                  orgId: g.scopeOrgId,
+                  effectiveUntil: g.expiresAt,
+                  grantedBy: g.grantedBy,
+                }));
+              }
+              jitGrantIds.push(g.id);
             }
-            jitGrantIds.push(g.id);
-          }
-          if (allowed.size) roles = [...new Set([...roles, ...allowed])];
-          else {
-            jitGrantIds.length = 0;
+            if (allowed.size) roles = [...new Set([...roles, ...allowed])];
+            else {
+              jitGrantIds.length = 0;
+              jitExtras.length = 0;
+            }
+          } catch {
+            // mid-migrate / audit fields unavailable: keep PAM-scoped roles (already filtered to this workspace + market), skip
+            // grant-id audit, and seat them on this request's market only so they never fall back to a broad synthesized seat.
+            roles = [...new Set([...roles, ...jit])];
             jitExtras.length = 0;
-          }
-        } catch {
-          // mid-migrate / audit fields unavailable: keep PAM-scoped roles (already filtered to this workspace + market), skip
-          // grant-id audit, and seat them on this request's market only so they never fall back to a broad synthesized seat.
-          roles = [...new Set([...roles, ...jit])];
-          jitExtras.length = 0;
-          for (const r of jit) {
-            jitExtras.push(assignmentFromJitScope({ role: r, product: internalRole(r)?.productScope ?? 'global', market: requestMarket }));
+            for (const r of jit) {
+              jitExtras.push(assignmentFromJitScope({ role: r, product: internalRole(r)?.productScope ?? 'global', market: requestMarket }));
+            }
           }
         }
       }

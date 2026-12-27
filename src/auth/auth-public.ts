@@ -69,8 +69,11 @@ export type { FinanceAccess, FinanceGrant, FinanceScope } from './finance-scopes
 // Control Center helpers consumed by ops through this facade (no deep ops -> auth imports).
 export * from './control-center-enablement';
 export * from './control-center-jit';
-// A0G-06 P1a: the jit-grant-owner envelope verifier needs the elevatable-role predicate (additive, no deep auth import).
-export { isElevatableRole } from './break-glass';
+// A0G-06 P1a/P1b: the jit-grant-owner envelope verifier and local reader need the use-time policy helpers through this facade (additive, no deep auth import).
+export { elevatingRolesOf, isElevatableRole } from './break-glass';
+// A0G-06 P1b: the single JIT_GRANT_READER Symbol and reader types for JwtAuthGuard and external consumers (same Symbol instance as common/ports/jit-grant-port).
+export { JIT_GRANT_READER } from '../common/ports/jit-grant-port';
+export type { JitGrantReader, JitGrantScope, JitReaderGrant } from '../common/ports/jit-grant-port';
 export * from './control-center-p12-core';
 export { isControlCenterKillSwitchPath } from './control-center-kill-switch-path';
 export { allowedMarketsForAssignmentsEnv } from './control-center-markets-env';

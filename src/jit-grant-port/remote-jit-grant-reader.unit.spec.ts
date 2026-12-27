@@ -104,12 +104,12 @@ async function startOwner(rows: any[]): Promise<Owner> {
 describe('RemoteJitGrantReader over real signed HTTP (contract parity with the owner evaluator)', () => {
   it('returns the identical grant list as LocalJitGrantReader across valid, refused, ineligible, foreign-scope and dead rows', async () => {
     const rows = [
-      row({ id: 'valid-eg', scopeMarket: 'EG' }),
-      row({ id: 'valid-multi', grantedRoles: ['marketplace_super_admin', 'business_super_admin'], scopeMarket: 'eg' }),
+      row({ id: 'valid-eg', scopeMarket: 'EG', expiresAt: new Date(Date.now() + 3_000_000) }),
+      row({ id: 'valid-multi', grantedRoles: ['marketplace_super_admin', 'business_super_admin'], scopeMarket: 'eg', expiresAt: new Date(Date.now() + 3_500_000) }),
       row({ id: 'self', grantedBy: SUB }),
       row({ id: 'empty-granter', grantedBy: '' }),
       row({ id: 'short-reason', reason: 'ab' }),
-      row({ id: 'mixed-roles', grantedRoles: ['marketplace_super_admin', 'platform_owner', 'clinician'] }),
+      row({ id: 'mixed-roles', grantedRoles: ['marketplace_super_admin', 'platform_owner', 'clinician'], expiresAt: new Date(Date.now() + 4_000_000) }),
       row({ id: 'ineligible-only', grantedRoles: ['platform_owner', 'super_admin'] }),
       row({ id: 'sa', scopeMarket: 'SA' }),
       row({ id: 'revoked', revokedAt: new Date() }),
@@ -218,7 +218,7 @@ describe('RemoteJitGrantReader fail-closed matrix: every failure is a typed 503,
   it('invalid local input is refused before any fetch (400 JIT_GRANT_BAD_INPUT contract error)', async () => {
     const fetchImpl = jest.fn(async () => jsonResponse({ result: {} }));
     const reader = remoteFor(clientEnv(), fetchImpl as unknown as typeof fetch);
-    for (const [sub, scope] of [['', {}], ['bad sub', {}], ['ok', { workspace: 'admin' }], ['ok', { market: 'x'.repeat(30) }]]) {
+    for (const [sub, scope] of [['', {}], ['bad sub', {}], ['ok', { workspace: 'admin' }], ['ok', { market: 'x'.repeat(30) }]] as Array<[string, unknown]>) {
       const e: any = await reader.activeGrantsFor(sub, scope as JitGrantScope).catch((x: unknown) => x);
       expect(e.status).toBe(400);
       expect(e.code).toBe('JIT_GRANT_BAD_INPUT');

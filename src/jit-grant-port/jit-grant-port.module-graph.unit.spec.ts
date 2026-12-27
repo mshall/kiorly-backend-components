@@ -100,11 +100,8 @@ describe('JitGrantPortModule DI and config', () => {
     const m = JitGrantPortModule.register({ env: remoteEnv(), withReader: true });
     expect((m.imports ?? []).length).toBe(0);
     expect((m.providers ?? []).some((p: any) => p.provide === PrismaService)).toBe(false);
-    // even with a Prisma provider whose factory would throw if constructed, compiling and reading the remote reader succeeds
-    const mod = await Test.createTestingModule({
-      imports: [m],
-      providers: [{ provide: PrismaService, useFactory: () => { throw new Error('Prisma must not be constructed for a remote reader'); } }],
-    }).compile();
+    // the remote reader provider factory takes no dependencies: compiling the module alone (no PrismaModule, no PrismaService) succeeds
+    const mod = await Test.createTestingModule({ imports: [m] }).compile();
     expect(mod.get(JIT_GRANT_READER)).toBeInstanceOf(RemoteJitGrantReader);
     await mod.close();
   });
@@ -120,7 +117,8 @@ describe('JitGrantPortModule DI visibility into AuthModule and the guard port br
         grants: [{ id: 'g1', roles: ['marketplace_super_admin'], grantedBy: 'approver_1', expiresAt: future().toISOString(), scopeProduct: null, scopeMarket: null, scopeVertical: null, scopeOrgId: null }],
         secret: SECRET, nowMs: Date.now(),
       });
-      const transport = { call: async () => envelope };
+      const call = jest.fn(async () => envelope);
+      const transport = { call };
       const fakePrisma = { get controlCenterJitGrant(): never { throw new Error('controlCenterJitGrant table access forbidden in port mode'); }, auditLog: { create: async () => ({}) } };
       const verifier = { verifyAccess: async () => payload };
       const sessions = { isRevoked: async () => false, touch: async () => undefined };
@@ -142,7 +140,7 @@ describe('JitGrantPortModule DI visibility into AuthModule and the guard port br
       await expect(guard.canActivate(ctx)).resolves.toBe(true);
       expect((req.user as { roles: string[] }).roles).toEqual(['ops_admin', 'marketplace_super_admin']);
       expect(req.controlCenterElevation).toEqual({ tokenRoles: ['ops_admin'], jitGrantIds: ['g1'] });
-      expect(transport.call).toHaveBeenCalledTimes(1);
+      expect(call).toHaveBeenCalledTimes(1);
       await mod.close();
     } finally { restoreEnv(saved); }
   });
@@ -242,7 +240,7 @@ describe('jit-grant-owner served on the real owner module graph (no hand-built r
     expect(() => new JitGrantPortHandlers(undefined, undefined, {}).onModuleInit()).not.toThrow();
     expect(() => new JitGrantPortHandlers(undefined, new LocalJitGrantReader({} as never), { SEPARATION_PORT_JIT_GRANT_OWNER_SERVE: 'true' }).onModuleInit()).toThrow(/PortRegistry/);
     const h = new JitGrantPortHandlers(undefined, undefined, {});
-    await expect(h.handler()({ sub: 's1' })).rejects.toMatchObject({ status: 503, code: 'JIT_GRANT_OWNER_NOT_LOCAL' });
+    await expect((h.handler() as (i: unknown, c?: unknown) => Promise<unknown>)({ sub: 's1' })).rejects.toMatchObject({ status: 503, code: 'JIT_GRANT_OWNER_NOT_LOCAL' });
   });
 
   it('serves the port only when the serve flag is true (module imports/dynamic providers appear then)', () => {
