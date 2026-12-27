@@ -1,4 +1,4 @@
-import { Controller, ForbiddenException, Get, Optional, Req, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Inject, Optional, Req, ServiceUnavailableException } from '@nestjs/common';
 import { ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { Public } from '../common/auth';
 import { hasInternalHealthAccess } from '../common/internal-access';
@@ -7,11 +7,17 @@ import { FlagDefinitionSyncService } from '../control-plane/control-plane-public
 import { providerStatus } from '../common/providers/startup';
 import { leadSigningStatus } from '../common/lead-signing';
 import { LiveDto, ProvidersDto, ReadyDto } from './health.dto';
+import { READINESS_CHECKS, runReadinessChecks, type ReadinessCheck, type ReadinessOutcome } from './readiness-check';
 
 @ApiTags('health')
 @Controller('health')
 export class HealthController {
-  constructor(private readonly prisma: PrismaService, @Optional() private readonly defSync?: FlagDefinitionSyncService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly defSync?: FlagDefinitionSyncService,
+    /** E2-T2: optional extra checks (auth keys, schema gate). Absent or empty, the answers below are exactly the previous ones. */
+    @Optional() @Inject(READINESS_CHECKS) private readonly checks?: ReadinessCheck[],
+  ) {}
 
   @ApiOkResponse({ type: LiveDto })
 
@@ -33,13 +39,19 @@ export class HealthController {
 
   @Public() @Get('ready')
   async ready(@Req() req: { headers?: Record<string, string | string[] | undefined>; socket?: { remoteAddress?: string } }) {
+    let outcome: ReadinessOutcome | undefined;
     try {
       await this.prisma.$queryRaw`SELECT 1`;
-      // KX-PT-L2: the public answer says only that the process is ready; modes, vendors and the lead-signing state go to internal callers
-      if (!hasInternalHealthAccess(req)) return { status: 'ready' };
-      return { status: 'ready', db: 'up', providers: providerStatus(), leadSigning: leadSigningStatus(), flagDefinitions: this.defSync?.getStatus() ?? null };
+      if (this.checks?.length) outcome = await runReadinessChecks(this.checks);
+      if (!outcome || outcome.ok) {
+        // KX-PT-L2: the public answer says only that the process is ready; modes, vendors and the lead-signing state go to internal callers
+        if (!hasInternalHealthAccess(req)) return { status: 'ready' };
+        return { status: 'ready', db: 'up', providers: providerStatus(), leadSigning: leadSigningStatus(), flagDefinitions: this.defSync?.getStatus() ?? null, ...(outcome ? { checks: outcome.results } : {}) };
+      }
     } catch {
       throw new ServiceUnavailableException({ code: 'NOT_READY', message: 'database unavailable' });
     }
+    // E2-T2: a required dependency is down. Distinct stable code (AUTH_UNAVAILABLE, SCHEMA_BEHIND, NOT_READY); check names only for internal callers.
+    throw new ServiceUnavailableException({ code: outcome.code, message: 'A required dependency is not ready', ...(hasInternalHealthAccess(req) ? { checks: outcome.results } : {}) });
   }
 }

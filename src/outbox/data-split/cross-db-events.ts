@@ -2,9 +2,10 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { randomUUID } from 'node:crypto';
 import { cfg } from '../../common/config';
 // direct file imports (not the outbox-public barrel): the barrel exports OutboxModule, which imports DataSplitModule, which imports this file
-import { OutboxService, backoffMs, backoffJitteredMs, outboxRelayConfig } from '../outbox.service';
+import { OutboxService, outboxRelayConfig } from '../outbox.service';
 import type { EnqueueInput, OutboxHandler, OutboxRelayConfig } from '../outbox.service';
 import { claimBatch, completeClaimFailed, completeClaimSent, expireExhaustedOutboxLeases, extendOutboxLease, newOutboxOwnerId, outboxLeaseSchemaError, probeOutboxLeaseColumns } from '../outbox-claim';
+import { outboxAttemptCaps, retryDelayMs, retryPolicyFor } from '../outbox-retry-policy';
 import { DataClients, DbClient, SplitClient } from '../../prisma/data-split/data-clients';
 import { DatabaseName } from '../../common/consumer-inputs';
 
@@ -147,8 +148,9 @@ export async function processXdbOutbox(client: DbClient, deliver: (row: { id: st
       sent++;
     } catch (err) {
       const attempts = row.attempts + 1;
-      const isDead = attempts >= relay.maxAttempts;
-      await c.outboxEvent.update({ where: { id: row.id }, data: { status: isDead ? 'DEAD' : 'FAILED', attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + backoffMs(attempts)) } });
+      const policy = retryPolicyFor(row.type, relay);
+      const isDead = attempts >= policy.attemptCap;
+      await c.outboxEvent.update({ where: { id: row.id }, data: { status: isDead ? 'DEAD' : 'FAILED', attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + retryDelayMs(policy, attempts, false)) } });
       if (isDead) dead++; else failed++;
     }
   }
@@ -170,9 +172,9 @@ async function processXdbOutboxLease(c: any, deliver: (row: { id: string; type: 
   const owner = opts?.owner ?? newOutboxOwnerId();
   const token = opts?.token ?? randomUUID();
   let dead = 0;
-  const exhausted = await expireExhaustedOutboxLeases(c, relay.maxAttempts, 'only-xdb');
+  const exhausted = await expireExhaustedOutboxLeases(c, outboxAttemptCaps(relay), 'only-xdb');
   for (const r of exhausted) { dead++; relayLog.error(`outbox ${r.id} ${r.type} DEAD after ${r.attempts} attempts (lease expired at the attempt cap)`); }
-  const rows = await claimBatch(c, { limit, leaseMs: relay.leaseMs, owner, token, maxAttempts: relay.maxAttempts, target: 'only-xdb', fair: true });
+  const rows = await claimBatch(c, { limit, leaseMs: relay.leaseMs, owner, token, caps: outboxAttemptCaps(relay), target: 'only-xdb', fair: true });
   if (!rows.length) return { processed: 0, sent: 0, failed: 0, dead };
   const hb = setInterval(() => { void extendOutboxLease(c, token, relay.leaseMs).catch((e) => relayLog.warn(`xdb outbox lease heartbeat failed: ${String((e as Error)?.message ?? e)}`)); }, Math.max(20, Math.floor(relay.leaseMs / 3)));
   hb.unref?.();
@@ -187,8 +189,9 @@ async function processXdbOutboxLease(c: any, deliver: (row: { id: string; type: 
         sent++;
       } catch (err) {
         const msg = String(err instanceof Error ? err.message : err).slice(0, 500);
-        const isDead = attempts >= relay.maxAttempts;
-        const backoff = relay.jitter ? backoffJitteredMs(attempts) : backoffMs(attempts);
+        const policy = retryPolicyFor(row.type, relay);
+        const isDead = attempts >= policy.attemptCap;
+        const backoff = retryDelayMs(policy, attempts, relay.jitter);
         if (!(await completeClaimFailed(c, { id: row.id, token, dead: isDead, error: msg, backoffMs: backoff }))) { lost(row); continue; }
         if (isDead) { dead++; relayLog.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts`); } else failed++;
       }

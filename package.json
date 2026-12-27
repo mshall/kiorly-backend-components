@@ -114,6 +114,7 @@
     "test:pay-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects pay-db --runInBand",
     "test:country-policy-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects country-policy-db --runInBand",
     "test:period-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects period-db --runInBand",
+    "test:limiter-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects limiter-db --runInBand",
     "test:outbox-db": "NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=8192' jest --selectProjects outbox-db --runInBand",
     "pack:vendor": "node tools/pack-vendor.mjs",
     "pack:slim": "node tools/pack-slim.mjs",
