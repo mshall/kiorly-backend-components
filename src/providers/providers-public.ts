@@ -1,4 +1,5 @@
 export { ProvidersModule } from './providers.module';
+export { ProvidersAdminModule } from './providers-admin.module';
 export { ProvidersService } from './providers.service';
 export type { Guarded } from './providers.service';
 import { providers } from '@kiorly/engines';
