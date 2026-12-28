@@ -1,6 +1,7 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { AuthUser } from '../common/auth';
 import { PrismaService } from '../prisma/prisma.service';
+import { OwnerDashboardReads } from './owner-dashboard-reads';
 import { ZoneReads } from '../prisma/zone-reads';
 import { PRODUCT_PLANS_READ, type ProductKind, type ProductPlansReadPort } from '../common/ports/product-plans.port';
 import {
@@ -41,8 +42,13 @@ export class ExecutiveDashboardService {
     private readonly prisma: PrismaService,
     @Inject(PRODUCT_PLANS_READ) private readonly products: ProductPlansReadPort,
     private readonly partners: ProductPartnerReadClient,
-    private readonly zoneReads: ZoneReads
-  ) {}
+    private readonly zoneReads: ZoneReads,
+    @Optional() dashboardReads?: OwnerDashboardReads
+  ) {
+    this.dashboardReads = dashboardReads ?? new OwnerDashboardReads({ prisma: this.prisma });
+  }
+
+  private readonly dashboardReads: OwnerDashboardReads;
 
   async overview(u: AuthUser, f: ExecFilters, now = new Date()) {
     const window = periodWindow(f.period, now);
@@ -804,7 +810,7 @@ export class ExecutiveDashboardService {
     if (!intelligenceOn) return { metrics };
 
     try {
-      const inboundFailed = await this.prisma.inboundEventInbox.count({ where: { state: { in: ['FAILED', 'DEAD'] } } });
+      const inboundFailed = await this.dashboardReads.run({ kind: 'inboundFailedCount', states: ['FAILED', 'DEAD'] });
       metrics.push(metricOk('ops.integrationHealthDead', 'shared', dead + inboundFailed, {
         note: 'OutboxEvent DEAD + InboundEventInbox FAILED|DEAD',
         limitation: 'Composite health signal — not a full SLO board',
