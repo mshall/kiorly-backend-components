@@ -292,7 +292,8 @@ describe('Q-483 field-encryption key: fails closed outside local development, no
     expect(() => assertProductionSecrets(withKey(base, realKey()))).not.toThrow();
   });
   it('a service that declares it owns the key gets the same check under a non-local KX_ENV and under the override', () => {
-    for (const base of [{ NODE_ENV: 'development', KX_ENV: 'staging' }, { NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }]) {
+    const bases: Record<string, string>[] = [{ NODE_ENV: 'development', KX_ENV: 'staging' }, { NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }];
+    for (const base of bases) {
       for (const [, v] of badKeys) expect(() => assertProductionSecrets(withKey(base, v), { ownedSecrets: [KEY] })).toThrow(/FIELD_ENCRYPTION_KEY/);
       expect(() => assertProductionSecrets(withKey(base, realKey()), { ownedSecrets: [KEY] })).not.toThrow();
     }
@@ -307,7 +308,7 @@ describe('Q-483 field-encryption key: fails closed outside local development, no
     expect(() => assertProductionSecrets({ ...env, [KEY]: realKey() })).not.toThrow();
   });
   it('local development is unchanged: NODE_ENV other than production with KX_ENV unset, empty, local or dev accepts every key class', () => {
-    const local = [{ NODE_ENV: 'development' }, { NODE_ENV: 'test' }, { NODE_ENV: 'development', KX_ENV: '' }, { NODE_ENV: 'development', KX_ENV: 'local' }, { NODE_ENV: 'test', KX_ENV: 'dev' }, { NODE_ENV: 'development', KX_ENV: ' Local ' }];
+    const local: Record<string, string>[] = [{ NODE_ENV: 'development' }, { NODE_ENV: 'test' }, { NODE_ENV: 'development', KX_ENV: '' }, { NODE_ENV: 'development', KX_ENV: 'local' }, { NODE_ENV: 'test', KX_ENV: 'dev' }, { NODE_ENV: 'development', KX_ENV: ' Local ' }];
     for (const base of local) for (const [, v] of badKeys) expect(() => assertProductionSecrets(withKey(base, v))).not.toThrow();
   });
   it('the refusal names the setting only, never the value', () => {

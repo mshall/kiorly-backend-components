@@ -82,10 +82,34 @@ export function applyHttpHardening(app: INestApplication, env: Env = process.env
   http.use?.(securityHeaders(env));
 }
 
-/** Production must never run on the secrets published in `.env.example`/config defaults. Returns the offending variable NAMES (never values). */
+/**
+ * Production must never run on the secrets published in `.env.example`/config defaults. Returns the offending variable NAMES (never values).
+ * FIELD_ENCRYPTION_KEY (when it is in `devDefaults`) follows `fieldEncryptionKeyProblem` instead: also outside production on any non-local KX_ENV, and
+ * ALLOW_INSECURE_DEFAULT_SECRETS never applies to it. The override still applies to every other name here and to the partner secrets.
+ */
 export function insecureProductionSecrets(env: Env = process.env, devDefaults: Record<string, string>): string[] {
-  if (env.NODE_ENV !== 'production' || env.ALLOW_INSECURE_DEFAULT_SECRETS === 'true') return [];
-  return Object.entries(devDefaults).filter(([k, dev]) => { const v = env[k]?.trim(); return !v || v === dev || RETIRED_DEV_SECRET_VALUES[k]?.includes(v) || /change_me|dev[-_]only|_dev_/i.test(v); }).map(([k]) => k);
+  const legacy = env.NODE_ENV === 'production' && env.ALLOW_INSECURE_DEFAULT_SECRETS !== 'true';
+  return Object.entries(devDefaults).filter(([k, dev]) => {
+    if (k === FIELD_ENCRYPTION_KEY_VAR && fieldEncryptionKeyProblem(env)) return true;
+    if (!legacy) return false;
+    const v = env[k]?.trim();
+    return !v || v === dev || RETIRED_DEV_SECRET_VALUES[k]?.includes(v) || DEV_PLACEHOLDER.test(v);
+  }).map(([k]) => k);
+}
+
+const DEV_PLACEHOLDER = /change_me|dev[-_]only|_dev_/i;
+const FIELD_ENCRYPTION_KEY_VAR = 'FIELD_ENCRYPTION_KEY';
+/**
+ * Q-483: the field-encryption key protects data at rest, so outside local development (NODE_ENV=production, or KX_ENV test, staging, pilot, prod or any
+ * unrecognised value; see `isLocalDevEnv`) it must be set to a real value. ALLOW_INSECURE_DEFAULT_SECRETS does not apply to it. Returns a class code, never the value.
+ */
+function fieldEncryptionKeyProblem(env: Env): 'MISSING' | 'DEV_DEFAULT' | 'PLACEHOLDER' | null {
+  if (isLocalDevEnv(env)) return null;
+  const v = env[FIELD_ENCRYPTION_KEY_VAR]?.trim();
+  if (!v) return 'MISSING';
+  if (v === KIORLY_DEV_SECRET_DEFAULTS[FIELD_ENCRYPTION_KEY_VAR] || RETIRED_DEV_SECRET_VALUES[FIELD_ENCRYPTION_KEY_VAR]?.includes(v)) return 'DEV_DEFAULT';
+  if (DEV_PLACEHOLDER.test(v) || /^secretref:/i.test(v) || DEV_PLACEHOLDER.test(Buffer.from(v, 'base64').toString('latin1'))) return 'PLACEHOLDER';
+  return null;
 }
 
 /** Earlier development defaults, still refused in production (dev databases keep their ciphertext by setting the variable to the old value locally; see .env.example). Built from char codes so the retired brand word is not spelled in source. */
@@ -184,7 +208,7 @@ export function assertProductionSecrets(env: Env = process.env, options: Product
     required = Object.fromEntries(Object.entries(KIORLY_DEV_SECRET_DEFAULTS).filter(([k]) => declared.includes(k)));
   }
   const bad = [...insecureProductionSecrets(env, required), ...publishedPartnerSecrets(env)];
-  if (bad.length) throw new Error(`Refusing to start in production with missing or published dev secrets: ${bad.join(', ')} (set real values from Secrets Manager; ALLOW_INSECURE_DEFAULT_SECRETS=true is for staging bring-up only)`);
+  if (bad.length) throw new Error(`Refusing to start outside local development with missing or published dev secrets: ${bad.join(', ')} (set real values from Secrets Manager; ALLOW_INSECURE_DEFAULT_SECRETS=true is for staging bring-up only and never covers ${FIELD_ENCRYPTION_KEY_VAR})`);
 }
 
 /**
