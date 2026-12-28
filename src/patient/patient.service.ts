@@ -3,6 +3,7 @@ import { dependantsLive, guardianDependantIds, guardianFacts, guardianSummary } 
 import { dependantAddLedgerKey, ledgerDependantId, prepareDependantPatch, prepareNewDependant, validateAddDependantInput, validateRemoveDependantInput, validateUpdateDependantInput, type AddDependantAnswer, type RemoveDependantAnswer, type UpdateDependantAnswer } from './dependant-write-ops';
 import { contactChannelState, profileFacts, resolveSubByAccountId, scanProfiles, surgicalIntakeMissing } from './profile-read-ops';
 import { noShowLedgerKey, profileCommandAnswer, validateEnsureProfileInput, validateIncrementNoShowInput, validatePerformDeletionInput, validateUpdateProfileInput, type ProfileCommandAnswer, type ProfileSeed } from './profile-write-ops';
+import { validateRevokeCareFamilyGrantInput, validateUpdateCareFamilyGrantScopesInput, type RevokeCareFamilyGrantAnswer, type UpdateCareFamilyGrantScopesAnswer } from './care-grant-write-ops';
 import { PatientProfile } from '@kiorly/prisma-client';
 import { blindIndex, decryptField, encryptField } from '../common/crypto';
 import { badRequest, conflict, forbidden, notFound } from '../common/errors';
@@ -327,6 +328,36 @@ export class PatientService implements OnModuleInit {
     const row = await this.prisma.dependant.findUnique({ where: { id: dependantId }, select: { guardianSub: true, deletedAt: true } });
     if (row && row.guardianSub === sub && row.deletedAt) return { removed: false, dependantId };
     throw notFound('DEPENDANT_NOT_FOUND', 'Dependant not found');
+  }
+
+  /**
+   * Q-308 (C10 S3a) `patient-identity.updateCareFamilyGrantScopes` owner command. Closed input `{ sub, grantId, scopes }`; answer
+   * `{ updated: true, grantId, scopes }` (scopes only, never owner/member/status fields). Legacy `setScopes` scope rule: only the grant
+   * owner (`ownerSub`) may narrow/widen while status is PENDING or ACTIVE and `revokedAt` is null; anything else is 404 GRANT_NOT_FOUND
+   * and writes nothing. Naturally idempotent on absolute scope assignment (a retry with a new transport key writes the same scopes).
+   * Transport key recipe: `care-grant-scopes:<sub>:<grantId>:<callId>`. Audit rows stay with the caller's local RecordAccessEvent (MARKETPLACE).
+   */
+  async updateCareFamilyGrantScopesCommand(input: unknown): Promise<UpdateCareFamilyGrantScopesAnswer> {
+    const { sub, grantId, scopes } = validateUpdateCareFamilyGrantScopesInput(input);
+    const r = await this.prisma.careFamilyGrant.updateMany({ where: { id: grantId, ownerSub: sub, status: { in: ['PENDING', 'ACTIVE'] }, revokedAt: null }, data: { scopes } });
+    if (!r.count) throw notFound('GRANT_NOT_FOUND', 'Unknown grant');
+    return { updated: true, grantId, scopes };
+  }
+
+  /**
+   * Q-308 (C10 S3a) `patient-identity.revokeCareFamilyGrant` owner command. Closed input `{ sub, grantId }` (`sub` is owner or member,
+   * matching legacy `revokeDelegation` permission); answer `{ revoked, grantId }`. Updates only a PENDING or ACTIVE row to REVOKED with
+   * `revokedAt`; on a repeat by the same owner/member after the row is already REVOKED answers `{ revoked: false, grantId }` without
+   * rewriting `revokedAt` (durable-state idempotency like `removeDependantCommand`). Unknown id or a caller who is neither owner nor member
+   * is 404 GRANT_NOT_FOUND. Transport key recipe: `care-grant-revoke:<sub>:<grantId>:<callId>`.
+   */
+  async revokeCareFamilyGrantCommand(input: unknown): Promise<RevokeCareFamilyGrantAnswer> {
+    const { sub, grantId } = validateRevokeCareFamilyGrantInput(input);
+    const r = await this.prisma.careFamilyGrant.updateMany({ where: { id: grantId, OR: [{ ownerSub: sub }, { memberSub: sub }], status: { in: ['PENDING', 'ACTIVE'] } }, data: { status: 'REVOKED', revokedAt: new Date() } });
+    if (r.count) return { revoked: true, grantId };
+    const row = await this.prisma.careFamilyGrant.findUnique({ where: { id: grantId }, select: { ownerSub: true, memberSub: true, status: true } });
+    if (row && (row.ownerSub === sub || row.memberSub === sub) && row.status === 'REVOKED') return { revoked: false, grantId };
+    throw notFound('GRANT_NOT_FOUND', 'Unknown grant');
   }
   /** Guardian access ends at age of majority. */
   async assertGuardian(sub: string, dependantId: string) {
