@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { beforeEach, afterEach, describe, expect, it, jest } from '@jest/globals';
-import { Global, Module, type ArgumentsHost } from '@nestjs/common';
+import { Global, Module, type ArgumentsHost, type InjectionToken } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -26,6 +26,7 @@ import { MarketplaceCommissionService } from '../commissions/marketplace-commiss
 import { OutboxModule } from '../outbox/outbox-public';
 import { ProvidersModule } from '../providers/providers-public';
 import { MarketplaceCommissionController } from '../commissions/marketplace-commission.controller';
+import { ProductKeyGuard } from '../control-plane/control-plane-public';
 
 type Q = Record<string, unknown>;
 type Env = Record<string, string | undefined>;
@@ -487,11 +488,11 @@ describe('pay-admin-owner service seams, HTTP boundary, timer and Nest wiring (T
     (cp.prisma.marketplaceCommissionRule as Q).findFirst = findFirstPin;
     const comm = new MarketplaceCommissionService(cp.prisma as never, client as never);
 
-    await comm.upsertDraft({ actor: 'u1', market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'ANY', scope: 'MARKET', percentBps: 550 });
-    const submitted = await comm.submit({ id: draft.id, actor: 'u1' });
+    await comm.upsertDraft({ actor: 'u1', market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE', visitKind: 'ANY', scope: 'MARKET', percentBps: 550, eligibilityNote: 'fixture draft' });
+    const submitted = await comm.submit({ id: String(draft.id), actor: 'u1' });
     expect(submitted).toBeDefined();
-    await comm.decide({ id: pending.id, approve: true, actor: 'u2' });
-    await comm.withdraw({ id: draft.id, actor: 'u1' });
+    await comm.decide({ id: String(pending.id), approve: true, actor: 'u2' });
+    await comm.withdraw({ id: String(draft.id), actor: 'u1' });
     await comm.preview({ market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE', patientKnownToFacility: true, collectedServiceMinor: 10000 });
     await comm.postEvent({ eventKey: 'evt_local_pin_1', eventType: 'COMPLETED_PAID', market: 'EG', service: 'CLINIC_IN_PERSON', bookingSource: 'KIORLY_MARKETPLACE', patientKnownToFacility: true, collectedServiceMinor: 10000 });
 
@@ -509,16 +510,29 @@ describe('pay-admin-owner service seams, HTTP boundary, timer and Nest wiring (T
 
     const seamTokens = new Set<unknown>([PayWebhookInboxService, PspConfigService, MarketplaceCommissionService]);
     const buildWithSeams = async (imports: unknown[], prismaStub: unknown) => {
-      let tb = Test.createTestingModule({ imports: [...imports, stubPrismaModule(prismaStub)] as never });
+      const controllerDepTokens = new Map<InjectionToken, true>();
+      const overrideTokens: InjectionToken[] = [];
       for (const m of [PayModule, CommissionsModule]) {
         const providers = (Reflect.getMetadata('providers', m) ?? []) as unknown[];
         for (const p of providers) {
-          const token = typeof p === 'function' ? p : (p as { provide?: unknown }).provide;
-          if (token && !seamTokens.has(token)) tb = tb.overrideProvider(token as never).useValue({});
+          const token = (typeof p === 'function' ? p : (p as { provide?: unknown }).provide) as InjectionToken | undefined;
+          if (token && !seamTokens.has(token)) overrideTokens.push(token);
+        }
+        const controllers = (Reflect.getMetadata('controllers', m) ?? []) as object[];
+        for (const ctrl of controllers) {
+          for (const t of (Reflect.getMetadata('design:paramtypes', ctrl) ?? []) as InjectionToken[]) {
+            if (t && t !== Object && t !== PrismaService && !seamTokens.has(t)) controllerDepTokens.set(t, true);
+          }
+          for (const d of (Reflect.getMetadata('self:paramtypes', ctrl) ?? []) as Array<{ param?: InjectionToken }>) {
+            if (d.param && d.param !== PrismaService && !seamTokens.has(d.param)) controllerDepTokens.set(d.param, true);
+          }
         }
       }
+      let tb = Test.createTestingModule({ imports: [...imports, stubPrismaModule(prismaStub, [...controllerDepTokens.keys()])] as never });
+      for (const t of overrideTokens) tb = tb.overrideProvider(t as never).useValue({});
       tb = tb.overrideModule(OutboxModule).useModule(stubModule('OutboxStubT22'))
-        .overrideModule(ProvidersModule).useModule(stubModule('ProvidersStubT22'));
+        .overrideModule(ProvidersModule).useModule(stubModule('ProvidersStubT22'))
+        .overrideGuard(ProductKeyGuard).useValue({ canActivate: () => true });
       return tb.compile();
     };
 
@@ -777,15 +791,22 @@ describe('pay-admin-owner service seams, HTTP boundary, timer and Nest wiring (T
     }
   });
 
-  it('T-28 default-OFF boot parity: PayModule/CommissionsModule imports and exports unchanged (no module wiring needed for optional client)', () => {
+  it('T-28 default-OFF boot parity: PayModule/CommissionsModule imports and exports unchanged (no module wiring needed for optional client)', async () => {
+    const { PayAdminOwnerClientModule } = await import('../pay-admin-owner-port/pay-admin-owner-client.module');
+    const { PAY_ADMIN_OWNER_CLIENT } = await import('../common/ports/pay-admin-owner-port');
     expect(Reflect.getMetadata('imports', PayModule)).toEqual([ProvidersModule]);
     expect(Reflect.getMetadata('imports', CommissionsModule)).toEqual([OutboxModule]);
     const payExports = Reflect.getMetadata('exports', PayModule) as unknown[];
     const commExports = Reflect.getMetadata('exports', CommissionsModule) as unknown[];
     expect(payExports).toEqual(expect.arrayContaining([PayWebhookInboxService, PspConfigService]));
     expect(commExports).toEqual(expect.arrayContaining([MarketplaceCommissionService]));
-    expect(payExports.some((t) => String(t).includes('PAY_ADMIN_OWNER'))).toBe(false);
-    expect(commExports.some((t) => String(t).includes('PAY_ADMIN_OWNER'))).toBe(false);
+    expect(payExports).not.toContain(PAY_ADMIN_OWNER_CLIENT);
+    expect(commExports).not.toContain(PAY_ADMIN_OWNER_CLIENT);
+    for (const m of [PayModule, CommissionsModule]) {
+      expect(Reflect.getMetadata('imports', m)).not.toContain(PayAdminOwnerClientModule);
+      const providers = Reflect.getMetadata('providers', m) as unknown[];
+      expect(providers.some((p) => typeof p === 'symbol' || (p as { provide?: unknown } | null)?.provide === PAY_ADMIN_OWNER_CLIENT)).toBe(false);
+    }
   });
 
   it('T-29 no secret-like key in any projected result or HTTP error body (recursive key scan)', async () => {
@@ -825,9 +846,10 @@ function stubModule(name: string) {
   return S;
 }
 
-function stubPrismaModule(prismaStub: unknown) {
+function stubPrismaModule(prismaStub: unknown, extraTokens: InjectionToken[] = []) {
+  const providers = [{ provide: PrismaService, useValue: prismaStub }, ...extraTokens.map((t) => ({ provide: t, useValue: {} }))];
   @Global()
-  @Module({ providers: [{ provide: PrismaService, useValue: prismaStub }], exports: [PrismaService] })
+  @Module({ providers, exports: providers.map((p) => p.provide) })
   class StubPrismaModule {}
   return StubPrismaModule;
 }
