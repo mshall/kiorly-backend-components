@@ -10,3 +10,11 @@ export {
   AUDIT_DRAIN_PORT_NAME, AUDIT_DRAIN_PORT_OP, AUDIT_DRAIN_ERROR, assertAuditDrainPortInput, AuditDrainPortHandlers, AuditDrainPortModule,
   remoteAuditDrainProducer, type AuditDrainPortClient, type RemoteAuditDrainProducerOptions,
 } from './audit-drain-port';
+
+// P12-30-F1 (Q-040) owner read port `audit-chain-reader.latest`: the owner-side handler module + the Marketplace-side RemoteAuditChainReader (same audit-outbox entry,
+// audit-outbox-public facade only: the comms-core closure must not grow service-ports).
+export {
+  AUDIT_CHAIN_READ_PORT_NAME, AUDIT_CHAIN_READ_PORT_OP, AUDIT_CHAIN_READ_ERROR, assertAuditChainReadPortInput, normalizeAuditChainLatestAnswer,
+  toAuditChainLatestWire, AuditChainReadPortHandlers, AuditChainReadPortModule, RemoteAuditChainReader, auditChainReaderPortMode,
+  assertAuditChainReaderPortConfig, type AuditChainLatestWire, type AuditChainReadPortClient, type RemoteAuditChainReaderOptions,
+} from './audit-chain-read-port';

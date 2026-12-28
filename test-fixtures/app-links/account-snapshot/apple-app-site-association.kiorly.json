@@ -1,0 +1,17 @@
+{
+  "$comment": "TEMPLATE (GRW-P1-H). Kiorly patient app. Serve unchanged at https://kiorly.com/.well-known/apple-app-site-association (Content-Type application/json, NO redirect, no .json extension). The Kiorly API renders this file from config (APPLE_TEAM_ID) at GET /.well-known/apple-app-site-association; replace TODO_NEEDS_HUMAN_APPLE_TEAM_ID once the Apple Developer account exists (NEEDS_HUMAN). Remove this $comment key when publishing. Only the listed paths open the app; the app itself ignores every URL-valued parameter.",
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["TODO_NEEDS_HUMAN_APPLE_TEAM_ID.com.kiorly.app"],
+        "components": [
+          { "/": "/ar/*/doctor/*" }, { "/": "/en/*/doctor/*" },
+          { "/": "/ar/*/clinic/*" }, { "/": "/en/*/clinic/*" },
+          { "/": "/ar/*/invite/*" }, { "/": "/en/*/invite/*" }, { "/": "/invite/*" },
+          { "/": "/r/*" }, { "/": "/q/*" },
+          { "/": "/appointment/*" }, { "/": "/a/*" }
+        ]
+      }
+    ]
+  }
+}
