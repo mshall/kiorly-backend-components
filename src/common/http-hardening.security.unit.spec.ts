@@ -1,5 +1,6 @@
 import { allowedCorsOrigins, assertProductionSecrets, corsOriginAllowed, insecureProductionSecrets, KIORLY_DEV_SECRET_DEFAULTS, securityHeaderMap, securityHeaders, PARTNER_SECRET_VARS, publishedPartnerSecrets, swaggerEnabled, trustedProxyHops, isBusinessOnlyProfile, requiredSecretDefaults, scopedSecretFallback } from './security';
 import { providerEnv } from './providers/env';
+import { randomBytes } from 'node:crypto';
 import { PARTNER_DEV_DEFAULTS } from '@kiorly/contracts';
 
 /** Pentest 2026-11 regression tests: CORS allow-list, security headers, swagger gating, published-dev-secret refusal, trusted proxy hops. */
@@ -52,7 +53,7 @@ describe('http hardening (security)', () => {
     expect(() => assertProductionSecrets({ NODE_ENV: 'development' })).not.toThrow();
     const strong = Object.fromEntries(Object.keys(devEnv).map((k) => [k, `prod-${k}-${'x'.repeat(40)}`]));
     expect(insecureProductionSecrets({ NODE_ENV: 'production', ...strong }, devEnv)).toEqual([]);
-    expect(insecureProductionSecrets({ NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }, devEnv)).toEqual([]);
+    expect(insecureProductionSecrets({ NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }, devEnv)).toEqual(['FIELD_ENCRYPTION_KEY']); // Q-483: the override never covers the field key
     expect(() => assertProductionSecrets({ NODE_ENV: 'production', ...devEnv })).not.toThrow(/kx_dev_secret_change_me/); // names, never values
   });
   it('partner secrets: unset is allowed in production, a published or placeholder value is not', () => {
@@ -226,9 +227,10 @@ describe('C2 role-scoped production secrets (opt-in `ownedSecrets`)', () => {
     const env = { ...prodWith(['FIELD_ENCRYPTION_KEY']), KIORLY_DEPLOYMENT_PROFILE: 'business-only', PAYMENT_MODE: 'real' };
     expect(() => assertProductionSecrets(env, { ownedSecrets: ['FIELD_ENCRYPTION_KEY', 'KIORLY_CLIENT_SECRET'] })).toThrow(/KIORLY_CLIENT_SECRET/);
   });
-  it('non-production and the staging override behave as before', () => {
+  it('non-production behaves as before; the staging override still covers the other owned secrets but never the field-encryption key (Q-483)', () => {
     expect(() => assertProductionSecrets({ NODE_ENV: 'development' }, { ownedSecrets: owned })).not.toThrow();
-    expect(() => assertProductionSecrets({ NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }, { ownedSecrets: owned })).not.toThrow();
+    expect(() => assertProductionSecrets({ NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }, { ownedSecrets: owned })).toThrow(/FIELD_ENCRYPTION_KEY/);
+    expect(() => assertProductionSecrets({ NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true', FIELD_ENCRYPTION_KEY: strong('FIELD_ENCRYPTION_KEY') }, { ownedSecrets: owned })).not.toThrow();
   });
   it('an empty list means the service owns none of the seven, still checks partner secrets', () => {
     expect(() => assertProductionSecrets({ NODE_ENV: 'production' }, { ownedSecrets: [] })).not.toThrow();
@@ -247,5 +249,73 @@ describe('C2 role-scoped production secrets (opt-in `ownedSecrets`)', () => {
     expect(msg).toContain('FIELD_ENCRYPTION_KEY');
     expect(msg).not.toContain(leaky);
     for (const v of Object.values(KIORLY_DEV_SECRET_DEFAULTS)) expect(msg).not.toContain(v);
+  });
+});
+
+describe('Q-483 field-encryption key: fails closed outside local development, no insecure-defaults override', () => {
+  const KEY = 'FIELD_ENCRYPTION_KEY';
+  const others = Object.keys(KIORLY_DEV_SECRET_DEFAULTS).filter((k) => k !== KEY);
+  const strongOthers = Object.fromEntries(others.map((k) => [k, `prod-${k}-${randomBytes(24).toString('hex')}`]));
+  const realKey = () => randomBytes(32).toString('base64');
+  const tag = () => randomBytes(4).toString('hex');
+  /** Class label -> value (generated per run; the built-in default is referenced, never spelled). */
+  const badKeys: Array<[string, string | undefined]> = [
+    ['missing', undefined],
+    ['blank', '  '],
+    ['built-in default', KIORLY_DEV_SECRET_DEFAULTS[KEY]],
+    ['change_me placeholder', `${tag()}_change_me`],
+    ['dev-only placeholder', `dev-only-${tag()}`],
+    ['unresolved secret reference', `secretref:${tag()}`],
+    ['base64 of a dev-only marker', Buffer.from(`dev-only-${tag()}-field-key`).toString('base64')],
+  ];
+  const nonLocal = ['test', 'staging', 'pilot', 'prod', 'production', 'TEST', ' Staging ', 'unrecognised-env'];
+  const contexts: Array<[string, Record<string, string>]> = [
+    ['NODE_ENV=production', { NODE_ENV: 'production', ...strongOthers }],
+    ['NODE_ENV=production with the override', { NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }],
+    ['NODE_ENV=production Business-only with the override', { NODE_ENV: 'production', KIORLY_DEPLOYMENT_PROFILE: 'business-only', PAYMENT_MODE: 'real', ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }],
+    ...nonLocal.map((kx): [string, Record<string, string>] => [`KX_ENV=${JSON.stringify(kx)}`, { NODE_ENV: 'development', KX_ENV: kx }]),
+    ...nonLocal.map((kx): [string, Record<string, string>] => [`KX_ENV=${JSON.stringify(kx)} with the override`, { NODE_ENV: 'test', KX_ENV: kx, ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }]),
+  ];
+  const withKey = (base: Record<string, string>, v: string | undefined): Record<string, string> => {
+    const e = { ...base };
+    if (v === undefined) delete e[KEY]; else e[KEY] = v;
+    return e;
+  };
+
+  it.each(contexts)('%s: a missing, blank, default or placeholder key refuses to start', (_label, base) => {
+    for (const [cls, v] of badKeys) {
+      expect([cls, insecureProductionSecrets(withKey(base, v), KIORLY_DEV_SECRET_DEFAULTS).includes(KEY)]).toEqual([cls, true]);
+      expect(() => assertProductionSecrets(withKey(base, v))).toThrow(/FIELD_ENCRYPTION_KEY/);
+    }
+  });
+  it.each(contexts)('%s: a real (random) key is accepted', (_label, base) => {
+    expect(() => assertProductionSecrets(withKey(base, realKey()))).not.toThrow();
+  });
+  it('a service that declares it owns the key gets the same check under a non-local KX_ENV and under the override', () => {
+    for (const base of [{ NODE_ENV: 'development', KX_ENV: 'staging' }, { NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }]) {
+      for (const [, v] of badKeys) expect(() => assertProductionSecrets(withKey(base, v), { ownedSecrets: [KEY] })).toThrow(/FIELD_ENCRYPTION_KEY/);
+      expect(() => assertProductionSecrets(withKey(base, realKey()), { ownedSecrets: [KEY] })).not.toThrow();
+    }
+  });
+  it('the override still covers the other dev-only secrets (and partner secrets), only the field-encryption key is excluded from it', () => {
+    const env = { NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true', ...KIORLY_DEV_SECRET_DEFAULTS, KIORLY_LAB_CLIENT_SECRET: PARTNER_DEV_DEFAULTS.lab.clientSecret };
+    expect(insecureProductionSecrets(env, KIORLY_DEV_SECRET_DEFAULTS)).toEqual([KEY]);
+    let msg = '';
+    try { assertProductionSecrets(env); } catch (e) { msg = (e as Error).message; }
+    expect(msg).toContain(KEY);
+    for (const name of [...others, 'KIORLY_LAB_CLIENT_SECRET']) expect(msg).not.toContain(name);
+    expect(() => assertProductionSecrets({ ...env, [KEY]: realKey() })).not.toThrow();
+  });
+  it('local development is unchanged: NODE_ENV other than production with KX_ENV unset, empty, local or dev accepts every key class', () => {
+    const local = [{ NODE_ENV: 'development' }, { NODE_ENV: 'test' }, { NODE_ENV: 'development', KX_ENV: '' }, { NODE_ENV: 'development', KX_ENV: 'local' }, { NODE_ENV: 'test', KX_ENV: 'dev' }, { NODE_ENV: 'development', KX_ENV: ' Local ' }];
+    for (const base of local) for (const [, v] of badKeys) expect(() => assertProductionSecrets(withKey(base, v))).not.toThrow();
+  });
+  it('the refusal names the setting only, never the value', () => {
+    for (const v of [`${tag()}-${tag()}_change_me`, KIORLY_DEV_SECRET_DEFAULTS[KEY]]) {
+      let msg = '';
+      try { assertProductionSecrets({ NODE_ENV: 'development', KX_ENV: 'pilot', [KEY]: v }); } catch (e) { msg = (e as Error).message; }
+      expect(msg).toContain(KEY);
+      expect(msg).not.toContain(v);
+    }
   });
 });
