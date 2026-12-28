@@ -1,8 +1,10 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { cfg } from '../common/config';
 import { decryptField, encryptField } from '../common/crypto';
 import { badRequest, conflict, notFound } from '../common/errors';
 import { newId } from '../common/ids';
+import { PAY_ADMIN_OWNER_CLIENT, assertPayAdminOwnerInput, payAdminOwnerRemoteMode, payAdminTimerEnabled, type PayAdminOwnerClientLike } from '../common/ports/pay-admin-owner-port';
+import { toPayAdminOwnerApiError, wrapPayAdminSeam } from '../common/ports/pay-admin-owner-http-error';
 import { PrismaService } from '../prisma/prisma.service';
 import { classifyFailure, inboxBackoffMs } from './failure-class';
 import { PSP_EVENT_TYPES } from '../common/providers/vendors/psp-event';
@@ -31,11 +33,23 @@ export class PayWebhookInboxService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   /** Signature rejections per PSP since start (an invalid-webhook spike alert reads this; mandate section 38). */
   readonly invalidSignatures = new Map<string, number>();
-  constructor(private readonly prisma: PrismaService, private readonly pay: PayService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly pay: PayService,
+    @Optional() @Inject(PAY_ADMIN_OWNER_CLIENT) private readonly payAdminClient?: PayAdminOwnerClientLike,
+  ) {}
 
   onModuleInit() {
     this.pay.webhookInbox = { enabled: () => payWebhookInboxOn(), accept: (psp, ev, raw) => this.accept(psp, ev, raw), rejected: (psp) => { this.invalidSignatures.set(psp, (this.invalidSignatures.get(psp) ?? 0) + 1); } };
-    if (cfg().jobsEnabled) { this.timer = setInterval(() => { if (payWebhookInboxOn()) void this.drain().catch(() => undefined); }, 30_000); this.timer.unref(); }
+    let timerOn = false;
+    try { timerOn = cfg().jobsEnabled && payAdminTimerEnabled(process.env); } catch { timerOn = false; }
+    if (timerOn) {
+      this.timer = setInterval(() => {
+        try { if (!payAdminTimerEnabled(process.env)) return; } catch { return; }
+        if (payWebhookInboxOn()) void this.drain().catch(() => undefined);
+      }, 30_000);
+      this.timer.unref();
+    }
   }
   onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
 
@@ -79,11 +93,21 @@ export class PayWebhookInboxService implements OnModuleInit, OnModuleDestroy {
 
   /** Retry FAILED rows whose back-off has passed. Also picks up rows left PROCESSING by a crashed process after 10 minutes. */
   async drain(limit = 50, now = new Date()): Promise<{ processed: number; failed: number; dead: number }> {
-    await this.prisma.payWebhookInbox.updateMany({ where: { state: 'PROCESSING', updatedAt: { lt: new Date(now.getTime() - 10 * 60_000) } }, data: { state: 'FAILED', lastError: 'STALE_PROCESSING' } });
-    const due = await this.prisma.payWebhookInbox.findMany({ where: { state: { in: ['RECEIVED', 'FAILED'] }, nextAttemptAt: { lte: now } }, orderBy: { receivedAt: 'asc' }, take: limit, select: { id: true } });
-    const out = { processed: 0, failed: 0, dead: 0 };
-    for (const r of due) { const s = (await this.processRow(r.id)).state; if (s === 'PROCESSED') out.processed++; else if (s === 'DEAD') out.dead++; else out.failed++; }
-    return out;
+    let remote = false;
+    try { remote = payAdminOwnerRemoteMode(process.env); } catch { throw toPayAdminOwnerApiError({ status: 503, code: 'PAY_ADMIN_OWNER_UNAVAILABLE' }); }
+    if (remote !== true) {
+      await this.prisma.payWebhookInbox.updateMany({ where: { state: 'PROCESSING', updatedAt: { lt: new Date(now.getTime() - 10 * 60_000) } }, data: { state: 'FAILED', lastError: 'STALE_PROCESSING' } });
+      const due = await this.prisma.payWebhookInbox.findMany({ where: { state: { in: ['RECEIVED', 'FAILED'] }, nextAttemptAt: { lte: now } }, orderBy: { receivedAt: 'asc' }, take: limit, select: { id: true } });
+      const out = { processed: 0, failed: 0, dead: 0 };
+      for (const r of due) { const s = (await this.processRow(r.id)).state; if (s === 'PROCESSED') out.processed++; else if (s === 'DEAD') out.dead++; else out.failed++; }
+      return out;
+    }
+    const client = this.payAdminClient;
+    if (!client) throw toPayAdminOwnerApiError({ status: 503, code: 'PAY_ADMIN_OWNER_UNAVAILABLE' });
+    return wrapPayAdminSeam(async () => {
+      const v = assertPayAdminOwnerInput('payWebhookInboxDrain', { limit });
+      return client.payWebhookInboxDrain({ limit: typeof v.limit === 'number' ? v.limit : 50 });
+    });
   }
 
   /** Authorised manual replay (ops user, written reason, audited). Only FAILED or DEAD rows; the retry budget starts again. */
@@ -100,7 +124,19 @@ export class PayWebhookInboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Ops list: metadata only (never the event or raw body). */
-  async list(state?: string, take = 100) {
+  async list(state?: string, take?: number) {
+    let remote = false;
+    try { remote = payAdminOwnerRemoteMode(process.env); } catch { throw toPayAdminOwnerApiError({ status: 503, code: 'PAY_ADMIN_OWNER_UNAVAILABLE' }); }
+    if (remote !== true) return this.listLocal(state, take);
+    const client = this.payAdminClient;
+    if (!client) throw toPayAdminOwnerApiError({ status: 503, code: 'PAY_ADMIN_OWNER_UNAVAILABLE' });
+    return wrapPayAdminSeam(async () => {
+      const v = assertPayAdminOwnerInput('payWebhookInboxList', { state, take });
+      return client.payWebhookInboxList(v);
+    });
+  }
+
+  private async listLocal(state?: string, take = 100) {
     const rows = await this.prisma.payWebhookInbox.findMany({ where: state ? { state } : {}, orderBy: { receivedAt: 'desc' }, take: Math.min(Math.max(take, 1), 500), select: { id: true, psp: true, eventId: true, eventType: true, paymentRef: true, state: true, result: true, attempts: true, failureClass: true, lastError: true, replays: true, lastReplayBy: true, lastReplayAt: true, receivedAt: true, processedAt: true, nextAttemptAt: true } });
     return rows;
   }
