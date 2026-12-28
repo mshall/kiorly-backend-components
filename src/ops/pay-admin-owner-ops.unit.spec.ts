@@ -1,6 +1,6 @@
 /**
  * Item 6: RED tests FIRST for narrow `pay-admin-owner` owner port covering the 4 Marketplace admin probes.
- * Design note (revision 4, addresses DeepSeek r3 review R2a/R2b/R2c and notes 1-3): `design/p12-16-pay-admin-owner-port.md`.
+ * Design note (revision 5, addresses DeepSeek r4 review F1 fail-closed mis-wire and F2 undefined-key normalization): `design/p12-16-pay-admin-owner-port.md`.
  * Synthetic values only. Expected to FAIL on this draft PR (module/port def not implemented yet); `tsc --noEmit` passes.
  * No production file is edited by this PR.
  */
@@ -175,6 +175,8 @@ describe('item 6 pay-admin-owner contract, boot guards and validators (RED until
     expect400(() => c.assertPayAdminOwnerInput('bogusOp', {}));
     expect(c.assertPayAdminOwnerInput('payWebhookInboxList', {})).toEqual({});
     expect(c.assertPayAdminOwnerInput('payWebhookInboxList', { state: 'FAILED', take: 25 })).toEqual({ state: 'FAILED', take: 25 });
+    expect(c.assertPayAdminOwnerInput('payWebhookInboxList', { state: undefined, take: undefined })).toEqual({});
+    expect(c.assertPayAdminOwnerInput('payWebhookInboxList', { state: 'FAILED', take: undefined })).toEqual({ state: 'FAILED' });
     for (const bad of [{ state: 'BOGUS' }, { take: 0 }, { take: 501 }, { state: 'FAILED', extra: 1 }]) expect400(() => c.assertPayAdminOwnerInput('payWebhookInboxList', bad));
     expect(c.assertPayAdminOwnerInput('payWebhookInboxDrain', {})).toEqual({ limit: 50 });
     expect(c.assertPayAdminOwnerInput('payWebhookInboxDrain', { limit: 10 })).toEqual({ limit: 10 });
