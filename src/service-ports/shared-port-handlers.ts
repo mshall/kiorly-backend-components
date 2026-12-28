@@ -126,6 +126,10 @@ export class SharedPortHandlers implements OnModuleInit {
       this.registry.register('patient-identity', 'addDependant', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.addDependantCommand(i); });
       this.registry.register('patient-identity', 'updateDependant', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.updateDependantCommand(i); });
       this.registry.register('patient-identity', 'removeDependant', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.removeDependantCommand(i); });
+      // Q-308 (C10 S3a): the two CareFamilyGrant write commands. Same owner-only registration, per-handler re-check, mutating non-durable
+      // idempotency-key transport semantics and narrow non-identifying answers (rules in patient/care-grant-write-ops.ts and patient.service.ts).
+      this.registry.register('patient-identity', 'updateCareFamilyGrantScopes', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.updateCareFamilyGrantScopesCommand(i); });
+      this.registry.register('patient-identity', 'revokeCareFamilyGrant', async (i: unknown) => { if (!isPortServed('patient-identity')) throw notServed(); return this.patients.revokeCareFamilyGrantCommand(i); });
     }
     this.registry.register('pay', 'intentForBooking', async (i: { bookingId: string }) => {
       const p = i?.bookingId ? await this.pay.intentForBooking(String(i.bookingId)) : null;
