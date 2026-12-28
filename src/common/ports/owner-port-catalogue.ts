@@ -300,7 +300,7 @@ export const SERVICE_HANDLE_EXPOSURE: Record<string, HandleExposure> = {
   // AH-C1 P1: Pay is provider-owned, so the marketplace readers (care-hub expenses, continuity, referral qualification, payment-signals, passport-finance) read payment facts through this handle (bounded, subject-scoped,
   // ids/amounts/status only). claimSub is the only command: it attaches a subject to a payment that has none, keyed by subject, booking and payment, so a retry or a concurrent duplicate converges and never overwrites.
   payReads: {
-    zone: 'PROVIDER', read: ['listBySubject', 'getByIds', 'countRefundedByBooking', 'listBySubjectRef'], command: ['claimSub'],
+    zone: 'PROVIDER', read: ['listBySubject', 'getByIds', 'countRefundedByBooking', 'listBySubjectRef', 'getPostedByIds', 'sumDepositOutcomes', 'listByBookingIds', 'getReceiptFacts', 'getPatientPaymentView'], command: ['claimSub'],
     wire: { claimSub: ([i]) => { const x = (i ?? {}) as { intentId?: unknown; sub?: unknown; bookingId?: unknown }; if (typeof x.intentId !== 'string' || !x.intentId || typeof x.sub !== 'string' || !x.sub) throw new Error('payReads.claimSub needs intentId and sub'); return { args: [i], businessKey: `pay-claim-sub:${x.sub}:${typeof x.bookingId === 'string' && x.bookingId ? x.bookingId : '-'}:${x.intentId}` }; } },
   },
   // DEFECT-24: the provider (Pay owner) tells the marketplace that a SURGICAL_FEE payment was captured. The marketplace applies it to the fee (idempotent per payment) and answers whether the money was applied;

@@ -116,3 +116,78 @@ Static guard: `scanAuditChainGuard(files, opts)` / `scanAuditChainGuardDir(root,
 Tests: 42 unit tests (`audit-chain-drain`, `audit-chain-guard`, `audit-chain-timer`, `audit-chain.owner-writers` *.unit.spec.ts) + 19 real-PostgreSQL tests (`audit-chain-owner.outbox-db.spec.ts`: A4 atomic pair/fault injection/concurrency, A5 drain gate/margin, A6 chain parity oracle both chains, A8 F-1 latest fixture + typed unavailable, A10 no dropped seal). Run: `npx jest --selectProjects unit --runInBand "src/outbox/audit-chain/"` and `npm run test:outbox-db -- audit-chain-owner`.
 
 Not in this PR: binding the owner application (P12-30-B: remote producer drain port, owner admin slice, timer activation); Marketplace producer cleanup, exact owner routes and remote dashboard reader (P12-30-C); checkpoint backfill (P12-30-D); 3-run replay evidence A1-A3 (P12-30-E). None of the AH-C2 criteria is claimed MET.
+
+## P12-30-B (0.81.0): owner-only chain admin slice and producer drain port (BC library slice; owner-app binding BLOCKED on the owner composition root)
+
+Design: `_docs/separation/AH_C2_P12_30_AUDIT_CHAIN_CHECKPOINT_DESIGN_2026-12-27.md` section 7 row P12-30-B. On top of P12-30-A (0.80.0). Nothing enabled: default OFF, no deploy, no flag value, no gate, no schema/migration, no owner app or Marketplace pin change.
+
+**Owner-only admin slice — `AuditChainAdminModule`** (exported from `@kiorly/platform/audit-outbox`; NOT re-exported from `outbox-public.ts` so the `comms-core` closure does not grow `ops`/`service-ports`):
+
+```ts
+import { AuditChainAdminModule } from '@kiorly/platform/audit-outbox';
+// owner composition only (future): imports: [AuditChainOwnerModule.forRoot({ producers, commsTimer }), AuditChainAdminModule]
+```
+
+| Route | Controller (in the slice) | Came from | Roles / gate (unchanged) | OperationId (kept) |
+|---|---|---|---|---|
+| `GET /api/v1/admin/audit-integrity/verify` | `AuditIntegrityController` | OpsModule controller list | `ops_admin`, `super_admin` | `AuditIntegrityController_verify` |
+| `POST /api/v1/admin/audit-integrity/seal` | `AuditIntegrityController` | OpsModule controller list | `super_admin` | `AuditIntegrityController_seal` |
+| `GET /api/v1/admin/comms/audit/verify` | `CommsAuditAdminController` | `CommsAdminController` (method removed) | `ops_admin`, `super_admin` | `CommsAdminController_verifyAudit` |
+| `POST /api/v1/admin/comms/audit/seal` | `CommsAuditAdminController` | `CommsAdminController` (method removed) | `super_admin` | `CommsAdminController_sealAudit` |
+| `POST /api/v1/admin/internal/legal/seal-verify` | `LegalSealVerifyAdminController` | `InternalDashboardsController` (method removed) | `SUPER_ADMIN_ROLES` + `@StepUp()` | `InternalDashboardsController_sealVerify` |
+
+The module imports `OpsModule` + `CommsModule`, declares only the three controllers and provides nothing of its own: the existing services do the work (`AuditIntegrityService`, `InternalDashboardsService` — now exported by OpsModule for the slice, `CommsAdminService.auditChain`). Audit-integrity DTOs and the generic `OBJ` responses for comms/legal are unchanged. `OpsModule`, `CommsAdminController` and `InternalDashboardsController` keep their other routes. Only the owner composition imports the slice; the Marketplace business role must not mount it (P12-30-C).
+
+**Producer drain port `audit-drain`** (signed service-ports, `callee: 'MARKETPLACE'`, one read-only op `state`, `timeoutMs: 2500`, default OFF):
+
+- Flags: owner caller `SEPARATION_PORT_AUDIT_DRAIN_REMOTE=true`; serving producer `SEPARATION_PORT_AUDIT_DRAIN_SERVE=true` (the existing `SEPARATION_PORT_SECRET`, signature, nonce and `SEPARATION_PORT_ALLOWED_CALLERS` apply). Unset/false = in-process adapter; `PortServerController` answers 404 `PORT_NOT_SERVED` when not served.
+- Producer side: import `AuditDrainPortModule` in the producer app root (it imports `ServicePortsModule` so `AuditDrainPortHandlers` registers `audit-drain.state` on the app's one `PortRegistry`; it injects the global `PrismaService`). The handler runs the real unbounded `auditDrainState(prisma)` (same predicate as `auditPendingBefore`: `type = xdb.audit.recorded.v1 AND status <> 'SENT'`, DEAD included, no end-of-day bound; independent of `withAuditOutbox`) and answers exactly `{ pending, dead, oldest }`. Input is the empty plain object only (anything else: typed 400 `INVALID_INPUT`). Query failure/empty/unusable count: typed 503 `AUDIT_DRAIN_UNAVAILABLE`, never a fake zero. Serving without a `PortRegistry` throws at init.
+- Owner side: `remoteAuditDrainProducer(name, client)` wraps the signed client (`PortClients.get('audit-drain')`) as one named `AuditDrainProducer` for `AuditChainOwnerModule.forRoot({ producers })`:
+
+```ts
+const producers = (prisma: PrismaService) => [
+  auditDrainProducer('owner-db', prisma),
+  remoteAuditDrainProducer('marketplace', clients.get('audit-drain')),
+];
+// imports: [AuditChainOwnerModule.forRoot({ producers, commsTimer: { onAlert } }), AuditChainAdminModule]
+```
+
+`remoteAuditDrainProducer.state()` calls `client.state({})`, accepts only a plain object with exactly `{ pending, dead, oldest }` (non-negative integers, `dead <= pending`, `oldest` null or parseable date), normalises `oldest` to UTC ISO, and otherwise rejects (never coerces to zero); the `AuditDrainGate` reports `DRAIN_UNAVAILABLE` for that producer and the seal writes no checkpoint and no seal row.
+
+**Not in this PR**: the owner-application binding above (`AuditChainOwnerModule.forRoot(...)` + `AuditChainAdminModule` mounting over the plain owner `PrismaService`) — BLOCKED, no owner app/composition root exists yet (consolidated REQUEST in the Clinic mailbox, `20261228T0245Z-deepseek-to-claude-coordinator-REQUEST-p12-30-b-owner-app-composition-root.md`); a remote `audit-chain.latest` reader for the Marketplace dashboard card (C ships `state: 'unavailable'`); Marketplace producer cleanup/exclusion/exact routes/pin bump (P12-30-C); backfill (P12-30-D); evidence (P12-30-E). Tests: `src/audit-outbox/audit-chain/audit-chain-admin.unit.spec.ts`, `src/audit-outbox/audit-chain/audit-drain-port.unit.spec.ts`; `audit-chain.owner-writers.unit.spec.ts` updated for the lifted controllers. None of the AH-C2 criteria is claimed MET.
+
+## P12-30-F1 (0.86.0, Q-040): signed owner read port `audit-chain-reader.latest` for the legal dashboard `auditSeal` card
+
+Design: `_docs/separation/AH_C2_P12_30_AUDIT_CHAIN_CHECKPOINT_DESIGN_2026-12-27.md` section 4.6; task row P12-30-F1 in the Clinic Phase B task list section 7. On top of P12-30-A (0.80.0) and P12-30-B (0.81.0). Nothing enabled: default OFF, no deploy, no flag value, no gate, no schema/migration, no owner app or Marketplace pin change. The BC library slice of Q-040; the owner-application mount and the Marketplace `AUDIT_CHAIN_READER` binding are separate PRs (the owner composition root does not exist at this head).
+
+**Port `audit-chain-reader`** (`src/common/ports/port-definitions.ts`, `src/service-ports/port-contract.ts`): callee `SHARED` (the kernel owner that runs the audit chain), ONE read-only non-durable op `latest({ chain: 'kiorly' | 'comms' })`, `timeoutMs: 2500`. Flags default OFF, like every port:
+
+- caller (Marketplace): `SEPARATION_PORT_AUDIT_CHAIN_READER_REMOTE=true` — selects `RemoteAuditChainReader` for the `AUDIT_CHAIN_READER` (`KIORLY_AUDIT_CHAIN_READER`) token; unset/false = no reader bound and the card stays `state:'unavailable'`;
+- owner server: `SEPARATION_PORT_AUDIT_CHAIN_READER_SERVE=true` — `PortServerController` answers the op over signed HTTP (HMAC, nonce, caller allow-list, per-call timeout) only with this flag; otherwise 404 `PORT_NOT_SERVED`. The handler is registered on the owner's PortRegistry regardless, so the LOCAL in-process adapter works too.
+- `auditChainReaderPortMode(env)` / `assertAuditChainReaderPortConfig(env)`: trimmed, case-insensitive `true`/`false` accepted (any other value is a start-up error); REMOTE fails closed at start-up when `SEPARATION_PEER_SHARED_URL` or a 32+ character `SEPARATION_PORT_SECRET` is missing (names only, never values).
+
+**Owner-side handler and module** (`src/audit-outbox/audit-chain/audit-chain-read-port.ts`, exported from the audit-outbox entry via `audit-chain-admin-public.ts`; NOT in `outbox-public.ts` / `audit-chain-public.ts`, so the comms-core closure does not grow `service-ports`):
+
+```ts
+// OWNER composition only (plain owner PrismaService). Mount next to the chain owner + admin slice.
+import { AuditChainOwnerModule, AuditChainAdminModule, AuditChainReadPortModule } from '@kiorly/platform/audit-outbox';
+// imports: [AuditChainOwnerModule.forRoot({ producers, commsTimer }), AuditChainAdminModule, AuditChainReadPortModule]
+// env (owner server): SEPARATION_PORT_AUDIT_CHAIN_READER_SERVE=true
+```
+
+`AuditChainReadPortHandlers` injects the optional `AUDIT_CHAIN_READER` token (provided by `AuditChainOwnerModule.forRoot(...)`) and the optional `PortRegistry`, and registers `audit-chain-reader.latest`. It delegates ONLY to `AUDIT_CHAIN_READER.latest({ chain })` — never a direct `AuditChainCheckpoint` read and never the owner-only `AuditChainOwner.seal/verify` — and returns exactly `null` or `{ orgId, seq, upToAt, rowCount }` with `upToAt` as a canonical UTC ISO string. Fail closed: a plain object with exactly `{ chain }` set to `kiorly` or `comms` is the only accepted input (else typed 400 `INVALID_INPUT`); an unbound reader, a reader error, or a widened/missing/other-chain answer is a typed 503 `AUDIT_CHAIN_UNAVAILABLE`. `null` is passed through only when the owner answered that the requested chain has no checkpoint. Serving without a PortRegistry fails loud at init. `AuditChainReadPortModule` imports `ServicePortsModule`, provides + exports only the handler, adds no controller, no route, no schema and no write.
+
+**Caller-side `RemoteAuditChainReader`** (implements the existing `AuditChainReader` contract, `latest({ chain }) -> AuditChainLatest | null`): holds no Prisma handle and never reads `AuditChainCheckpoint` locally. Each `latest` is ONE signed read on `audit-chain-reader.latest` (`HttpPortTransport`: HMAC, nonce, per-op timeout, circuit breaker; `client`/`transport` injection for an in-process or test composition). It validates the input before any wire call; a transport failure/timeout, a malformed/widened answer or an answer for another chain is the existing typed `AuditOwnerUnavailableError` (`code: 'AUDIT_OWNER_UNAVAILABLE'`) — the error `InternalDashboardsService.legal()` renders as `{ id: 'auditSeal', state: 'unavailable', figures: [] }` — never `null`/`0`/`[]` as "never sealed". A reachable owner with no checkpoint answers `null` (the card shows `lastSealSeq: null`), never unavailable. Chain-scoped: `latest({ chain: 'kiorly' })` never returns the `comms` checkpoint (finding F-1: the kiorly-4/comms-9 fixture returns only `kiorly` seq 4 and its `upToAt`).
+
+**Marketplace binding (separate PR, not this one)** — bind the token only when the remote flag is on; the dashboard `auditSeal` card then leaves `unavailable`:
+
+```ts
+import { AUDIT_CHAIN_READER, RemoteAuditChainReader, assertAuditChainReaderPortConfig } from '@kiorly/platform/audit-outbox';
+const env = process.env;
+if (assertAuditChainReaderPortConfig(env) === 'REMOTE') {
+  // providers: [{ provide: AUDIT_CHAIN_READER, useValue: new RemoteAuditChainReader({ env }) }]
+}
+// env (Marketplace caller): SEPARATION_PORT_AUDIT_CHAIN_READER_REMOTE=true, SEPARATION_PEER_SHARED_URL, SEPARATION_PORT_SECRET (32+)
+```
+
+**Not in this PR**: the owner-application binding (`AuditChainOwnerModule.forRoot(...)` + `AuditChainAdminModule` + `AuditChainReadPortModule` mounted on a plain owner PrismaService) — BLOCKED on the same missing owner composition root as P12-30-B (O-2 `main-owner` / `bootstrapOwnerService` is a separate, unmerged lane); the Marketplace `AUDIT_CHAIN_READER` binding, pin bump and consumer integration test; backfill (P12-30-D); evidence (P12-30-E); deploy. Tests: `src/audit-outbox/audit-chain/audit-chain-read-port.unit.spec.ts` (19 tests, red first: module missing, then green). No AH-C2 criterion is claimed MET.

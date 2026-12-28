@@ -1,8 +1,7 @@
 /**
- * P12-31 item 5: RED tests FIRST for typed owner dashboard read op `dashboardRead` on the existing `owner-read-platform` port.
- * Design note (revision 3: B1-B6 plus DeepSeek rev-2 F1-F4 red pins): `design/p12-31-dashboard-owner-read-port.md`.
- * Synthetic values only. Expected to FAIL on this draft PR (contract/client/handler not implemented yet); `tsc --noEmit` passes.
- * No production file is edited by this PR.
+ * P12-31 item 5: contract, wire round-trip, owner handler and OwnerDashboardReads client tests for the typed
+ * `dashboardRead` op on the existing `owner-read-platform` port. Synthetic values only.
+ * Design (approved revision 3): `design/p12-31-dashboard-owner-read-port.md`.
  */
 import { describe, expect, it, jest } from '@jest/globals';
 import { PORT_DEFS } from '../common/ports/port-definitions';
@@ -11,37 +10,14 @@ import { encodeWire, decodeWire } from '../service-ports/port-wire-codec';
 import { OwnerPortHandlers } from '../service-ports/owner-port-handlers';
 
 type Q = Record<string, unknown>;
-interface ContractMod {
-  DASHBOARD_READ_PORT: string;
-  DASHBOARD_READ_OP: string;
-  DASHBOARD_READ_ERROR: { BAD_INPUT: string; UNAVAILABLE: string };
-  dashboardReadRemoteMode: (env?: Record<string, string | undefined>) => boolean;
-  assertDashboardQuery: (q: unknown) => Q;
-  buildDashboardPrismaArgs: (q: Q) => Q;
-  runDashboardQueryOnPrisma: (db: unknown, q: unknown) => Promise<unknown>;
-  assertDashboardResult: (kind: string, value: unknown) => unknown;
-}
-interface ClientInstance {
-  run: (q: Q) => Promise<unknown>;
-}
-interface ClientMod {
-  OwnerDashboardReads: new (deps: { prisma: unknown; remote?: { call: (port: string, op: string, input: unknown) => Promise<unknown> }; env?: Record<string, string | undefined> }) => ClientInstance;
-}
-
-async function loadContract(): Promise<ContractMod> {
-  const p = '../common/ports/dashboard-read-port';
-  try { return (await import(p)) as unknown as ContractMod; } catch { throw new Error('RED (expected on design PR): src/common/ports/dashboard-read-port.ts is not implemented yet'); }
-}
-async function loadClient(): Promise<ClientMod> {
-  const p = './owner-dashboard-reads';
-  try { return (await import(p)) as unknown as ClientMod; } catch { throw new Error('RED (expected on design PR): src/ops/owner-dashboard-reads.ts is not implemented yet'); }
-}
+const loadContract = () => import('../common/ports/dashboard-read-port');
+const loadClient = () => import('./owner-dashboard-reads');
 
 const d1 = new Date('2026-12-28T20:00:00.000Z');
 const d0 = new Date('2026-12-28T19:00:00.000Z');
 const commQ = { kind: 'communicationFailedCount', productStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: d0 };
 
-describe('item 5 contract on existing owner-read-platform port (RED until built)', () => {
+describe('item 5 contract on existing owner-read-platform port', () => {
   it('adds dashboardRead (non-mutating, 5000 ms) alongside zoneRead on owner-read-platform with callee SHARED', () => {
     const port = PORT_DEFS['owner-read-platform'];
     expect(port.callee).toBe('SHARED');
@@ -93,7 +69,7 @@ describe('item 5 contract on existing owner-read-platform port (RED until built)
     const c = await loadContract();
     const states = ['FAILED', 'EXPIRED'];
     const since = new Date(d0.getTime());
-    const q = c.assertDashboardQuery({ ...commQ, states, createdAtAfter: since });
+    const q: Q = c.assertDashboardQuery({ ...commQ, states, createdAtAfter: since });
     states.push('SENT');
     since.setTime(0);
     expect((q.states as string[]).length).toBe(2);
@@ -241,12 +217,8 @@ describe('item 5 contract on existing owner-read-platform port (RED until built)
     const build = (getImpl: () => unknown) => {
       const registered: Array<{ port: string; op: string; fn: (i: unknown) => Promise<unknown> }> = [];
       const fakeRegistry = { register: (port: string, op: string, fn: (i: unknown) => Promise<unknown>) => { registered.push({ port, op, fn }); } };
-      try {
-        const handlers = new OwnerPortHandlers(fakeRegistry as never, { get: getImpl } as never, undefined);
-        handlers.onModuleInit();
-      } finally {
-        if (prev === undefined) delete process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE; else process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE = prev;
-      }
+      const handlers = new OwnerPortHandlers(fakeRegistry as never, { get: getImpl } as never, undefined);
+      handlers.onModuleInit();
       const dash = registered.filter((r) => r.op === 'dashboardRead' && r.port === 'owner-read-platform');
       expect(dash).toHaveLength(1);
       return dash[0]!.fn;
@@ -274,7 +246,7 @@ function c_assertShape(v: unknown, d: Date): boolean {
   return Object.keys(o).length === 1 && o.updatedAt instanceof Date && (o.updatedAt as Date).toISOString() === d.toISOString() && !('payloadEnc' in o);
 }
 
-describe('OwnerDashboardReads strict mode, validation boundary and remote fail-closed policy (RED until built)', () => {
+describe('OwnerDashboardReads strict mode, validation boundary and remote fail-closed policy', () => {
   const remoteEnv = { SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE: 'true' };
   function localPrismaSpy() {
     return { communication: { count: jest.fn(async () => 4) }, inboundEventInbox: { count: jest.fn(async () => 3), findFirst: jest.fn(async () => null) } };
@@ -316,7 +288,7 @@ describe('OwnerDashboardReads strict mode, validation boundary and remote fail-c
     const callComm = jest.fn(async (_port: string, _op: string, _input: unknown) => 12);
     const svcComm = new OwnerDashboardReads({ prisma, remote: { call: callComm }, env: remoteEnv });
     await expect(svcComm.run(qDate)).resolves.toBe(12);
-    const a3 = callComm.mock.calls[0]![2] as Q;
+    const a3 = decodeWire(callComm.mock.calls[0]![2]) as Q; // Q-072 B1: the query now crosses the wire encoded; decode it as the owner does
     expect(a3).toEqual({ kind: 'communicationFailedCount', productStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: d0 });
     expect(a3.createdAtAfter).toBeInstanceOf(Date);
     expect(a3.createdAtAfter).not.toBe(dIn);

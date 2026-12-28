@@ -1,0 +1,46 @@
+{
+  "$comment": "GRW-P1-H. The Kiorly patient app (com.kiorly.app). Only the patient host is associated; the app resolves a link by matching its path against a route table, so no URL-valued parameter is ever followed. The Apple Team ID and the Play signing SHA-256 are NEEDS_HUMAN (KX-19 section 04) and come from config at publish time (APPLE_TEAM_ID, ANDROID_SHA256_CERT_FINGERPRINTS), never from this file.",
+  "host": "patient",
+  "iosBundleId": "com.kiorly.app",
+  "androidPackage": "com.kiorly.app",
+  "locales": [
+    "ar",
+    "en"
+  ],
+  "paths": [
+    "/{locale}/{cc}/doctor/*",
+    "/{locale}/{cc}/clinic/*",
+    "/{locale}/{cc}/invite/*",
+    "/invite/*",
+    "/r/*",
+    "/q/*",
+    "/appointment/*",
+    "/a/*"
+  ],
+  "iosPaths": [
+    "/ar/*/doctor/*",
+    "/en/*/doctor/*",
+    "/ar/*/clinic/*",
+    "/en/*/clinic/*",
+    "/ar/*/invite/*",
+    "/en/*/invite/*",
+    "/invite/*",
+    "/r/*",
+    "/q/*",
+    "/appointment/*",
+    "/a/*"
+  ],
+  "androidPathPatterns": [
+    "/ar/..*/doctor/.*",
+    "/en/..*/doctor/.*",
+    "/ar/..*/clinic/.*",
+    "/en/..*/clinic/.*",
+    "/ar/..*/invite/.*",
+    "/en/..*/invite/.*",
+    "/invite/.*",
+    "/r/.*",
+    "/q/.*",
+    "/appointment/.*",
+    "/a/.*"
+  ]
+}
