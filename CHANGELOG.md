@@ -2,6 +2,15 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.83.0 (minor, additive; Q-031: the identity queues view no longer counts `EmpiMergeProposal` itself, the EMPI owner answers through a port; no schema change, no migration, no flag, no gate, nothing deployed)
+
+Clinic PR 850 finding B1 / queue row Q-031: `IdentityQueuesService.patientConflicts` ran a raw `count(*)` on `"EmpiMergeProposal"`, so a service mounting the organization registry but not EMPI still reached an EMPI table (cutting `EmpiModule` left one raw reach).
+
+- **NEW port `PATIENT_CONFLICT_COUNT` / `PatientConflictCountPort { openProposalCount(): Promise<number> }`** (`src/common/ports/patient-conflict-count.port.ts`, pure leaf).
+- **NEW owner-side `EmpiOpenProposalCount` + `@Global() EmpiConflictCountModule`** (`src/empi/empi-conflict-count.ts`), imported by `EmpiModule`: mounting EMPI anywhere binds the token for the whole application; the only `EmpiMergeProposal` count outside `EmpiService` now lives in the EMPI directory.
+- **`IdentityQueuesService`** injects the token with `@Optional()`. Behaviour with EMPI mounted is unchanged (super admin gets the same number, everyone else `null`); with EMPI not mounted the field is `null` (was: an SQL error or a count over a table the service does not own). No raw SQL remains in `organization-registry/`.
+- **Tests (NEW `src/empi/empi-conflict-count.unit.spec.ts`, 6 tests)**: port read, non-super-admin never asks, unbound token gives `null`, owner SQL predicate and bigint/no-row coercion, global binding reaches a consumer that does not import EMPI, unbound without the module. UNVERIFIED locally (no install on this host); CI is the evidence.
+
 ## 0.82.0 (minor, additive; AH-C2 P12-16 PR-2: five owner read ops on `payReads` — N-1 `getPostedByIds`, N-2 `sumDepositOutcomes`, N-3 `listByBookingIds`, N-4 `getReceiptFacts`, N-5 `getPatientPaymentView`; nothing wired in the Marketplace by this PR, money MOCK, no migration, no flag, no gate)
 
 AH-C2 P12-16 PR-2 (inventory `_docs/separation/AH_C2_P12_16_PAY_OWNER_INVENTORY_2026-12-27.md` section 3/8, Clinic; coordinator ORDER `20261228T1130Z` item 2 via lead `build-p12-16-remainder`). Risk 4 (money reads, additive only). The Marketplace pin is unchanged; the PR-4 wiring that consumes these ops, and N-6/N-7, are separate PRs. Nothing deployed, no real data, no card/PSP/checkout field added to a read result.
