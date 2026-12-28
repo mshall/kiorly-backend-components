@@ -318,7 +318,20 @@
     "pay-admin-owner-port/pay-admin-owner-port-public.ts",
     "pay-admin-owner-port/pay-admin-owner-port.unit.spec.ts",
     "pay/pay-admin-owner-seam.unit.spec.ts",
-    "entry/pay-admin-owner-port.ts"
+    "entry/pay-admin-owner-port.ts",
+    "ai/ai-types.ts",
+    "ai/ai-redaction.ts",
+    "ai/ai-country-policy.ts",
+    "ai/ai-e42.ts",
+    "ai/ai-erx.ts",
+    "ai/ai-policy.ts",
+    "ai/model-router.ts",
+    "ai/ai-public.ts",
+    "ai/ai-country-config.unit.spec.ts",
+    "ai/ai-policy.unit.spec.ts",
+    "ai/model-router.unit.spec.ts",
+    "control-plane/ai-flags.unit.spec.ts",
+    "entry/ai.ts"
   ],
   "skip": [
     "prisma/data-split/model-databases.generated.ts",

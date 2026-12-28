@@ -142,10 +142,12 @@ describe('Q-397 flags: default OFF everywhere without AI-FOUNDER evidence', () =
     }
   });
 
-  it('a launch-locked flag still follows the framework: only a human-recorded AI-FOUNDER evidence row can satisfy the gate, never a value row alone', async () => {
+  it('a value row alone never satisfies the gate; AI-FOUNDER evidence only sets gateSatisfied and a normal OFF row still closes the flag', async () => {
     const offRow: Row = { flagKey: KEYS[0], scope: 'GLOBAL', scopeId: '', value: 'OFF', startsAt: null, expiresAt: null };
-    expect(await oldService(clean([], [offRow])).evaluate(KEYS[0], { market: 'EG' })).toMatchObject({ effective: false, reason: 'AWAITING_GATE' });
+    expect(await oldService(clean([], [offRow])).evaluate(KEYS[0], { market: 'EG' })).toMatchObject({ effective: false, reason: 'OFF_GLOBAL' });
     const evidence = [{ flagKey: KEYS[0], gateId: GATE }];
     expect(await snapshotFlag(clean(evidence), 'kiorly', KEYS[0])).toMatchObject({ launchLocked: true, gateSatisfied: true });
+    expect(await snapshotFlag(clean(evidence, [offRow]), 'kiorly', KEYS[0])).toMatchObject({ launchLocked: true, gateSatisfied: true, values: { global: 'OFF' } });
+    expect(await oldService(clean(evidence, [offRow])).evaluate(KEYS[0], { market: 'EG' })).toMatchObject({ effective: false });
   });
 });

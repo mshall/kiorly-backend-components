@@ -162,7 +162,7 @@ describe('Q-397 ModelRouter: task class and local-first routing', () => {
   });
 
   it('maps the taskClass to its own candidate list and refuses an unregistered taskClass with AI_WORKFLOW_NOT_ALLOWED', () => {
-    const router = new ModelRouter(registration({ taskClassCandidates: { CHAT: [{ adapterKey: 'local-vllm', model: 'local-small' }], CLASSIFY: [{ adapterKey: 'mock', model: 'mock-deterministic' }] } }), env({ flags: ALL_ON, records: EMPTY }));
+    const router = new ModelRouter(registration({ taskClassCandidates: { CHAT: [{ adapterKey: 'local-vllm', model: 'local-small' }], CLASSIFY: [{ adapterKey: 'mock', model: 'mock-deterministic' }] } }), env({ flags: ALL_ON }));
     expect(router.route({ agentId: 'assistant', context: CTX })).toMatchObject({ allowed: true, adapterKey: 'local-vllm', taskClass: 'CHAT' });
     const unknown = router.route({ agentId: 'assistant', context: { ...CTX, taskClass: 'NOT_REGISTERED' } });
     expect(unknown).toMatchObject({ allowed: false, code: 'AI_WORKFLOW_NOT_ALLOWED' });
@@ -180,10 +180,12 @@ describe('Q-397 ModelRouter: task class and local-first routing', () => {
   });
 
   it('a candidate is never called when its attempt is refused; only the allowed candidate appears as allowed', () => {
-    const router = new ModelRouter(registration({ agents: agents({ models: ['mock-deterministic'] }) }), env({
-      providerConfigAi: { externalAllowed: false, allowedAdapters: [], baseUrl: 'https://ai.operator.test/v1' },
+    const router = new ModelRouter(registration({
+      agents: agents({ models: ['mock-deterministic'] }),
       workflows: [{ id: 'assistant', flagKey: 'ai_assistant', allowedDataClasses: ['SYNTHETIC'], allowedAdapters: ['local-vllm', 'mock'] }],
       taskClassCandidates: { CHAT: [{ adapterKey: 'local-vllm', model: 'local-small' }, { adapterKey: 'mock', model: 'mock-deterministic' }] },
+    }), env({
+      providerConfigAi: { externalAllowed: false, allowedAdapters: [], baseUrl: 'https://ai.operator.test/v1' },
     }));
     const decision = router.route({ agentId: 'assistant', context: CTX });
     expect(decision).toMatchObject({ allowed: true, adapterKey: 'mock' });
@@ -236,19 +238,22 @@ describe('Q-397 ModelRouter: data-class hard refusal and failover is not a bypas
     expect(router.route({ agentId: 'assistant', context: CTX })).toMatchObject({ allowed: false, code: 'AI_EXTERNAL_DEFAULT_OFF', gate: 10 });
   });
 
-  it('shipped empty flags/config/records leave local SYNTHETIC refused and mock SYNTHETIC allowed', () => {
+  it('with the shipped empty country policy the local candidate is refused and the mock fallback still answers SYNTHETIC', () => {
     const router = new ModelRouter(registration({
       workflows: [{ id: 'assistant', flagKey: 'ai_assistant', allowedDataClasses: ['SYNTHETIC'], allowedAdapters: ['local-vllm', 'mock'] }],
       taskClassCandidates: { CHAT: [{ adapterKey: 'local-vllm', model: 'local-small' }, { adapterKey: 'mock', model: 'mock-deterministic' }] },
-    }), env({ providerConfigAi: parseAiProviderConfig('EG', {}) }));
+    }), env({ providerConfigAi: parseAiProviderConfig('EG', {}), countryPolicies: AI_COUNTRY_POLICIES }));
+    const decision = router.route({ agentId: 'assistant', context: CTX });
+    expect(decision).toMatchObject({ allowed: true, adapterKey: 'mock' });
+    if (decision.allowed) expect(decision.attempts[0]).toMatchObject({ adapterKey: 'local-vllm', code: 'AI_LOCAL_ENDPOINT_NOT_ALLOWED', gate: 6 });
+  });
+
+  it('an empty providerConfig.ai does not block an allow-listed local adapter on SYNTHETIC (no hosted default is involved)', () => {
     const localOnly = new ModelRouter(registration({
       workflows: [{ id: 'assistant', flagKey: 'ai_assistant', allowedDataClasses: ['SYNTHETIC'], allowedAdapters: ['local-vllm'] }],
       taskClassCandidates: { CHAT: [{ adapterKey: 'local-vllm', model: 'local-small' }] },
     }), env({ providerConfigAi: {}, flags: { aiInterface: true, aiExternalProviders: false, workflowFlags: { ai_assistant: true } } }));
-    expect(localOnly.route({ agentId: 'assistant', context: CTX })).toMatchObject({ allowed: true, adapterKey: 'local-vllm' });
-    const decision = router.route({ agentId: 'assistant', context: CTX });
-    expect(decision).toMatchObject({ allowed: true, adapterKey: 'mock' });
-    if (decision.allowed) expect(decision.attempts[0]).toMatchObject({ adapterKey: 'local-vllm', code: 'AI_LOCAL_ENDPOINT_NOT_ALLOWED' });
+    expect(localOnly.route({ agentId: 'assistant', context: CTX })).toMatchObject({ allowed: true, adapterKey: 'local-vllm', adapterClass: 'local' });
   });
 });
 
