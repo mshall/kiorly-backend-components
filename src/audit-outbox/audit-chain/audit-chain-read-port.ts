@@ -50,6 +50,9 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => {
 
 const isChainId = (v: unknown): v is AuditChainId => v === AUDIT_CHAIN_KIORLY || v === AUDIT_CHAIN_COMMS;
 
+/** Strict ISO-8601 timestamp with an explicit offset (the canonical wire form is `toISOString()`); a bare date or a locale string is refused. */
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
 /**
  * Input validation of `audit-chain-reader.latest`: ONLY a plain object with exactly one own key `chain` set to `kiorly` or `comms`. No other field (a `seq`, a
  * tenant, a claimed checkpoint), no inherited chain, no prototype tricks. Throws RangeError; the owner handler maps it to the typed 400 INVALID_INPUT.
@@ -67,7 +70,8 @@ export function assertAuditChainReadPortInput(input: unknown): AuditChainLatestI
  * Answer normaliser shared by the owner handler (validates what the bound reader returned before it goes on the wire) and the remote reader (validates what the owner
  * answered before the dashboard sees it). `null` passes through (the owner answered that the requested chain has no checkpoint yet). Otherwise the answer must be a
  * plain object with EXACTLY `{ orgId, seq, upToAt, rowCount }`: `orgId` must equal the requested chain (the comms chain never answers a kiorly read — finding F-1),
- * `seq` a positive safe integer, `rowCount` a non-negative safe integer, `upToAt` a valid Date or ISO-8601 string. Anything else throws AuditOwnerUnavailableError.
+ * `seq` a positive safe integer, `rowCount` a non-negative safe integer, `upToAt` a valid Date or a strict ISO-8601 timestamp string
+ * (`YYYY-MM-DDTHH:mm:ss(.sss)?(Z|±HH:mm)`; a loose date string such as `01/01/2027` or a bare date is refused). Anything else throws AuditOwnerUnavailableError.
  */
 export function normalizeAuditChainLatestAnswer(raw: unknown, expectedChain: AuditChainId): AuditChainLatest | null {
   if (raw === null) return null;
@@ -84,8 +88,8 @@ export function normalizeAuditChainLatestAnswer(raw: unknown, expectedChain: Aud
   if (typeof rowCount !== 'number' || !Number.isSafeInteger(rowCount) || rowCount < 0) return fail('audit chain latest rowCount must be a non-negative integer');
   let at: Date;
   if (upToAt instanceof Date) at = upToAt;
-  else if (typeof upToAt === 'string' && upToAt.trim() !== '') at = new Date(upToAt);
-  else return fail('audit chain latest upToAt must be a date or an ISO-8601 string');
+  else if (typeof upToAt === 'string' && ISO_TIMESTAMP.test(upToAt)) at = new Date(upToAt);
+  else return fail('audit chain latest upToAt must be a Date or a strict ISO-8601 timestamp string');
   if (Number.isNaN(at.getTime())) return fail('audit chain latest upToAt is not a valid date');
   return { orgId: orgId as AuditChainId, seq, upToAt: new Date(at.getTime()), rowCount };
 }
@@ -161,7 +165,7 @@ export interface RemoteAuditChainReaderOptions {
   client?: AuditChainReadPortClient;
 }
 
-/** Port remote/local mode for the caller side: only `true` (or `TRUE`) is REMOTE; unset/false is LOCAL; any other value is a start-up error. */
+/** Port remote/local mode for the caller side: trimmed and case-insensitive `true` is REMOTE; unset or `false` is LOCAL; any other value is a start-up error. */
 export function auditChainReaderPortMode(env: Env = process.env): 'LOCAL' | 'REMOTE' {
   const v = (env.SEPARATION_PORT_AUDIT_CHAIN_READER_REMOTE ?? '').trim().toLowerCase();
   if (v === '' || v === 'false') return 'LOCAL';

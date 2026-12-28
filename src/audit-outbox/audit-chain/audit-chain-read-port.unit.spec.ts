@@ -7,6 +7,8 @@ import { PortError, portPath, type PortCallContext } from '../../service-ports/p
 import { ServicePortsModule } from '../../service-ports/service-ports.module';
 import { AUDIT_CHAIN_READER, AuditOwnerUnavailableError, type AuditChainLatest, type AuditChainReader } from '../../outbox/audit-chain/audit-chain-public';
 import * as adminPublic from './audit-chain-admin-public';
+import * as auditOutboxPublic from '../audit-outbox-public';
+import { auditOutbox as entryAuditOutbox } from '../../entry/audit-outbox';
 import {
   AUDIT_CHAIN_READ_ERROR, AUDIT_CHAIN_READ_PORT_NAME, AUDIT_CHAIN_READ_PORT_OP, AuditChainReadPortHandlers, AuditChainReadPortModule,
   RemoteAuditChainReader, assertAuditChainReadPortInput, assertAuditChainReaderPortConfig, auditChainReaderPortMode,
@@ -114,7 +116,7 @@ describe('P12-30-F1 audit-chain-reader input and answer normalisers: exactly one
       undefined, 'ok', 4, [], {}, { ...kiorlyRow, orgId: 'comms' }, { orgId: 'comms', seq: 9, upToAt: COMMS_AT, rowCount: 90 },
       { ...kiorlyRow, seq: 0 }, { ...kiorlyRow, seq: -4 }, { ...kiorlyRow, seq: 4.5 }, { ...kiorlyRow, seq: '4' },
       { ...kiorlyRow, rowCount: -1 }, { ...kiorlyRow, rowCount: 1.5 }, { ...kiorlyRow, rowCount: '40' },
-      { ...kiorlyRow, upToAt: 'not-a-date' }, { ...kiorlyRow, upToAt: 1700000000000 }, { ...kiorlyRow, upToAt: null }, { ...kiorlyRow, upToAt: new Date('nope') },
+      { ...kiorlyRow, upToAt: 'not-a-date' }, { ...kiorlyRow, upToAt: '01/01/2027' }, { ...kiorlyRow, upToAt: '2027-01-01' }, { ...kiorlyRow, upToAt: ' 2027-01-01T00:00:00.000Z ' }, { ...kiorlyRow, upToAt: 'January 1, 2027 00:00:00 UTC' }, { ...kiorlyRow, upToAt: 1700000000000 }, { ...kiorlyRow, upToAt: null }, { ...kiorlyRow, upToAt: new Date('nope') },
       { ...kiorlyRow, extra: true }, { orgId: 'kiorly', seq: 4, upToAt: KIORLY_AT },
       { ...kiorlyRow, chain: 'kiorly' },
     ];
@@ -253,5 +255,15 @@ describe('P12-30-F1 audit-outbox public facade exports the owner read port (audi
     expect(typeof adminPublic.assertAuditChainReaderPortConfig).toBe('function');
     expect(typeof adminPublic.auditChainReaderPortMode).toBe('function');
     expect(AUDIT_CHAIN_READER).toBe('KIORLY_AUDIT_CHAIN_READER');
+  });
+
+  it('the re-export is pinned through audit-outbox-public.ts and the generated audit-outbox entry (the path consumers and Marketplace PR 703 use)', () => {
+    expect(auditOutboxPublic.AuditChainReadPortModule).toBe(AuditChainReadPortModule);
+    expect(auditOutboxPublic.AuditChainReadPortHandlers).toBe(AuditChainReadPortHandlers);
+    expect(auditOutboxPublic.RemoteAuditChainReader).toBe(RemoteAuditChainReader);
+    expect(auditOutboxPublic.AUDIT_CHAIN_READ_PORT_NAME).toBe('audit-chain-reader');
+    expect(entryAuditOutbox.AuditChainReadPortModule).toBe(AuditChainReadPortModule);
+    expect(entryAuditOutbox.RemoteAuditChainReader).toBe(RemoteAuditChainReader);
+    expect(entryAuditOutbox.AUDIT_CHAIN_READ_ERROR.UNAVAILABLE).toBe('AUDIT_CHAIN_UNAVAILABLE');
   });
 });

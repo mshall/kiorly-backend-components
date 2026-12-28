@@ -164,7 +164,7 @@ Design: `_docs/separation/AH_C2_P12_30_AUDIT_CHAIN_CHECKPOINT_DESIGN_2026-12-27.
 
 - caller (Marketplace): `SEPARATION_PORT_AUDIT_CHAIN_READER_REMOTE=true` — selects `RemoteAuditChainReader` for the `AUDIT_CHAIN_READER` (`KIORLY_AUDIT_CHAIN_READER`) token; unset/false = no reader bound and the card stays `state:'unavailable'`;
 - owner server: `SEPARATION_PORT_AUDIT_CHAIN_READER_SERVE=true` — `PortServerController` answers the op over signed HTTP (HMAC, nonce, caller allow-list, per-call timeout) only with this flag; otherwise 404 `PORT_NOT_SERVED`. The handler is registered on the owner's PortRegistry regardless, so the LOCAL in-process adapter works too.
-- `auditChainReaderPortMode(env)` / `assertAuditChainReaderPortConfig(env)`: only `true`/`false` accepted; REMOTE fails closed at start-up when `SEPARATION_PEER_SHARED_URL` or a 32+ character `SEPARATION_PORT_SECRET` is missing (names only, never values).
+- `auditChainReaderPortMode(env)` / `assertAuditChainReaderPortConfig(env)`: trimmed, case-insensitive `true`/`false` accepted (any other value is a start-up error); REMOTE fails closed at start-up when `SEPARATION_PEER_SHARED_URL` or a 32+ character `SEPARATION_PORT_SECRET` is missing (names only, never values).
 
 **Owner-side handler and module** (`src/audit-outbox/audit-chain/audit-chain-read-port.ts`, exported from the audit-outbox entry via `audit-chain-admin-public.ts`; NOT in `outbox-public.ts` / `audit-chain-public.ts`, so the comms-core closure does not grow `service-ports`):
 
