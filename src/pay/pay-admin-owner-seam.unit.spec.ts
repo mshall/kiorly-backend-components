@@ -573,7 +573,7 @@ describe('pay-admin-owner service seams, HTTP boundary, timer and Nest wiring (T
 
   it('T-23 packaging, entry, barrel purity and module graph rules', async () => {
     const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')) as { version: string; exports: Record<string, { types?: string; default?: string }> };
-    expect(pkg.version).toBe('0.87.0'); // Q-308 takes the next minor above 0.86.0 (merge queue renumbers if another minor lands first)
+    expect(pkg.version).toBe('0.88.0'); // C2 role-scoped assertProductionSecrets takes the next free minor above 0.87.0 (BC PR 246, merged)
     expect(pkg.exports['./pay-admin-owner-port']).toEqual({ types: './dist/entry/pay-admin-owner-port.d.ts', default: './dist/entry/pay-admin-owner-port.js' });
     const entryPath = resolve(__dirname, '../entry/pay-admin-owner-port.ts');
     expect(existsSync(entryPath)).toBe(true);
