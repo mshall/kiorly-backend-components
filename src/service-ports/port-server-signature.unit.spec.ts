@@ -22,10 +22,10 @@ const ENV = ['SEPARATION_PORT_SECRET', 'SEPARATION_PORT_SECRET_PREVIOUS', 'SEPAR
 const lower = (h: Record<string, string>) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
 const H = { key: KIORLY_HEADERS.clientKey.toLowerCase(), ts: KIORLY_HEADERS.timestamp.toLowerCase(), nonce: KIORLY_HEADERS.nonce.toLowerCase(), sig: KIORLY_HEADERS.signature.toLowerCase() };
 
-type Sign = { caller?: string; secret?: string; now?: number; nonce?: string; body?: string; signedPath?: string };
+type Sign = { caller?: string; secret?: string; now?: number; nonce?: string; body?: string; signedPath?: string; method?: string };
 const sign = (o: Sign = {}) => {
   const body = o.body ?? JSON.stringify({ key: 'h1', method: 'get', args: [] });
-  const s = signPortRequest({ caller: o.caller ?? 'marketplace', secret: o.secret ?? SECRET, method: 'POST', path: o.signedPath ?? path(), body, now: o.now ?? T0, nonce: o.nonce });
+  const s = signPortRequest({ caller: o.caller ?? 'marketplace', secret: o.secret ?? SECRET, method: o.method ?? 'POST', path: o.signedPath ?? path(), body, now: o.now ?? T0, nonce: o.nonce });
   return { headers: lower(s.headers as Record<string, string>), body };
 };
 
@@ -109,6 +109,11 @@ describe('port server request-signature refusals (Q-120)', () => {
     it('a request signed for another op of the same port is 401 BAD_SIGNATURE on this op', async () => {
       await refused(server(), sign({ signedPath: path('command') }), 401, 'BAD_SIGNATURE');
     });
+    it('a request signed for GET is refused with 401 BAD_SIGNATURE on the POST route and claims no nonce (HTTP method is signed)', async () => {
+      const s = server();
+      await refused(s, sign({ method: 'GET' }), 401, 'BAD_SIGNATURE');
+      expect(s.claim).not.toHaveBeenCalled();
+    });
   });
 
   describe('timestamp window', () => {
@@ -124,6 +129,18 @@ describe('port server request-signature refusals (Q-120)', () => {
     });
     it('stale by more than the partner 5 min default is 401 STALE_TIMESTAMP (the port window is tighter)', async () => {
       await refused(server(), sign({ now: T0 - 2 * PORT_MAX_SKEW_MS }), 401, 'STALE_TIMESTAMP');
+    });
+    it('window constant is literally 60_000 ms (60 s) and literal 60_000 / 60_001 ms boundaries hold independent of the constant', async () => {
+      expect(PORT_MAX_SKEW_MS).toBe(60_000);
+      expect((await server().send(sign({ now: T0 - 60_000 }))).status).toBe(200);
+      expect((await server().send(sign({ now: T0 + 60_000 }))).status).toBe(200);
+      await refused(server(), sign({ now: T0 - 60_001 }), 401, 'STALE_TIMESTAMP');
+      await refused(server(), sign({ now: T0 + 60_001 }), 401, 'STALE_TIMESTAMP');
+    });
+    it('timestamps 90 s, 180 s and 300 s past the literal window are 401 STALE_TIMESTAMP (absolute millisecond offsets)', async () => {
+      await refused(server(), sign({ now: T0 - 90_000 }), 401, 'STALE_TIMESTAMP');
+      await refused(server(), sign({ now: T0 - 180_000 }), 401, 'STALE_TIMESTAMP');
+      await refused(server(), sign({ now: T0 - 300_000 }), 401, 'STALE_TIMESTAMP');
     });
     it('non-numeric timestamp is 401 STALE_TIMESTAMP', async () => {
       const req = sign(); req.headers[H.ts] = 'yesterday';
