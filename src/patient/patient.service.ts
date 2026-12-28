@@ -17,6 +17,7 @@ import { birthDate, personName } from '../common/person-fields';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProvidersService } from '../providers/providers-public';
 import { ALL_CONSENT_PURPOSES, ConsentService, CORE_CONSENT_PURPOSES, type SetConsentOpts } from './consent/consent.service';
+import { CONSENT_ERROR_CODES, ConsentPortError, createConsentReadPort, parseEffectiveConsentAnswer, type ConsentReadInput, type EffectiveConsentAnswer } from './consent/consent-port';
 import { coerceLocale, invalidLocaleParams, isApiLocale } from '../common/locales';
 import { PROVIDER_OWNED_ACCESS, type ProviderOwnedAccess } from '../common/ports/owner-reads.port';
 import { SVC, type PatientDataHandle } from '../common/ports/service-handles';
@@ -398,6 +399,28 @@ export class PatientService implements OnModuleInit {
   }
   async hasConsent(sub: string, purpose: ConsentPurpose): Promise<boolean> {
     return this.consentSvc.hasConsent(sub, purpose);
+  }
+
+  /**
+   * Q-314 (C10 S3b) `patient-identity.effectiveConsent` owner read. Closed input `{ sub, purpose }` (unknown keys, invalid shape or
+   * throwing getters/proxies refuse 400 `CONSENT_INPUT_INVALID` before any read). Uses shared `createConsentReadPort` (`createdAt desc, id desc`
+   * order, identical to `hasConsent`) over a narrow Prisma select of ONLY `{ id, createdAt, granted, version }` — never ipHash, evidence, source
+   * or channel. Unknown subject (no PatientProfile) returns `known: false, granted: false` without reading rows (orphan rows never grant).
+   * Answer is validated and narrowed to exactly `{ known, granted, version, asOf }`; source errors become fixed-code `SOURCE_UNAVAILABLE`
+   * (never the underlying cause, row or subject value).
+   */
+  async effectiveConsentRead(input: unknown): Promise<EffectiveConsentAnswer> {
+    const bad = () => new ConsentPortError(CONSENT_ERROR_CODES.INPUT_INVALID);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw bad();
+    const o = input as Record<string, unknown>;
+    let keys: string[]; let sub: unknown; let purpose: unknown;
+    try { keys = Object.keys(o); sub = o.sub; purpose = o.purpose; } catch { throw bad(); }
+    if (keys.length !== 2 || !keys.includes('sub') || !keys.includes('purpose')) throw bad();
+    const port = createConsentReadPort({
+      subjectExists: async (s) => (await this.prisma.patientProfile.findUnique({ where: { sub: s }, select: { sub: true } })) !== null,
+      listRows: (s, p) => this.prisma.consentRecord.findMany({ where: { sub: s, purpose: p }, select: { id: true, createdAt: true, granted: true, version: true } }),
+    });
+    return parseEffectiveConsentAnswer(await port.effectiveConsent({ sub, purpose } as ConsentReadInput));
   }
 
   // ── Kiorly record link rule (KXM-AC-07) ──
