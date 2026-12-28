@@ -573,7 +573,7 @@ describe('pay-admin-owner service seams, HTTP boundary, timer and Nest wiring (T
 
   it('T-23 packaging, entry, barrel purity and module graph rules', async () => {
     const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')) as { version: string; exports: Record<string, { types?: string; default?: string }> };
-    expect(pkg.version).toBe('0.89.0'); // Q-440 G1 clinic.direct_site_api_v1 catalogue entry takes the next free minor above 0.88.0 (BC PR 247, merged)
+    expect(pkg.version).toBe('0.91.0'); // Q-440 G1 clinic.direct_site_api_v1: next free minor after merged 0.89.0 (Q-588) and 0.90.0 (Q-483)
     expect(pkg.exports['./pay-admin-owner-port']).toEqual({ types: './dist/entry/pay-admin-owner-port.d.ts', default: './dist/entry/pay-admin-owner-port.js' });
     const entryPath = resolve(__dirname, '../entry/pay-admin-owner-port.ts');
     expect(existsSync(entryPath)).toBe(true);

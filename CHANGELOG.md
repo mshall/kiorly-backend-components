@@ -2,7 +2,7 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
-## 0.89.0 (minor, additive; Q-440 G1: `clinic.direct_site_api_v1` and gate `W104-DSITE` in the control-plane catalogues; launch-locked and OFF everywhere; no gate evidence, no flag value, no migration, no deploy)
+## 0.91.0 (minor, additive; Q-440 G1: `clinic.direct_site_api_v1` and gate `W104-DSITE` in the control-plane catalogues; launch-locked and OFF everywhere; no gate evidence, no flag value, no migration, no deploy)
 
 Q-440 S11 TEST plan (`_docs/separation/Q440_S11_DIRECT_SITE_API_TEST_PLAN_2026-12-28.md` section 5, row G1) and coordinator ruling `20261228T1230Z` section B in `mshall/kiorly-clinic`. Without the key in the catalogue the gate route answered `FLAG_NOT_FOUND`, the `kiorly-clinic` snapshot did not carry the key, and the owner evaluator and a snapshot consumer answered `UNKNOWN_FLAG` (ON) for it.
 
@@ -10,6 +10,15 @@ Q-440 S11 TEST plan (`_docs/separation/Q440_S11_DIRECT_SITE_API_TEST_PLAN_2026-1
 - **Gate (`src/control-plane/gate-catalogue.ts`):** `W104-DSITE`, approver `FOUNDER_AFTER_TECHNICAL_REVIEW` (independent security review of the DIRECT_SITE client, its secret handling and its clinic allowlist), English and Arabic text. Only this flag names it; any other gate id is refused (`GATE_ID_NOT_REQUIRED`), and DEV-ONLY evidence for it is refused in production as for every gate.
 - **What becomes effective:** nothing. The definition row reaches a control-plane database through the existing definition sync (a definition only, never a value or evidence); evidence can only be recorded by the founder through the Control Center gate route (super admin, MFA step-up) on one environment. The `launch_gate` row is seeded by the consumer that owns that table, not here.
 - **Tests:** NEW `src/control-plane/direct-site-api-flag.unit.spec.ts`, 22 cases, red first (22 of 22 failing on 0.88.0), then 22 of 22 green. Includes an additive-only pin (378 flags and 46 gates at main `4a3a3a0` plus one each, sha256 of every other entry unchanged); a later catalogue change updates those four values.
+
+## 0.89.0 (minor, additive; Q-588 / AH-C2 C4 blocker B6: the four `CommercialOffer*` models declared PROVIDER-owned in the owner map; no schema, route, flag, gate, generator, threshold or consumer change)
+
+Coordinator ruling `20261228T1855Z` (C4 blocker B6): map the four models, do NOT pin the C4 evidence to provider-services `2d21d973`. All four are declared in the provider-only fragment block of provider-services `apps/api/prisma/schema.prisma` at `d1eb4b31` (added by provider commit `f30ce41`, PR 66, ADR-212 rule 2, offers API); `CommercialOfferIdempotency` is this service's offers-API replay store only, not `ProviderIdempotency` (PLATFORM).
+
+- **`src/model-databases.json`**: `CommercialOffer`, `CommercialOfferDecision`, `CommercialOfferException`, `CommercialOfferIdempotency` added as `PROVIDER` in alphabetical position (594 -> 598 entries; PROVIDER 121 -> 125). No other entry changes; no pin moved; Clinic code untouched; rollback is reverting this PR.
+- **Test (red-first)**: NEW `src/common/ports/commercial-offer-owner.unit.spec.ts` carries a trimmed fixture of the four provider-main `model` blocks (verbatim, source SHA `d1eb4b31f2558e1fd5885af88f80044fd2404230`, whole-file sha256 `9941ec24...e665`), parses the model names and asserts zero models missing from the shipped owner map, all four `PROVIDER`, alphabetical placement, and `ProviderIdempotency` still `PLATFORM`. Red before the map change: 2 failed / 1 passed; green after: 3/3 pass. FIXTURE_TESTED; nothing deployed; no AH-C2 criterion claimed MET.
+- **Acceptance (MEASURED, scratch inputs)**: `scripts/separation/ah-c2-c4-independent.mjs --schema <provider-services main d1eb4b31> --owners <this map> --service PROVIDER --claimed <V3.1 table>`: schemaModels 282, owned 130 (+4), non-owned 152, unmapped 0, diff 152/0/0, non-owned digest `fa0b8bc9...5b53a` unchanged, reasons `[]`, criterion4 `AWAITING_FOREIGN_FAMILY_VERIFIER_RECORD` (exit 0). Baseline without the four keys: unmapped 4, reasons `["4 schema model(s) missing from the owner map"]`, `NOT_MET` (exit 1).
+- **Version pin:** `package.json` `0.88.0` -> `0.89.0` (coordinator ORDER 20261228T1916Z: 252 merges first and takes the next free minor 0.89.0; other PRs renumber after it) and the existing literal pin in `src/pay/pay-admin-owner-seam.unit.spec.ts` updated to match.
 
 ## 0.88.0 (minor, additive; AH-C2 C2 follow-up 1: opt-in role-scoped `assertProductionSecrets`; default behaviour unchanged; no deploy, no flag, no gate, no migration)
 
