@@ -853,3 +853,28 @@ function stubPrismaModule(prismaStub: unknown, extraTokens: InjectionToken[] = [
   class StubPrismaModule {}
   return StubPrismaModule;
 }
+
+
+describe('pay-admin-owner remote drain caller-limit pin (cursor N3 on PR 241)', () => {
+  it('REMOTE drain(10, now) passes { limit: 10 } to the client, never the caller clock, and makes 0 local Prisma calls', async () => {
+    const key = 'SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE';
+    const prev = process.env[key];
+    try {
+      process.env[key] = 'true';
+      const payWebhookInboxDrain = jest.fn(async (_input?: Record<string, unknown>) => ({ processed: 1, failed: 0, dead: 0 }));
+      const client = { payWebhookInboxDrain };
+      const updateMany = jest.fn(async () => ({ count: 0 }));
+      const findMany = jest.fn(async () => []);
+      const prisma = { payWebhookInbox: { updateMany, findMany } };
+      const inbox = new PayWebhookInboxService(prisma as never, {} as never, client as never);
+      const out = await inbox.drain(10, new Date('2026-01-01T00:00:00.000Z'));
+      expect(out).toEqual({ processed: 1, failed: 0, dead: 0 });
+      expect(payWebhookInboxDrain).toHaveBeenCalledTimes(1);
+      expect(payWebhookInboxDrain).toHaveBeenCalledWith({ limit: 10 });
+      expect(updateMany).not.toHaveBeenCalled();
+      expect(findMany).not.toHaveBeenCalled();
+    } finally {
+      if (prev === undefined) delete process.env[key]; else process.env[key] = prev;
+    }
+  });
+});
