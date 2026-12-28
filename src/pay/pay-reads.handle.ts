@@ -41,6 +41,9 @@ export interface PayReceiptFact {
   capturedAt: string | null; bookingId: string | null; orderRef: string | null;
 }
 
+/** N-8 (Q-239, D-3): one reward-bearing payment for the Marketplace reward reconciliation RC-4. Facts only: no subject, booking, clinic, PSP, card or checkout field. */
+export interface PayRewardBearingFact { id: string; status: string; rewardMinor: number }
+
 type Row = {
   id: string; sub: string | null; bookingId: string | null; clinicId: string | null; status: string; purpose: string; currency: string; amountMinor: number; rewardMinor: number; refundedMinor: number;
   disputeState: string | null; createdAt: Date; capturedAt: Date | null;
@@ -203,6 +206,11 @@ export class PayReadsHandle {
       payments: rows.map(fact),
       links: links.map((l) => ({ id: l.id, status: l.cancelledAt ? 'CANCELLED' : l.paymentIntentId ? 'USED' : l.expiresAt.getTime() < now ? 'EXPIRED' : 'ACTIVE', paymentId: l.paymentIntentId ?? null, amountMinor: l.amountMinor, currency: l.currency, createdAt: l.createdAt.toISOString() })),
     };
+  }
+
+  /** N-8 `listRewardBearing` (Q-239, ruling Q-118 D-3 option (b)): RED FIRST stub, implemented in the next commit. */
+  async listRewardBearing(_i: { from: string; to: string; limit?: number; after?: string }): Promise<{ items: PayRewardBearingFact[]; nextAfter: string | null }> {
+    throw new Error('NOT_IMPLEMENTED');
   }
 
   /** How many payments of this booking were refunded (fully or partly) or are in an open or lost dispute (PAY-READY: a chargeback counts as refunded). */
