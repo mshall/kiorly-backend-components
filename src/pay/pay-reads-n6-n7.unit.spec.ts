@@ -8,7 +8,13 @@ import { SERVICE_HANDLE_EXPOSURE } from '../service-ports/owner-port-catalogue';
  * Design: Clinic `_docs/separation/P12_16_OWNER_OPS_N6_N7_PR4_DESIGN_2026-12-28.md` section 3.
  *
  * Every case is `it.failing` because neither op exists on main: the handle has no such method and the catalogue does not list it.
- * The PR that implements N-6/N-7 flips each `it.failing` to `it` in the same commit; a case that starts passing while still marked failing turns CI red.
+ *
+ * DRAFT VEHICLE ONLY (coordinator ruling Q-118, Clinic mailbox 20261228T0610Z): `it.failing` is allowed here only because this file sits on draft
+ * PR 240, which must never merge to main. Rules for every case below:
+ *   FLIP: the implementing PR is P12-16 PR-3 (backend-components, `payReads` N-6/N-7). PR-3 carries these cases as plain `it`, with red-to-green
+ *         evidence (the same case red at the PR-3 base, green at the PR-3 head). Each case names the code that turns it green.
+ *   EXPIRY: PR-3 landing on main, or 2027-01-31, whichever comes first. After expiry this draft is closed, never merged.
+ * A case that starts passing while still marked failing turns CI red, so a silent flip cannot happen.
  * Unit level with a stand-in database (no PostgreSQL); the parity matrices compare the op with the legacy SQL predicate over the same fixtures.
  */
 
@@ -77,8 +83,9 @@ const SECRETS = ['SUB_SECRET', 'psp_SECRET', 'CHECKOUT_SECRET', '4242', 'FREE_TE
 const legacyHasCaptured = (ps: Pay[], bookingId: string) => ps.some((p) => p.bookingId === bookingId && CAPTURED_LIKE.includes(p.status));
 const legacyHasCreated = (ps: Pay[], bookingId: string) => ps.some((p) => p.bookingId === bookingId && p.status === 'CREATED');
 
-describe('[RED Q-091] P12-16 PR-3 owner read ops N-6 bookingsWithCaptured and N-7 refundFactsByIds on SVC.payReads', () => {
-  it.failing('[RED Q-091] catalogue: payReads lists N-6 and N-7 as provider-owned reads; claimSub stays the only command (reads carry no business key)', () => {
+describe('[RED Q-091 flip:PR-3 exp:2027-01-31] P12-16 PR-3 owner read ops N-6 bookingsWithCaptured and N-7 refundFactsByIds on SVC.payReads', () => {
+  // FLIP to `it` in PR-3 when SERVICE_HANDLE_EXPOSURE.payReads.read lists bookingsWithCaptured and refundFactsByIds. EXPIRY PR-3 landing or 2027-01-31, whichever first.
+  it.failing('[RED Q-091 flip:PR-3 exp:2027-01-31] catalogue: payReads lists N-6 and N-7 as provider-owned reads; claimSub stays the only command (reads carry no business key)', () => {
     const ex = SERVICE_HANDLE_EXPOSURE.payReads;
     expect(ex.zone).toBe('PROVIDER');
     expect(ex.read).toEqual(expect.arrayContaining(['bookingsWithCaptured', 'refundFactsByIds']));
@@ -87,7 +94,8 @@ describe('[RED Q-091] P12-16 PR-3 owner read ops N-6 bookingsWithCaptured and N-
   });
 
   describe('N-6 bookingsWithCaptured', () => {
-    it.failing('[RED Q-091] shape: { captured, created } of booking ids only, sorted and deduplicated; unknown and non-string ids are absent; no amount, subject, PSP or card field', async () => {
+    // FLIP to `it` in PR-3 when PayReadsHandle.bookingsWithCaptured exists and returns { captured, created }. EXPIRY PR-3 landing or 2027-01-31, whichever first.
+    it.failing('[RED Q-091 flip:PR-3 exp:2027-01-31] shape: { captured, created } of booking ids only, sorted and deduplicated; unknown and non-string ids are absent; no amount, subject, PSP or card field', async () => {
       const db = fakeDb([
         pay({ id: 'p1', bookingId: 'bk_a', status: 'CAPTURED' }), pay({ id: 'p2', bookingId: 'bk_a', status: 'CREATED' }),
         pay({ id: 'p3', bookingId: 'bk_b', status: 'FAILED' }), pay({ id: 'p4', bookingId: 'bk_c', status: 'REFUNDED' }),
@@ -100,7 +108,8 @@ describe('[RED Q-091] P12-16 PR-3 owner read ops N-6 bookingsWithCaptured and N-
       for (const s of [...SECRETS, 'bk_not_asked', 'amountMinor', 'p1']) expect(wire).not.toContain(s);
     });
 
-    it.failing('[RED Q-091] bounds: at most PAY_READS_MAX_IDS booking ids (PAY_READS_TOO_MANY_IDS), empty input answers empty without a query', async () => {
+    // FLIP to `it` in PR-3 when bookingsWithCaptured enforces PAY_READS_MAX_IDS and skips the query on empty input. EXPIRY PR-3 landing or 2027-01-31, whichever first.
+    it.failing('[RED Q-091 flip:PR-3 exp:2027-01-31] bounds: at most PAY_READS_MAX_IDS booking ids (PAY_READS_TOO_MANY_IDS), empty input answers empty without a query', async () => {
       const db = fakeDb([]);
       const h = handle(db);
       await badCode(h.bookingsWithCaptured({ bookingIds: ids(PAY_READS_MAX_IDS + 1, 'bk_') }), 'PAY_READS_TOO_MANY_IDS');
@@ -109,7 +118,8 @@ describe('[RED Q-091] P12-16 PR-3 owner read ops N-6 bookingsWithCaptured and N-
       expect(db.paymentIntent.groupBy).not.toHaveBeenCalled();
     });
 
-    it.failing('[RED Q-091] replay: the same input twice gives the same answer and 0 writes (a read is safe to retry over the signed port)', async () => {
+    // FLIP to `it` in PR-3 when bookingsWithCaptured is a pure read (0 writes on repeat). EXPIRY PR-3 landing or 2027-01-31, whichever first.
+    it.failing('[RED Q-091 flip:PR-3 exp:2027-01-31] replay: the same input twice gives the same answer and 0 writes (a read is safe to retry over the signed port)', async () => {
       const db = fakeDb([pay({ id: 'p1', bookingId: 'bk_a', status: 'CAPTURED' }), pay({ id: 'p2', bookingId: 'bk_b', status: 'CREATED' })]);
       const h = handle(db);
       const first = await h.bookingsWithCaptured({ bookingIds: ['bk_a', 'bk_b'] });
@@ -118,7 +128,8 @@ describe('[RED Q-091] P12-16 PR-3 owner read ops N-6 bookingsWithCaptured and N-
       expect(db.deny).not.toHaveBeenCalled();
     });
 
-    it.failing('[RED Q-091] parity (property over every status subset): membership equals the legacy NOT EXISTS predicates for all 32 status combinations per booking', async () => {
+    // FLIP to `it` in PR-3 when bookingsWithCaptured matches the legacy NOT EXISTS predicates on all 32 status subsets. EXPIRY PR-3 landing or 2027-01-31, whichever first.
+    it.failing('[RED Q-091 flip:PR-3 exp:2027-01-31] parity (property over every status subset): membership equals the legacy NOT EXISTS predicates for all 32 status combinations per booking', async () => {
       const payments: Pay[] = [];
       const bookingIds: string[] = [];
       for (let mask = 0; mask < 1 << STATUSES.length; mask++) {
@@ -138,7 +149,8 @@ describe('[RED Q-091] P12-16 PR-3 owner read ops N-6 bookingsWithCaptured and N-
   });
 
   describe('N-7 refundFactsByIds', () => {
-    it.failing('[RED Q-091] shape: per-refund facts (id, paymentId, integer amountMinor, status, dates) for named ids only; reason, idempotency key, PSP reference and failure code never leave the owner', async () => {
+    // FLIP to `it` in PR-3 when PayReadsHandle.refundFactsByIds exists and returns only the allow-listed refund facts. EXPIRY PR-3 landing or 2027-01-31, whichever first.
+    it.failing('[RED Q-091 flip:PR-3 exp:2027-01-31] shape: per-refund facts (id, paymentId, integer amountMinor, status, dates) for named ids only; reason, idempotency key, PSP reference and failure code never leave the owner', async () => {
       const db = fakeDb([pay({ id: 'p1' })], [
         ref({ id: 'rf_1', paymentId: 'p1', amountMinor: 250, status: 'CREDITED' }), ref({ id: 'rf_2', paymentId: 'p1', amountMinor: 75, status: 'SETTLED' }),
         ref({ id: 'rf_not_asked', paymentId: 'p1', amountMinor: 999 }),
@@ -154,7 +166,8 @@ describe('[RED Q-091] P12-16 PR-3 owner read ops N-6 bookingsWithCaptured and N-
       for (const s of [...SECRETS, 'rf_not_asked']) expect(wire).not.toContain(s);
     });
 
-    it.failing('[RED Q-091] bounds and replay: at most PAY_READS_MAX_IDS refund ids, empty answers empty, a repeat answers the same with 0 writes', async () => {
+    // FLIP to `it` in PR-3 when refundFactsByIds enforces PAY_READS_MAX_IDS, answers empty without a query and writes nothing. EXPIRY PR-3 landing or 2027-01-31, whichever first.
+    it.failing('[RED Q-091 flip:PR-3 exp:2027-01-31] bounds and replay: at most PAY_READS_MAX_IDS refund ids, empty answers empty, a repeat answers the same with 0 writes', async () => {
       const db = fakeDb([pay({ id: 'p1' })], [ref({ id: 'rf_1', paymentId: 'p1' })]);
       const h = handle(db);
       await badCode(h.refundFactsByIds({ refundIds: ids(PAY_READS_MAX_IDS + 1, 'rf_') }), 'PAY_READS_TOO_MANY_IDS');
@@ -165,7 +178,8 @@ describe('[RED Q-091] P12-16 PR-3 owner read ops N-6 bookingsWithCaptured and N-
       expect(db.deny).not.toHaveBeenCalled();
     });
 
-    it.failing('[RED Q-091] reconciliation parity (RC-6): the CREDITED total over the op equals the legacy Refund JOIN RefundDestinationChoice sum on a 40-refund matrix, in integer minor units', async () => {
+    // FLIP to `it` in PR-3 when the CREDITED total over refundFactsByIds equals the legacy RC-6 join sum. EXPIRY PR-3 landing or 2027-01-31, whichever first.
+    it.failing('[RED Q-091 flip:PR-3 exp:2027-01-31] reconciliation parity (RC-6): the CREDITED total over the op equals the legacy Refund JOIN RefundDestinationChoice sum on a 40-refund matrix, in integer minor units', async () => {
       const refundStatuses = ['REQUESTED', 'SETTLED', 'FAILED', 'CREDITED'];
       const refunds = Array.from({ length: 40 }, (_, i) => ref({ id: `rf_${i}`, paymentId: `p_${i % 7}`, amountMinor: 101 + i * 37, status: refundStatuses[i % 4] }));
       const creditChoice = refunds.filter((_, i) => i % 3 !== 1).map((r) => r.id); // the Marketplace-owned RefundDestinationChoice rows with choice CREDIT
