@@ -141,9 +141,8 @@ export class CommsService implements OnModuleInit, OnModuleDestroy {
     // OTP codes are never kept: an OTP communication's variables (the code) are purged once it is final or expired; the fallback channel needs them until then
     await this.prisma.communication.updateMany({ where: { purpose: 'OTP', variablesEnc: { not: null }, OR: [{ finalAt: { not: null } }, { expiresAt: { lt: now } }] }, data: { variablesEnc: null } });
     if (this.inboundRelay) await this.inboundRelay.scrubDead(now).catch((e) => this.log.warn(`comms inbound relay scrub: ${(e as Error).message}`));
-    if (now.getTime() - this.lastSealAt >= 3600_000) { this.lastSealAt = now.getTime(); await this.admin.auditChain.seal('system:comms').catch((e) => this.log.warn(`comms audit seal: ${(e as Error).message}`)); } // E48, hourly
+    // P12-30: the hourly comms audit seal moved OFF the producer path into the owner composition (`AuditChainOwnerModule.forRoot({ producers, commsTimer })` -> AuditChainSealTimer, chain `comms`, actor `system:comms`). No seal call here: a producer root neither seals nor swallows a seal failure, and a held/failed owner seal surfaces through the owner timer alert counter.
   }
-  private lastSealAt = 0;
 
   private async audit(actor: string, action: string, id: string, metadata: Record<string, unknown>) {
     await this.prisma.auditLog.create({ data: { actor, action: `comms.${action}`, resource: 'Communication', resourceId: id, metadata: metadata as any } });

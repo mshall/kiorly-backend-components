@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { cfg } from '../common/config';
 import { badRequest } from '../common/errors';
+import { PAY_ADMIN_OWNER_CLIENT, assertPayAdminOwnerInput, payAdminOwnerRemoteMode, type PayAdminOwnerClientLike } from '../common/ports/pay-admin-owner-port';
+import { toPayAdminOwnerApiError, wrapPayAdminSeam } from '../common/ports/pay-admin-owner-http-error';
 import { MARKET_FACTS } from '../market/market-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { keyModeProblem, mergeSettings, PSP_NAMES, pspsForMarket, resolveSettings, settingsProblems, type PspName, type PspSettings } from './psp-config';
@@ -19,7 +21,10 @@ export const marketOfCurrency = (currency: string): string => Object.entries(MAR
 @Injectable()
 export class PspConfigService {
   private cache: { at: number; rows: Row[] } | null = null;
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(PAY_ADMIN_OWNER_CLIENT) private readonly payAdminClient?: PayAdminOwnerClientLike,
+  ) {}
 
   private async rows(): Promise<Row[]> {
     if (this.cache && Date.now() - this.cache.at < TTL_MS) return this.cache.rows;
@@ -74,8 +79,18 @@ export class PspConfigService {
 
   /** What the ops console shows: every PSP with its resolved settings, the problems with them (names only) and where each value comes from. Secrets never appear. */
   async view(market = 'EG') {
-    const all = await this.all(market);
-    return PSP_NAMES.map((psp) => ({ psp, settings: all[psp], problems: [...settingsProblems(psp, all[psp]), ...(keyModeProblem(psp, all[psp].mode) ? [keyModeProblem(psp, all[psp].mode)!] : [])] }));
+    let remote = false;
+    try { remote = payAdminOwnerRemoteMode(process.env); } catch { throw toPayAdminOwnerApiError({ status: 503, code: 'PAY_ADMIN_OWNER_UNAVAILABLE' }); }
+    if (remote !== true) {
+      const all = await this.all(market);
+      return PSP_NAMES.map((psp) => ({ psp, settings: all[psp], problems: [...settingsProblems(psp, all[psp]), ...(keyModeProblem(psp, all[psp].mode) ? [keyModeProblem(psp, all[psp].mode)!] : [])] }));
+    }
+    const client = this.payAdminClient;
+    if (!client) throw toPayAdminOwnerApiError({ status: 503, code: 'PAY_ADMIN_OWNER_UNAVAILABLE' });
+    return wrapPayAdminSeam(async () => {
+      const v = assertPayAdminOwnerInput('pspSettingsView', { market });
+      return client.pspSettingsView(typeof v.market === 'string' ? v.market : undefined);
+    });
   }
 
   /** Save a settings patch for (psp, market). The patch is merged onto the CURRENT resolved settings (unknown / out-of-range values are dropped), versioned, and audited with the actor and the changed keys only. */

@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { Inject, Injectable } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DataClients } from './data-split/data-clients';
-import { PRISMA_RAW, PrismaModule } from './prisma.module';
+import { PRISMA_RAW, PrismaModule, resetPrismaModuleConfigurationForTests } from './prisma.module';
 import { PrismaService } from './prisma.service';
 import { ZoneReads } from './zone-reads';
 
@@ -18,7 +18,9 @@ async function boot(extend: (b: any) => unknown, raw = mkRaw()) {
   return { mod, raw };
 }
 
-describe('PrismaModule.register (DI points 1, 2, 5 of plan section 5.2, booted)', () => {
+describe('PrismaModule.register (deprecated alias of configure; DI points 1, 2, 5 of plan section 5.2, booted)', () => {
+  beforeEach(() => resetPrismaModuleConfigurationForTests());
+  afterAll(() => resetPrismaModuleConfigurationForTests());
   it('the public PrismaService token resolves to the extended object, the class is not the one injected, consumers by class token get it', async () => {
     const ext = mkExt();
     const raw = mkRaw(); const { mod } = await boot(() => ext, raw);
@@ -64,7 +66,9 @@ describe('PrismaModule.register (DI points 1, 2, 5 of plan section 5.2, booted)'
   });
   it('fails loudly at compile: extend must be a function and must return a client with $transaction', async () => {
     expect(() => PrismaModule.register({ extend: undefined as never })).toThrow(/must be a function/);
+    resetPrismaModuleConfigurationForTests();
     await expect(boot(() => undefined)).rejects.toThrow(/must return a Prisma client/);
+    resetPrismaModuleConfigurationForTests();
     await expect(boot(() => ({}))).rejects.toThrow(/must return a Prisma client/);
   });
   it('the static PrismaModule is unchanged: same providers and exports as before, and it does not know PRISMA_RAW', () => {

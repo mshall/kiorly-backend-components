@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { AuthUser } from '../common/auth';
+import { PATIENT_CONFLICT_COUNT, type PatientConflictCountPort } from '../common/ports/patient-conflict-count.port';
 import { PrismaService } from '../prisma/prisma.service';
 import { mayManage } from './identity-access';
 import { migrationApplyEnabled, mergeEnabled } from './identity-governance.service';
@@ -16,7 +17,7 @@ const MEMBERSHIP = ['MEMBER_OF', 'EMPLOYED_BY', 'WORKS_AT'];
  */
 @Injectable()
 export class IdentityQueuesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, @Optional() @Inject(PATIENT_CONFLICT_COUNT) private readonly patientConflictCount?: PatientConflictCountPort) {}
 
   async queues(u: AuthUser) {
     const domains = ENTITY_TYPES.filter((t) => mayManage(u, t));
@@ -74,10 +75,9 @@ export class IdentityQueuesService {
     return runs.flatMap((r) => { const n = counts.find((c) => c.runId === r.id)?._count._all; return n ? [{ runId: r.id, source: r.source, count: n }] : []; });
   }
 
-  /** A count only, and only for the super admin: the patient queue itself belongs to EMPI and its operators. */
+  /** A count only, and only for the super admin: the patient queue itself belongs to EMPI and its operators. `null` when EMPI is not mounted in this service. */
   private async patientConflicts(u: AuthUser): Promise<number | null> {
-    if (!u.roles.includes('super_admin')) return null;
-    const [r] = await this.prisma.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM "EmpiMergeProposal" WHERE "status" = 'PROPOSED'`;
-    return Number(r?.n ?? 0);
+    if (!u.roles.includes('super_admin') || !this.patientConflictCount) return null;
+    return this.patientConflictCount.openProposalCount();
   }
 }

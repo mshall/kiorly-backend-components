@@ -1,4 +1,4 @@
-import { DynamicModule, Global, Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { DataClients } from './data-split/data-clients';
 import { PrismaService } from './prisma.service';
 import { ZoneReads } from './zone-reads';
@@ -9,8 +9,40 @@ import { ZoneReads } from './zone-reads';
 // Built by a factory: the constructor takes optional test seams (config, loader) that Nest cannot inject.
 @Module({ providers: [PrismaService, ZoneReads, { provide: DataClients, useFactory: (main: PrismaService) => new DataClients(main), inject: [PrismaService] }], exports: [PrismaService, DataClients, ZoneReads] })
 export class PrismaModule {
-  /** See `prismaRegisteredModule`. The static module above stays as it was. */
-  static register(opts: PrismaModuleRegisterOptions): DynamicModule { return prismaRegisteredModule(opts); }
+  /**
+   * Process-level, idempotent: applies `extend` to the ONE `PrismaService` of the static `PrismaModule` (the class every platform and product module imports),
+   * so there is a single `PrismaService` and a single `ZoneReads` in the container. Call it BEFORE the Nest application (or testing module) is created: Nest reads the
+   * module providers at scan time. Same `extend` function again = no-op; a different one = throws. Never called = the static module is exactly as it always was.
+   */
+  static configure(opts: PrismaModuleRegisterOptions): void { configurePrismaModule(opts); }
+  /** @deprecated Alias of `configure` that returns the static module (ONE module class, so no second `PrismaService`). Use `PrismaModule.configure({ extend })` and import `PrismaModule`. */
+  static register(opts: PrismaModuleRegisterOptions): typeof PrismaModule { configurePrismaModule(opts); return PrismaModule; }
+}
+
+const DEFAULT_PROVIDERS: readonly unknown[] = Object.freeze([...(Reflect.getMetadata('providers', PrismaModule) as unknown[])]);
+let configuredExtend: PrismaModuleRegisterOptions['extend'] | undefined;
+
+function configurePrismaModule(opts: PrismaModuleRegisterOptions): void {
+  if (!opts || typeof opts.extend !== 'function') throw new Error('PrismaModule.configure: options.extend must be a function');
+  if (configuredExtend) {
+    if (configuredExtend === opts.extend) return;
+    throw new Error('PrismaModule.configure: already configured with a different extend function (one extension per process)');
+  }
+  configuredExtend = opts.extend;
+  const extend = opts.extend;
+  // Same shape as the former PrismaRegisteredModule providers, on the static module class: real class under PRISMA_RAW (lifecycle runs on it), public token = extend(raw).
+  Reflect.defineMetadata('providers', [
+    { provide: PRISMA_RAW, useClass: PrismaService },
+    { provide: PrismaService, useFactory: (raw: PrismaService) => assertClientShape(extend(raw)), inject: [PRISMA_RAW] },
+    ZoneReads,
+    { provide: DataClients, useFactory: (main: PrismaService) => new DataClients(main), inject: [PrismaService] },
+  ], PrismaModule);
+}
+
+/** Test seam only: restores the default (unconfigured) providers so specs can configure again. Never call it in application code. */
+export function resetPrismaModuleConfigurationForTests(): void {
+  configuredExtend = undefined;
+  Reflect.defineMetadata('providers', [...DEFAULT_PROVIDERS], PrismaModule);
 }
 
 /**
@@ -24,11 +56,6 @@ export interface PrismaModuleRegisterOptions {
   /** Wraps the real client (for example `withAuditOutbox(base, ...)`). Called once, at provider creation; must return an object with the same delegates and `$transaction`. */
   extend: (base: PrismaService) => unknown;
 }
-
-/** Carrier module of `PrismaModule.register`. Empty on purpose: all providers come from the dynamic part, so no token is declared twice (no override-order question). */
-@Global()
-@Module({})
-export class PrismaRegisteredModule {}
 
 const LIFECYCLE_HOOKS: ReadonlySet<string | symbol> = new Set(['onModuleInit', 'onModuleDestroy']);
 
@@ -48,26 +75,7 @@ function withoutLifecycleHooks<T extends object>(client: T): T {
 function assertClientShape(client: unknown): PrismaService {
   const c = client as { $transaction?: unknown } | null | undefined;
   if (!c || typeof c !== 'object' || typeof c.$transaction !== 'function') {
-    throw new Error('PrismaModule.register: extend() must return a Prisma client (an object with $transaction)');
+    throw new Error('PrismaModule.configure: extend() must return a Prisma client (an object with $transaction)');
   }
   return withoutLifecycleHooks(client as PrismaService);
-}
-
-/**
- * Additive alternative to the static `PrismaModule` (which is unchanged): same three exports (PrismaService, DataClients, ZoneReads), but the public
- * `PrismaService` token resolves to `extend(rawService)`. `DataClients` is built from that public token, so single-database mode holds the extended client too.
- */
-export function prismaRegisteredModule(opts: PrismaModuleRegisterOptions): DynamicModule {
-  if (!opts || typeof opts.extend !== 'function') throw new Error('PrismaModule.register: options.extend must be a function');
-  return {
-    module: PrismaRegisteredModule,
-    global: true,
-    providers: [
-      { provide: PRISMA_RAW, useClass: PrismaService },
-      { provide: PrismaService, useFactory: (raw: PrismaService) => assertClientShape(opts.extend(raw)), inject: [PRISMA_RAW] },
-      ZoneReads,
-      { provide: DataClients, useFactory: (main: PrismaService) => new DataClients(main), inject: [PrismaService] },
-    ],
-    exports: [PrismaService, DataClients, ZoneReads],
-  };
 }

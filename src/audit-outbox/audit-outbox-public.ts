@@ -12,3 +12,9 @@ export type { AuditGuardViolation, AuditGuardRule, AuditGuardFile, AuditGuardOpt
 export { AuditDrain, AuditOutboxProducerModule, AuditOutboxOwnerModule, AuditOwnerRegistrar, AUDIT_OWNER_DB, AUDIT_OWNER_PROFILE } from './audit-outbox.module';
 export { checkAuditSchemaParity, auditLogColumnsFromSchema, auditLogFieldsFromSchema } from './audit-schema-parity';
 export type { AuditSchemaParity } from './audit-schema-parity';
+
+// P12-30 owner chain (seal/verify/latest, drain gate, guard, owner module). Exported from here so consumers keep the audit-outbox entry; the code lives in the outbox module so the comms-core entry closure does not grow.
+export * from '../outbox/audit-chain/audit-chain-public';
+
+// P12-30-B owner-only chain admin slice + producer drain port (audit-outbox entry only; not in outbox-public/comms-core closure).
+export * from './audit-chain/audit-chain-admin-public';

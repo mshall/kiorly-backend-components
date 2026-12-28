@@ -1,10 +1,12 @@
 export { PayService } from './pay.service';
 export { PayRefundCreditHandle } from './pay-refund-credit.handle';
 export { PayOrderHandle, SURGICAL_FEE_ACCOUNT, PORT_LINK_SUBJECT_TYPES, type PayLinkIssued } from './pay-order.handle';
-export { PayReadsHandle, PAY_READS_DEFAULT_LIMIT, PAY_READS_MAX_LIMIT, PAY_READS_MAX_IDS, type PayFact } from './pay-reads.handle';
+export { PayReadsHandle, PAY_READS_DEFAULT_LIMIT, PAY_READS_MAX_LIMIT, PAY_READS_MAX_IDS, PAY_READS_DEFAULT_BOOKING_LIMIT, PAY_READS_MAX_BOOKING_LIMIT, PAY_READS_MAX_PERIOD_DAYS, type PayFact, type PayPostedFact, type PayDepositOutcome, type PayReceiptFact } from './pay-reads.handle';
+export { subjectOf, isOrchestrated, legacyNextAction, nextActionOf, toPatientPaymentView, toPatientRefund, type PatientPayment, type PatientRefund } from './patient-payment-view';
 export { PayModule } from './pay.module';
 export * as ledger from './ledger';
 export { PspConfigService } from './psp-config.service';
+export { PayWebhookInboxService } from './pay-webhook-inbox.service';
 export { PayReconcileService } from './pay-reconcile.service';
 export { splitDeposit, depositLines } from './deposit-allocation';
 export { postLedgerTx, reverseLedgerTx } from './pay-ledger';

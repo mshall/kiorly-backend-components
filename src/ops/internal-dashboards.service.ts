@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { AuthUser, isFreshStepUp } from '../common/auth';
 import { ApiError, badRequest, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
@@ -9,6 +9,8 @@ import {
   internalRole, normalizeBrandKey, scopesOf, type Brand, type DashboardKey, type ProductScope,
 } from '../auth/auth-public';
 import { AuditIntegrityService } from './audit-integrity.service';
+import { OwnerDashboardReads, dashboardReadApiError } from './owner-dashboard-reads';
+import { AUDIT_CHAIN_KIORLY, AUDIT_CHAIN_READER, type AuditChainReader } from '../outbox/audit-chain/audit-chain-public';
 import { ControlCenterJitService } from './control-center-jit.service';
 import {
   breakGlassConstraints,
@@ -51,7 +53,7 @@ import { ControlCenterReportingService } from './control-center-reporting.servic
  */
 export interface Figure { key: string; value: number | string | null; tone?: 'ok' | 'warn' | 'danger'; unit?: 'minor' | 'percent' | 'days' }
 export interface Row { key: string; primary: string; secondary?: string; end?: string }
-export interface Section { id: string; to?: string; state?: 'ok' | 'not_built'; figures: Figure[]; rows?: Row[] }
+export interface Section { id: string; to?: string; state?: 'ok' | 'not_built' | 'unavailable'; figures: Figure[]; rows?: Row[] }
 export interface Dashboard { key: DashboardKey; brand: Brand; generatedAt: string; sections: Section[] }
 
 const DAY = 86_400_000;
@@ -72,8 +74,14 @@ export class InternalDashboardsService {
     private readonly integrity: AuditIntegrityService,
     @Optional() private readonly jit?: ControlCenterJitService,
     @Optional() private readonly sessions?: AuthSessionService,
-    @Optional() private readonly reporting?: ControlCenterReportingService
-  ) {}
+    @Optional() private readonly reporting?: ControlCenterReportingService,
+    @Optional() @Inject(AUDIT_CHAIN_READER) private readonly auditChainReader?: AuditChainReader,
+    @Optional() dashboardReads?: OwnerDashboardReads
+  ) {
+    this.dashboardReads = dashboardReads ?? new OwnerDashboardReads({ prisma: this.prisma });
+  }
+
+  private readonly dashboardReads: OwnerDashboardReads;
 
   /** Offboarding / seat move: a person who leaves a seat keeps no JIT elevation, no live marketplace session, and no reporting/export disclosure. */
   private async endAccessOf(
@@ -288,7 +296,8 @@ export class InternalDashboardsService {
     const brand = (normalizeBrandKey(brandQ) ?? mine[0]?.brand) as Brand | undefined;
     if (!brand || !canOpenDashboard(u.roles, key, brand)) throw forbidden('FORBIDDEN_DASHBOARD', 'This dashboard is not part of your role', { key, brand: brand ?? null });
     const k = key as DashboardKey;
-    const sections = await this.build(k, brand);
+    let sections: Section[];
+    try { sections = await this.build(k, brand); } catch (e) { throw dashboardReadApiError(e); }
     await this.audit(u, 'internal.dashboard_viewed', `${brand}:${k}`, { key: k, brand });
     return { key: k, brand, generatedAt: new Date().toISOString(), sections };
   }
@@ -317,11 +326,12 @@ export class InternalDashboardsService {
       this.zoneReads.of('ImagingFacilityRecord').count({ where: { licenceValidUntil: { lt: new Date(Date.now() + 30 * DAY) } } }),
       this.zoneReads.of('ImagingFacilityRecord').count({ where: { licenceEvidenceRef: null } }),
     ]);
-    const commWhere = b === 'kiorly' ? { product: KIORLY_PRODUCT } : { NOT: { product: KIORLY_PRODUCT } };
     const [outPending, outFailed, outDead, outStale, commFailed] = await Promise.all([
       this.prisma.outboxEvent.count({ where: { status: 'PENDING' } }), this.prisma.outboxEvent.count({ where: { status: 'FAILED' } }),
       this.prisma.outboxEvent.count({ where: { status: 'DEAD' } }), this.prisma.outboxEvent.count({ where: { status: { in: ['PENDING', 'FAILED'] }, createdAt: { lt: new Date(Date.now() - 3_600_000) } } }),
-      this.prisma.communication.count({ where: { ...commWhere, state: { in: ['FAILED', 'EXPIRED'] }, createdAt: { gt: ago(1) } } }),
+      b === 'kiorly'
+        ? this.dashboardReads.run({ kind: 'communicationFailedCount', productStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: ago(1) })
+        : this.dashboardReads.run({ kind: 'communicationFailedCount', productNotStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: ago(1) }),
     ]);
     const slaPartners = await this.zoneReads.of('PartnerConnection').count({ where: { status: { notIn: ['LIVE', 'REJECTED'] }, updatedAt: { lt: ago(5) } } });
     const slaLeads = b === 'kiorly' ? await this.zoneReads.of('Lead').count({ where: { status: 'NEW', createdAt: { lt: ago(2) } } }) : 0;
@@ -408,13 +418,25 @@ export class InternalDashboardsService {
 
   // ── Legal / compliance: consents, DPA status, data-subject requests, audit seal verify, regulatory checklist ──
   private async legal(b: Brand): Promise<Section[]> {
-    const [consents, dsr, dsrOverdue, cp] = await Promise.all([
+    const [consents, dsr, dsrOverdue] = await Promise.all([
       this.prisma.consentRecord.groupBy({ by: ['purpose', 'granted'], _count: { _all: true } }),
       this.prisma.dataRequest.groupBy({ by: ['kind', 'status'], _count: { _all: true } }),
       this.prisma.dataRequest.count({ where: { status: { not: 'COMPLETED' }, requestedAt: { lt: ago(30) } } }),
-      this.prisma.auditChainCheckpoint.findFirst({ orderBy: { seq: 'desc' }, select: { seq: true, upToAt: true, rowCount: true } }),
     ]);
-    const seal: Section = { id: 'auditSeal', figures: [{ key: 'lastSealSeq', value: cp?.seq ?? null }, { key: 'sealedUpTo', value: cp?.upToAt.toISOString().slice(0, 10) ?? null }] };
+    // P12-30 (F-1 fixed): the auditSeal card reads the OWNER read op auditChain.latest({ chain: 'kiorly' }) through the injected owner chain reader; it never queries
+    // AuditChainCheckpoint here (the old unfiltered findFirst mixed the `kiorly` and `comms` chains). Null only when the owner answered and chain `kiorly` has no
+    // checkpoint yet. No reader bound, or the owner read fails (down/timeout/5xx -> AuditOwnerUnavailableError): explicit `unavailable` state, never null/0/[] as "never sealed".
+    let seal: Section;
+    if (!this.auditChainReader) {
+      seal = { id: 'auditSeal', state: 'unavailable', figures: [] };
+    } else {
+      try {
+        const cp = await this.auditChainReader.latest({ chain: AUDIT_CHAIN_KIORLY });
+        seal = { id: 'auditSeal', figures: [{ key: 'lastSealSeq', value: cp?.seq ?? null }, { key: 'sealedUpTo', value: cp?.upToAt.toISOString().slice(0, 10) ?? null }] };
+      } catch {
+        seal = { id: 'auditSeal', state: 'unavailable', figures: [] };
+      }
+    }
     const checklist: Section = { id: 'regulatoryChecklist', figures: [], rows: REG_CHECKLIST.map((k) => ({ key: k, primary: k, secondary: 'manual' })) };
     const dpa: Section = { id: 'dpaStatus', state: 'not_built', figures: [] }; // no DPA register yet: shown as not built, never as zero
     if (b === 'kiorly') return [dpa, seal, checklist];
@@ -454,7 +476,7 @@ export class InternalDashboardsService {
     const [unread, dsrOpen, commFailed] = await Promise.all([
       this.zoneReads.of('PartnerLead').count({ where: { status: 'NEW' } }),
       this.prisma.dataRequest.count({ where: { status: { not: 'COMPLETED' } } }),
-      this.prisma.communication.count({ where: { NOT: { product: KIORLY_PRODUCT }, state: { in: ['FAILED', 'EXPIRED'] }, createdAt: { gt: ago(1) } } }),
+      this.dashboardReads.run({ kind: 'communicationFailedCount', productNotStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: ago(1) }),
     ]);
     return [tickets, { id: 'queues', figures: [{ key: 'partnerLeadsNew', value: unread, tone: tone(unread) }, { key: 'dataRequestsOpen', value: dsrOpen }, { key: 'commsFailed24h', value: commFailed, tone: tone(commFailed, 5, 50) }] }, lookup];
   }

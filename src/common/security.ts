@@ -165,8 +165,25 @@ export function scopedSecretFallback(name: string, fallback: string, env: Env = 
   return scopedSecretRandom(name, env) ?? fallback;
 }
 
-export function assertProductionSecrets(env: Env = process.env): void {
-  const bad = [...insecureProductionSecrets(env, requiredSecretDefaults(env)), ...publishedPartnerSecrets(env)];
+/**
+ * Opt-in, role-scoped boot guard (AH-C2 C2 follow-up 1). A service that does not pass `ownedSecrets` keeps the exact legacy behaviour (all seven
+ * `KIORLY_DEV_SECRET_DEFAULTS` names, Business-only profile exemptions unchanged). A service that passes `ownedSecrets` declares the names it
+ * actually owns/reads: exactly those are required (missing, blank, published dev value or placeholder refuses, no profile exemption, fail closed)
+ * and the other names of the seven are not required of it. Names only: an unknown name or a non-array declaration refuses at start-up (a typo can
+ * never silently drop a requirement). Partner-secret checks are unchanged either way.
+ */
+export interface ProductionSecretsOptions { ownedSecrets?: readonly string[] }
+export function assertProductionSecrets(env: Env = process.env, options: ProductionSecretsOptions = {}): void {
+  const declared = options.ownedSecrets;
+  let required: Record<string, string>;
+  if (declared === undefined) required = requiredSecretDefaults(env);
+  else {
+    if (!Array.isArray(declared)) throw new Error('Refusing to start: ownedSecrets must be an array of secret names');
+    const unknown = declared.filter((n) => typeof n !== 'string' || !Object.prototype.hasOwnProperty.call(KIORLY_DEV_SECRET_DEFAULTS, n));
+    if (unknown.length) throw new Error(`Refusing to start: ownedSecrets names unknown secret(s): ${unknown.map((n) => String(n)).join(', ')}`);
+    required = Object.fromEntries(Object.entries(KIORLY_DEV_SECRET_DEFAULTS).filter(([k]) => declared.includes(k)));
+  }
+  const bad = [...insecureProductionSecrets(env, required), ...publishedPartnerSecrets(env)];
   if (bad.length) throw new Error(`Refusing to start in production with missing or published dev secrets: ${bad.join(', ')} (set real values from Secrets Manager; ALLOW_INSECURE_DEFAULT_SECRETS=true is for staging bring-up only)`);
 }
 
