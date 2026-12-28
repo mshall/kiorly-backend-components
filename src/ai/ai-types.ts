@@ -24,6 +24,8 @@ export interface AiSubjectRef {
 export interface AiConsentRef {
   granted?: boolean;
   tenantId?: string;
+  /** The patient the AI_PROCESSING consent row was granted for; gate 11 requires it to equal subject.patientId. */
+  patientId?: string;
 }
 
 export interface AiRedactionEvidence {
@@ -68,8 +70,12 @@ export interface AiAgent {
   allowPhi: boolean;
   enabledTenants: string[];
   humanReview: boolean;
-  /** Additive E42 extension (policy 9.2); absent keeps the conservative default. */
+  /**
+   * Additive E42 extension (policy 9.2). Enforced in the gate for every candidate: the call's dataClass must be listed; absent or empty is the
+   * conservative default (no data class authorised -> AI_AGENT_DATA_CLASS_NOT_ALLOWED).
+   */
   allowedDataClasses?: AiDataClass[];
+  /** Additive E42 extension. External adapters require literal true; absent or false refuses AI_AGENT_EXTERNAL_NOT_ALLOWED. */
   allowExternal?: boolean;
 }
 
@@ -131,6 +137,7 @@ export const AI_REASON_CODES = [
   'AI_TENANT_REQUIRED', 'AI_DATA_CLASS_REQUIRED', 'AI_DATA_CLASS_UNKNOWN', 'AI_SUBJECT_KIND_REQUIRED', 'AI_DATA_CLASS_INCONSISTENT',
   'AI_ACTION_DENIED', 'AI_ACTION_UNKNOWN',
   'AI_AGENT_UNKNOWN', 'AI_AGENT_TENANT_DISABLED', 'AI_MODEL_NOT_APPROVED', 'AI_PHI_NOT_ALLOWED', 'AI_INJECTION_DETECTED',
+  'AI_AGENT_DATA_CLASS_NOT_ALLOWED', 'AI_AGENT_EXTERNAL_NOT_ALLOWED',
   'AI_COUNTRY_UNKNOWN', 'AI_COUNTRY_BINDING_MISSING', 'AI_LOCAL_ENDPOINT_NOT_ALLOWED', 'AI_LOCAL_ENDPOINT_OUT_OF_REGION',
   'AI_EXTERNAL_DATA_CLASS_FORBIDDEN', 'AI_REAL_DATA_NOT_ENABLED', 'AI_RESIDENCY_GATE_UNMET', 'AI_EVAL_GATE_REQUIRED',
   'AI_WORKFLOW_NOT_ALLOWED', 'AI_WORKFLOW_FLAG_OFF',
@@ -156,6 +163,8 @@ export const AI_REFUSAL_TEXT: Readonly<Record<AiReasonCode, string>> = Object.fr
   AI_MODEL_NOT_APPROVED: 'model is not approved for this agent',
   AI_PHI_NOT_ALLOWED: 'agent may not receive patient-linked personal or health data',
   AI_INJECTION_DETECTED: 'prompt-injection pattern in input',
+  AI_AGENT_DATA_CLASS_NOT_ALLOWED: 'agent is not registered for this data class',
+  AI_AGENT_EXTERNAL_NOT_ALLOWED: 'agent is not allowed to use external adapters',
   AI_COUNTRY_UNKNOWN: 'country is missing, unknown, or differs from the tenant resolved market',
   AI_COUNTRY_BINDING_MISSING: 'country has no recorded production binding for a local adapter',
   AI_LOCAL_ENDPOINT_NOT_ALLOWED: 'declared local endpoint is not on the market operator-hosted allow-list',

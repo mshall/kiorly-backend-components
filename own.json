@@ -330,6 +330,7 @@
     "ai/ai-country-config.unit.spec.ts",
     "ai/ai-policy.unit.spec.ts",
     "ai/model-router.unit.spec.ts",
+    "ai/ai-review-q591.unit.spec.ts",
     "control-plane/ai-flags.unit.spec.ts",
     "entry/ai.ts"
   ],

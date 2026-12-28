@@ -2,7 +2,7 @@
  * E42 `ai-orchestration` rules carried into the shared module (workspace reference `platform/engines/ai-orchestration.ts`).
  * Pure policy: agent registry, approved-model gate, PHI gate, injection screen and reason-to-code mapping (Q-393 policy 9.2).
  */
-import type { AiAgent, AiReasonCode } from './ai-types';
+import { AI_DATA_CLASSES, type AiAgent, type AiReasonCode } from './ai-types';
 
 export type E42AgentVerdictReason =
   | 'unknown agent'
@@ -37,8 +37,18 @@ export class E42AgentRegistry {
   private readonly agents = new Map<string, AiAgent>();
 
   register(a: AiAgent): void {
+    if (!a || typeof a.id !== 'string' || !a.id.trim()) throw new Error('an agent needs a non-empty id');
+    if (typeof a.purpose !== 'string' || !a.purpose.trim()) throw new Error('an agent needs a purpose');
+    if (!Array.isArray(a.models)) throw new Error('an agent needs a models array');
+    if (!Array.isArray(a.enabledTenants)) throw new Error('an agent needs an enabledTenants array');
     if (a.risk === 'CLINICAL' && !a.humanReview) throw new Error('a clinical agent must require human review');
     if (a.allowPhi && a.models.length === 0) throw new Error('a PHI agent needs an approved model list');
+    if (a.allowedDataClasses !== undefined) {
+      if (!Array.isArray(a.allowedDataClasses) || a.allowedDataClasses.some((dc) => !(AI_DATA_CLASSES as readonly string[]).includes(dc))) {
+        throw new Error('agent allowedDataClasses must be a subset of the data-class ladder');
+      }
+    }
+    if (a.allowExternal !== undefined && typeof a.allowExternal !== 'boolean') throw new Error('agent allowExternal must be a boolean');
     this.agents.set(a.id, a);
   }
 

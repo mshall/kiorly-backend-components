@@ -79,7 +79,8 @@ export class ModelRouter {
     this.registration = registration;
     this.env = env;
     this.validateWorkflowRegistrations();
-    const normalized: Record<string, readonly RouterCandidate[]> = {};
+    // Null-prototype map: taskClass names such as `constructor` or `hasOwnProperty` can never resolve an inherited member.
+    const normalized: Record<string, readonly RouterCandidate[]> = Object.create(null) as Record<string, readonly RouterCandidate[]>;
     for (const [taskClass, list] of Object.entries(registration.taskClassCandidates ?? {})) {
       if (!Array.isArray(list)) throw new AiConfigError('AI_ROUTER_CANDIDATES_INVALID', `taskClass ${taskClass} candidates must be an array`);
       for (const c of list) {
@@ -118,8 +119,9 @@ export class ModelRouter {
   route(input: AiRouteInput): AiRouteDecision {
     const context: AiCallInput = input.context ?? {};
     const taskClass = typeof context.taskClass === 'string' ? context.taskClass : '';
-    const candidates = taskClass ? this.taskClassCandidates[taskClass] : undefined;
-    if (!candidates || candidates.length === 0) {
+    const candidates =
+      taskClass && Object.prototype.hasOwnProperty.call(this.taskClassCandidates, taskClass) ? this.taskClassCandidates[taskClass] : undefined;
+    if (!Array.isArray(candidates) || candidates.length === 0) {
       return { allowed: false, code: 'AI_WORKFLOW_NOT_ALLOWED', gate: 1, attempts: [] };
     }
 

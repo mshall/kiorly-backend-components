@@ -35,6 +35,8 @@ const AGENT: AiAgent = {
   allowPhi: true,
   enabledTenants: ['tenant-a'],
   humanReview: false,
+  allowedDataClasses: ['SYNTHETIC', 'NON_PERSONAL', 'PERSONAL', 'HEALTH'],
+  allowExternal: true,
 };
 
 const ADAPTERS: AiAdapterRegistration[] = [
@@ -142,7 +144,7 @@ const PATIENT_CTX: AiCallInput = {
   subjectKind: 'PATIENT',
   patientId: 'pat_test_1',
   subject: { patientId: 'pat_test_1', resolved: true },
-  consent: { granted: true, tenantId: 'tenant-a' },
+  consent: { granted: true, tenantId: 'tenant-a', patientId: 'pat_test_1' },
 };
 const PERSONAL_CTX: AiCallInput = { ...PATIENT_CTX, dataClass: 'PERSONAL' };
 const HEALTH_ERX: AiCallInput = { ...PATIENT_CTX, erxAction: 'DRAFT_STRUCTURED_RX' };
@@ -403,7 +405,7 @@ describe('Q-397 policy: gate 11 consent and subject (R37-R41, R44)', () => {
     expectRefusal(healthEnv(undefined), 'PATIENT_CONSENT_AI_REQUIRED', 11);
   });
   it('R38 HEALTH local consent revoked is PATIENT_CONSENT_AI_REQUIRED', () => {
-    expectRefusal(healthEnv({ granted: false, tenantId: 'tenant-a' }), 'PATIENT_CONSENT_AI_REQUIRED', 11);
+    expectRefusal(healthEnv({ granted: false, tenantId: 'tenant-a', patientId: 'pat_test_1' }), 'PATIENT_CONSENT_AI_REQUIRED', 11);
   });
   it('R39 PERSONAL local patient subject kind but no resolved patient subject is AI_SUBJECT_REQUIRED', () => {
     expectRefusal({ ctx: { ...PERSONAL_CTX, subject: undefined, patientId: undefined }, records: healthRecords() }, 'AI_SUBJECT_REQUIRED', 11);
@@ -412,10 +414,10 @@ describe('Q-397 policy: gate 11 consent and subject (R37-R41, R44)', () => {
     expectRefusal({ ctx: { ...PERSONAL_CTX, subjectKind: 'NON_PATIENT', subject: undefined, patientId: undefined, consent: undefined }, records: healthRecords() }, 'AI_NON_PATIENT_PERSONAL_REFUSED', 11);
   });
   it('R41 HEALTH local consent row belonging to another tenant is PATIENT_CONSENT_AI_REQUIRED', () => {
-    expectRefusal(healthEnv({ granted: true, tenantId: 'other-tenant' }), 'PATIENT_CONSENT_AI_REQUIRED', 11);
+    expectRefusal(healthEnv({ granted: true, tenantId: 'other-tenant', patientId: 'pat_test_1' }), 'PATIENT_CONSENT_AI_REQUIRED', 11);
   });
   it('a patient subject not marked resolved is AI_SUBJECT_REQUIRED', () => {
-    expectRefusal(healthEnv({ granted: true, tenantId: 'tenant-a' }, { patientId: 'pat_test_1', resolved: false }), 'AI_SUBJECT_REQUIRED', 11);
+    expectRefusal(healthEnv({ granted: true, tenantId: 'tenant-a', patientId: 'pat_test_1' }, { patientId: 'pat_test_1', resolved: false }), 'AI_SUBJECT_REQUIRED', 11);
   });
   it('R44 HEALTH mock with patient subject but consent missing is PATIENT_CONSENT_AI_REQUIRED', () => {
     expectRefusal({ ctx: { ...PATIENT_CTX, consent: undefined }, adapterKey: 'mock', model: 'mock-deterministic', records: healthRecords() }, 'PATIENT_CONSENT_AI_REQUIRED', 11);

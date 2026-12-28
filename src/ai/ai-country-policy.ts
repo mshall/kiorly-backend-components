@@ -127,7 +127,8 @@ function parseBudget(raw: unknown): AiWorkflowBudget | undefined {
 
 function parseWorkflows(raw: unknown): Readonly<Record<string, AiWorkflowProviderConfig>> {
   if (!isRecord(raw)) return Object.freeze({});
-  const out: Record<string, AiWorkflowProviderConfig> = {};
+  // Null-prototype accumulator: a JSON own `__proto__` key is data, never a prototype mutation (Q-591 N1).
+  const out: Record<string, AiWorkflowProviderConfig> = Object.create(null) as Record<string, AiWorkflowProviderConfig>;
   for (const id of Object.keys(raw)) {
     const entry = raw[id];
     if (!isRecord(entry)) continue;
@@ -136,9 +137,10 @@ function parseWorkflows(raw: unknown): Readonly<Record<string, AiWorkflowProvide
     if (model) parsed.model = model;
     const budget = parseBudget(entry.budget);
     if (budget) parsed.budget = budget;
-    out[id] = parsed;
+    out[id] = Object.freeze(parsed);
   }
-  return Object.freeze(out);
+  // Object.fromEntries uses CreateDataProperty, so `__proto__` stays an own data property on a normal-prototype object.
+  return Object.freeze(Object.fromEntries(Object.entries(out)));
 }
 
 function parseBudgetSlice(raw: unknown): AiBudgetSlice | undefined {

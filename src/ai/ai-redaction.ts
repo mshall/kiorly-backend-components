@@ -11,6 +11,7 @@ export interface AiRedactionPatterns {
   emailPattern: string;
 }
 
+export const AI_REDACTION_MAX_PATTERN_LENGTH = 512;
 export const AI_REDACTION_FIELDS = ['namePattern', 'nationalIdPattern', 'phonePattern', 'emailPattern'] as const;
 export type AiRedactionField = (typeof AI_REDACTION_FIELDS)[number];
 
@@ -46,6 +47,9 @@ function patternValue(v: unknown): { ok: true; value: string } | { ok: false } {
   if (typeof v !== 'string') return { ok: false };
   const value = v.trim();
   if (!value) return { ok: false };
+  // N3 hardening: bound operator-supplied regex size. Catastrophic backtracking cannot be decided in general here; the Q-396/Q-399 adapter
+  // must still run redaction with a bounded timeout. This cap only refuses pathological configuration sizes.
+  if (value.length > AI_REDACTION_MAX_PATTERN_LENGTH) return { ok: false };
   try {
     const re = new RegExp(value);
     // D5: a pattern must compile and must not match the empty string (it would replace between every character).

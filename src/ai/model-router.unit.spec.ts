@@ -32,6 +32,8 @@ const AGENT: AiAgent = {
   allowPhi: true,
   enabledTenants: ['tenant-a'],
   humanReview: false,
+  allowedDataClasses: ['SYNTHETIC', 'NON_PERSONAL', 'PERSONAL', 'HEALTH'],
+  allowExternal: true,
 };
 
 const ADAPTERS: AiAdapterRegistration[] = [
@@ -82,7 +84,7 @@ const HEALTH_CTX: AiCallInput = {
   subjectKind: 'PATIENT',
   patientId: 'pat_test_1',
   subject: { patientId: 'pat_test_1', resolved: true },
-  consent: { granted: true, tenantId: 'tenant-a' },
+  consent: { granted: true, tenantId: 'tenant-a', patientId: 'pat_test_1' },
 };
 
 const agents = (over: Partial<AiAgent> = {}): E42AgentRegistry => {

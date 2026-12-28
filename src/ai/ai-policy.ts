@@ -131,6 +131,12 @@ export function evaluateAiCall(input: EvaluateAiCallInput, env: AiPolicyEnvironm
   });
   if (!verdict.ok) return refused(E42_REASON_CODES[verdict.reason], 4);
   if (!Array.isArray(adapter.models) || !adapter.models.includes(input.model)) return refused('AI_MODEL_NOT_APPROVED', 4);
+  // Additive E42 agent restrictions (policy 9.2), enforced here in the gate so direct evaluateAiCall and ModelRouter candidates share one path.
+  // Conservative defaults: absent/empty allowedDataClasses authorises no class; absent/false allowExternal authorises no external adapter.
+  const agent = reg.agents.get(input.agentId);
+  if (!agent) return refused('AI_AGENT_UNKNOWN', 4);
+  const allowedAgentClasses = Array.isArray(agent.allowedDataClasses) ? agent.allowedDataClasses : [];
+  if (!allowedAgentClasses.includes(dataClass)) return refused('AI_AGENT_DATA_CLASS_NOT_ALLOWED', 4);
 
   // Gate 5: country must be EG/AE and equal the server-resolved tenant market for any non-mock/fixture adapter;
   // a declared local adapter additionally requires a production binding for the market.
@@ -173,8 +179,10 @@ export function evaluateAiCall(input: EvaluateAiCallInput, env: AiPolicyEnvironm
   if (!Array.isArray(workflow.allowedAdapters) || !workflow.allowedAdapters.includes(input.adapterKey)) return refused('AI_WORKFLOW_NOT_ALLOWED', 9);
   if (flags.aiInterface !== true || flags.workflowFlags?.[workflow.flagKey] !== true) return refused('AI_WORKFLOW_FLAG_OFF', 9);
 
-  // Gate 10: external enablement, default false.
+  // Gate 10: external enablement, default false. Agent-level permission is checked first: an agent without literal allowExternal === true never reaches
+  // an external adapter, whatever the tenant config or records say (policy 9.2 conservative default).
   if (adapterClass === 'external') {
+    if (agent.allowExternal !== true) return refused('AI_AGENT_EXTERNAL_NOT_ALLOWED', 10);
     if (env.config.externalAllowed !== true) return refused('AI_EXTERNAL_DEFAULT_OFF', 10);
     if (!hasKey(env.config.allowedAdapters, input.adapterKey)) return refused('AI_ADAPTER_NOT_ALLOWED', 10);
     if (flags.aiExternalProviders !== true) return refused('AI_EXTERNAL_FLAG_OFF', 10);
@@ -188,7 +196,10 @@ export function evaluateAiCall(input: EvaluateAiCallInput, env: AiPolicyEnvironm
     const subj = c.subject;
     if (subj?.resolved !== true || !nonEmpty(subj?.patientId)) return refused('AI_SUBJECT_REQUIRED', 11);
     const consent = c.consent;
-    if (!consent || consent.granted !== true || consent.tenantId !== tenantId) return refused('PATIENT_CONSENT_AI_REQUIRED', 11);
+    // Consent must be granted for this tenant AND bound to the resolved patient; a missing patientId on the consent record is refused.
+    if (!consent || consent.granted !== true || consent.tenantId !== tenantId || consent.patientId !== subj.patientId) {
+      return refused('PATIENT_CONSENT_AI_REQUIRED', 11);
+    }
   }
 
   // Gate 12: mandatory redaction precondition (external always; local without authorisedForPhi true).
