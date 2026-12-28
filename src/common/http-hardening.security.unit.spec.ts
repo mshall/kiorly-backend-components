@@ -188,3 +188,64 @@ describe('V20.2 F-04 profile-scoped production secrets (W163)', () => {
     }
   });
 });
+
+describe('C2 role-scoped production secrets (opt-in `ownedSecrets`)', () => {
+  const all = Object.keys(KIORLY_DEV_SECRET_DEFAULTS);
+  const strong = (k: string) => `prod-${k}-${'x'.repeat(40)}`;
+  const strongAll = Object.fromEntries(all.map((k) => [k, strong(k)]));
+  const prodWith = (names: string[]): Record<string, string> => ({ NODE_ENV: 'production', ...Object.fromEntries(names.map((k) => [k, strong(k)])) });
+  const owned = ['FIELD_ENCRYPTION_KEY', 'KIORLY_RECORD_SHARE_HMAC_SECRET'];
+
+  it('default unchanged: no options and `{}` keep all seven required', () => {
+    for (const name of all) {
+      const env = { ...strongAll }; delete (env as Record<string, string>)[name];
+      const e = { NODE_ENV: 'production', ...env };
+      expect(() => assertProductionSecrets(e)).toThrow(name);
+      expect(() => assertProductionSecrets(e, {})).toThrow(name);
+      expect(() => assertProductionSecrets(e, { ownedSecrets: undefined })).toThrow(name);
+    }
+    expect(() => assertProductionSecrets({ NODE_ENV: 'production', ...strongAll }, {})).not.toThrow();
+  });
+  it('scoped list is enforced: a declared secret that is missing, blank or a published dev value fails closed', () => {
+    expect(() => assertProductionSecrets(prodWith(owned), { ownedSecrets: owned })).not.toThrow();
+    for (const name of owned) {
+      const missing = prodWith(owned); delete missing[name];
+      expect(() => assertProductionSecrets(missing, { ownedSecrets: owned })).toThrow(name);
+      expect(() => assertProductionSecrets({ ...prodWith(owned), [name]: '  ' }, { ownedSecrets: owned })).toThrow(name);
+      expect(() => assertProductionSecrets({ ...prodWith(owned), [name]: KIORLY_DEV_SECRET_DEFAULTS[name] }, { ownedSecrets: owned })).toThrow(name);
+      expect(() => assertProductionSecrets({ ...prodWith(owned), [name]: 'x_change_me_x' }, { ownedSecrets: owned })).toThrow(name);
+    }
+  });
+  it('undeclared foreign secrets are not required when unset, while the default still refuses the same env', () => {
+    const foreign = all.filter((k) => !owned.includes(k));
+    expect(foreign.length).toBe(5);
+    expect(() => assertProductionSecrets(prodWith(owned))).toThrow(); // sanity: same env refused by default
+    expect(() => assertProductionSecrets(prodWith(owned), { ownedSecrets: owned })).not.toThrow();
+  });
+  it('a declared secret is required even in the Business-only profile (declared means required, no profile exemption)', () => {
+    const env = { ...prodWith(['FIELD_ENCRYPTION_KEY']), KIORLY_DEPLOYMENT_PROFILE: 'business-only', PAYMENT_MODE: 'real' };
+    expect(() => assertProductionSecrets(env, { ownedSecrets: ['FIELD_ENCRYPTION_KEY', 'KIORLY_CLIENT_SECRET'] })).toThrow(/KIORLY_CLIENT_SECRET/);
+  });
+  it('non-production and the staging override behave as before', () => {
+    expect(() => assertProductionSecrets({ NODE_ENV: 'development' }, { ownedSecrets: owned })).not.toThrow();
+    expect(() => assertProductionSecrets({ NODE_ENV: 'production', ALLOW_INSECURE_DEFAULT_SECRETS: 'true' }, { ownedSecrets: owned })).not.toThrow();
+  });
+  it('an empty list means the service owns none of the seven, still checks partner secrets', () => {
+    expect(() => assertProductionSecrets({ NODE_ENV: 'production' }, { ownedSecrets: [] })).not.toThrow();
+    expect(() => assertProductionSecrets({ NODE_ENV: 'production', KIORLY_LAB_CLIENT_SECRET: PARTNER_DEV_DEFAULTS.lab.clientSecret }, { ownedSecrets: [] })).toThrow(/KIORLY_LAB_CLIENT_SECRET/);
+  });
+  it('fail closed on a bad declaration: unknown name or non-array refuses (names only), never silently drops a requirement', () => {
+    expect(() => assertProductionSecrets(prodWith(owned), { ownedSecrets: [...owned, 'NOT_A_KNOWN_SECRET'] })).toThrow(/NOT_A_KNOWN_SECRET/);
+    expect(() => assertProductionSecrets(prodWith(owned), { ownedSecrets: 'FIELD_ENCRYPTION_KEY' as unknown as string[] })).toThrow(/ownedSecrets/);
+    expect(() => assertProductionSecrets({ NODE_ENV: 'development' }, { ownedSecrets: ['NOT_A_KNOWN_SECRET'] })).toThrow(/NOT_A_KNOWN_SECRET/);
+  });
+  it('error messages carry names only, never a secret value', () => {
+    const leaky = 'SUPER-SECRET-VALUE-change_me-12345';
+    const env = { ...prodWith(owned), FIELD_ENCRYPTION_KEY: leaky, KIORLY_RECORD_SHARE_HMAC_SECRET: KIORLY_DEV_SECRET_DEFAULTS.KIORLY_RECORD_SHARE_HMAC_SECRET };
+    let msg = '';
+    try { assertProductionSecrets(env, { ownedSecrets: owned }); } catch (e) { msg = (e as Error).message; }
+    expect(msg).toContain('FIELD_ENCRYPTION_KEY');
+    expect(msg).not.toContain(leaky);
+    for (const v of Object.values(KIORLY_DEV_SECRET_DEFAULTS)) expect(msg).not.toContain(v);
+  });
+});
