@@ -216,6 +216,7 @@
     "service-ports/direct-send-budget.ts",
     "service-ports/direct-send-port.contract.unit.spec.ts",
     "service-ports/op-remote-and-queue.unit.spec.ts",
+    "service-ports/port-server-signature.unit.spec.ts",
     "service-ports/receive-inbound.contract.unit.spec.ts",
     "service-ports/direct-send-sites.contract.unit.spec.ts",
     "service-ports/notify-direct-handlers.ts",
