@@ -1,5 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { badRequest, conflict, forbidden, notFound } from '../common/errors';
+import { PAY_ADMIN_OWNER_CLIENT, assertPayAdminOwnerInput, payAdminOwnerRemoteMode, type PayAdminOwnerClientLike } from '../common/ports/pay-admin-owner-port';
+import { toPayAdminOwnerApiError, wrapPayAdminSeam } from '../common/ports/pay-admin-owner-http-error';
 import { newId } from '../common/ids';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -49,51 +51,64 @@ const toRow = (r: Rule): MxRuleRow => ({
  */
 @Injectable()
 export class MarketplaceCommissionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(PAY_ADMIN_OWNER_CLIENT) private readonly payAdminClient?: PayAdminOwnerClientLike,
+  ) {}
 
   private audit(actor: string, action: string, resourceId: string, metadata: Record<string, unknown>) {
     return this.prisma.auditLog.create({ data: { actor, action, resource: 'MarketplaceCommissionRule', resourceId, metadata: metadata as object } });
   }
 
   async list(market = 'EG') {
-    const rows = await this.prisma.marketplaceCommissionRule.findMany({
-      where: { market },
-      orderBy: [{ ruleKey: 'asc' }, { version: 'desc' }],
-      take: 500,
-    });
-    const byKey = new Map<string, { current: Rule; history: Rule[] }>();
-    for (const r of rows) {
-      const g = byKey.get(r.ruleKey);
-      if (!g) byKey.set(r.ruleKey, { current: r, history: [r] });
-      else g.history.push(r);
+    let remote = false;
+    try { remote = payAdminOwnerRemoteMode(process.env); } catch { throw toPayAdminOwnerApiError({ status: 503, code: 'PAY_ADMIN_OWNER_UNAVAILABLE' }); }
+    if (remote !== true) {
+      const rows = await this.prisma.marketplaceCommissionRule.findMany({
+        where: { market },
+        orderBy: [{ ruleKey: 'asc' }, { version: 'desc' }],
+        take: 500,
+      });
+      const byKey = new Map<string, { current: Rule; history: Rule[] }>();
+      for (const r of rows) {
+        const g = byKey.get(r.ruleKey);
+        if (!g) byKey.set(r.ruleKey, { current: r, history: [r] });
+        else g.history.push(r);
+      }
+      return {
+        market,
+        editorPath: '/commissions?tab=marketplace',
+        note: 'Draft rules do not accrue. Publishing does not enable online patient collection or change who collects money (Gate D / imaging sandbox unchanged). Independent of COM-2 rates and Kiorly subscription prices.',
+        rules: [...byKey.values()].map(({ current, history }) => ({
+          id: current.id,
+          ruleKey: current.ruleKey,
+          service: current.service,
+          bookingSource: current.bookingSource,
+          visitKind: current.visitKind,
+          scope: current.scope,
+          scopeRef: current.scopeRef,
+          status: current.status,
+          version: current.version,
+          percentBps: current.percentBps,
+          capMinor: current.capMinor,
+          requiresPackageCap: current.requiresPackageCap,
+          eligibilityNote: current.eligibilityNote,
+          effectiveFrom: current.effectiveFrom,
+          effectiveTo: current.effectiveTo,
+          provenance: current.provenance,
+          proposedBy: current.proposedBy,
+          decidedBy: current.decidedBy,
+          history,
+          editHint: `Ops → Commissions → Marketplace → ${current.ruleKey}`,
+        })),
+      };
     }
-    return {
-      market,
-      editorPath: '/commissions?tab=marketplace',
-      note: 'Draft rules do not accrue. Publishing does not enable online patient collection or change who collects money (Gate D / imaging sandbox unchanged). Independent of COM-2 rates and Kiorly subscription prices.',
-      rules: [...byKey.values()].map(({ current, history }) => ({
-        id: current.id,
-        ruleKey: current.ruleKey,
-        service: current.service,
-        bookingSource: current.bookingSource,
-        visitKind: current.visitKind,
-        scope: current.scope,
-        scopeRef: current.scopeRef,
-        status: current.status,
-        version: current.version,
-        percentBps: current.percentBps,
-        capMinor: current.capMinor,
-        requiresPackageCap: current.requiresPackageCap,
-        eligibilityNote: current.eligibilityNote,
-        effectiveFrom: current.effectiveFrom,
-        effectiveTo: current.effectiveTo,
-        provenance: current.provenance,
-        proposedBy: current.proposedBy,
-        decidedBy: current.decidedBy,
-        history,
-        editHint: `Ops → Commissions → Marketplace → ${current.ruleKey}`,
-      })),
-    };
+    const client = this.payAdminClient;
+    if (!client) throw toPayAdminOwnerApiError({ status: 503, code: 'PAY_ADMIN_OWNER_UNAVAILABLE' });
+    return wrapPayAdminSeam(async () => {
+      const v = assertPayAdminOwnerInput('marketplaceCommissionRules', { market });
+      return client.marketplaceCommissionRules(typeof v.market === 'string' ? v.market : undefined);
+    });
   }
 
   /** Create or update a draft (same ruleKey bumps version when previous is DRAFT edited in place only if DRAFT and same proposer path — we append versions for PENDING/ACTIVE lineage). */

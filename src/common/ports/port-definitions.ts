@@ -24,7 +24,8 @@ export const PORT_DEFS = {
     name: 'patient-identity', callee: 'SHARED', description: 'PatientIdentityPort: identity, consent and guardian checks (identity core stays SHARED)',
     // AH-C2 P12-11d: the four PatientProfile write commands. Mutating, idempotency key REQUIRED, NON-durable (never queued in the outbox: an owner outage is a typed 503 the caller retries with the same key). Design: AH_C2_P12_11D_OWNER_WRITE_TRANSACTION_DESIGN_2026-12-27.md.
     // AH-C2 P12-12d: addDependant, updateDependant, removeDependant (DW1 to DW3; DW4 stays inside performDeletion's W4 transaction). Same mutating, non-durable family. Design: AH_C2_P12_12D_DEPENDANT_WRITE_COMMANDS_DESIGN_2026-12-27.md.
-    ops: { resolveSubject: { mutating: false, timeoutMs: 3000 }, resolveSubjects: { mutating: false, timeoutMs: 5000 }, consentCheck: { mutating: false, timeoutMs: 3000 }, guardianCheck: { mutating: false, timeoutMs: 3000 }, guardianFacts: { mutating: false, timeoutMs: 3000 }, guardianSummary: { mutating: false, timeoutMs: 3000 }, dependantsLive: { mutating: false, timeoutMs: 5000 }, guardianDependantIds: { mutating: false, timeoutMs: 4000 }, profileFacts: { mutating: false, timeoutMs: 3000 }, surgicalIntakeMissing: { mutating: false, timeoutMs: 3000 }, resolveSubByAccountId: { mutating: false, timeoutMs: 3000 }, maskedAccountCard: { mutating: false, timeoutMs: 3000 }, scanProfiles: { mutating: false, timeoutMs: 5000 }, contactChannelState: { mutating: false, timeoutMs: 3000 }, identityDowngraded: { mutating: false, timeoutMs: 3000 }, ensureProfile: { mutating: true, timeoutMs: 5000 }, updateProfile: { mutating: true, timeoutMs: 10000 }, incrementNoShow: { mutating: true, timeoutMs: 5000 }, performDeletion: { mutating: true, timeoutMs: 15000 }, offboardingRevokeRelationships: { mutating: true, timeoutMs: 10000 }, addDependant: { mutating: true, timeoutMs: 8000 }, updateDependant: { mutating: true, timeoutMs: 5000 }, removeDependant: { mutating: true, timeoutMs: 5000 } },
+    // Q-308 (C10 S3a): two CareFamilyGrant write commands (scope update and revoke) on the existing patient-identity port — mutating, 5000 ms, non-durable (idempotency key required).
+    ops: { resolveSubject: { mutating: false, timeoutMs: 3000 }, resolveSubjects: { mutating: false, timeoutMs: 5000 }, consentCheck: { mutating: false, timeoutMs: 3000 }, guardianCheck: { mutating: false, timeoutMs: 3000 }, guardianFacts: { mutating: false, timeoutMs: 3000 }, guardianSummary: { mutating: false, timeoutMs: 3000 }, dependantsLive: { mutating: false, timeoutMs: 5000 }, guardianDependantIds: { mutating: false, timeoutMs: 4000 }, profileFacts: { mutating: false, timeoutMs: 3000 }, surgicalIntakeMissing: { mutating: false, timeoutMs: 3000 }, resolveSubByAccountId: { mutating: false, timeoutMs: 3000 }, maskedAccountCard: { mutating: false, timeoutMs: 3000 }, scanProfiles: { mutating: false, timeoutMs: 5000 }, contactChannelState: { mutating: false, timeoutMs: 3000 }, identityDowngraded: { mutating: false, timeoutMs: 3000 }, ensureProfile: { mutating: true, timeoutMs: 5000 }, updateProfile: { mutating: true, timeoutMs: 10000 }, incrementNoShow: { mutating: true, timeoutMs: 5000 }, performDeletion: { mutating: true, timeoutMs: 15000 }, offboardingRevokeRelationships: { mutating: true, timeoutMs: 10000 }, addDependant: { mutating: true, timeoutMs: 8000 }, updateDependant: { mutating: true, timeoutMs: 5000 }, removeDependant: { mutating: true, timeoutMs: 5000 }, updateCareFamilyGrantScopes: { mutating: true, timeoutMs: 5000 }, revokeCareFamilyGrant: { mutating: true, timeoutMs: 5000 } },
   },
   pay: {
     name: 'pay', callee: 'SHARED', description: 'PayPort: deposit, capture, release and refund commands with business-derived idempotency keys (deposit:<bookingId>, capture:<bookingId>, release:<bookingId>:<kind>, refund-order:<paymentId>:<reason>)',
@@ -51,6 +52,16 @@ export const PORT_DEFS = {
       createPayLink: { mutating: true, timeoutMs: 8000 },
     },
   },
+  // AH-C2 Q-043 (item 6 PR A): narrow owner port for the 4 group 4/5 admin probes (PayWebhookInbox list/drain, PspSetting view, MarketplaceCommissionRule list). Callee SHARED, flags SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE / _SERVE default OFF, drain non-durable. Literal ops keep pay-admin-owner-port -> port-config -> port-definitions acyclic.
+  'pay-admin-owner': {
+    name: 'pay-admin-owner', callee: 'SHARED', description: 'PayAdminOwnerPort: webhook inbox list/drain, PSP settings view and marketplace commission rules list of the PLATFORM owner; fail closed, narrow fields only',
+    ops: {
+      payWebhookInboxList: { mutating: false, timeoutMs: 4000 },
+      payWebhookInboxDrain: { mutating: true, timeoutMs: 15000 },
+      pspSettingsView: { mutating: false, timeoutMs: 4000 },
+      marketplaceCommissionRules: { mutating: false, timeoutMs: 4000 },
+    },
+  },
   // AH-C2 Phase B W1 G2 (W771, CommsOwnerPort): a service whose database does not hold Message and NotificationPreference reads the inbox, switches, counts and delivery status, and changes a switch, through the comms owner. Callee SHARED. Reads fail closed (typed 503, never a default); commands need one key per logical call.
   'comms-owner': {
     name: 'comms-owner', callee: 'SHARED', description: 'CommsOwnerPort: inbox, channel switches, frequency counts, delivery status and switch changes of the comms owner; subject scoped, fail closed, one-way consent ratchet, never an address or a body',
@@ -74,6 +85,22 @@ export const PORT_DEFS = {
   'product-key-owner': {
     name: 'product-key-owner', callee: 'SHARED', description: 'ProductKeyOwnerPort: active product-key registration lookup for HMAC verification (control plane owner); read-only, exact keyId only, never a list and never a registration row',
     ops: { productSecret: { mutating: false, timeoutMs: 3000 } },
+  },
+  // AH-C2 P12-30-B (AuditChainCheckpoint owner chain): the audit-chain owner's drain gate asks EVERY registered audit producer (callee MARKETPLACE, the producer zone)
+  // for its UNBOUNDED non-SENT audit-event state { pending, dead, oldest } (same predicate as auditDrainState: xdb.audit.recorded.v1, status <> 'SENT', DEAD included,
+  // no end-of-day bound). ONE read-only op; the owner never sends a checkpoint or any count it claims. Default OFF: SEPARATION_PORT_AUDIT_DRAIN_REMOTE=true on the owner
+  // caller, SEPARATION_PORT_AUDIT_DRAIN_SERVE=true on the serving producer. A failure is DRAIN_UNAVAILABLE at the gate (no checkpoint, no seal row).
+  'audit-drain': {
+    name: 'audit-drain', callee: 'MARKETPLACE', description: 'AuditDrainPort: unbounded non-SENT audit-outbox state (pending, dead, oldest) of one producer; read-only, owner pull, never a checkpoint payload',
+    ops: { state: { mutating: false, timeoutMs: 2500 } },
+  },
+  // AH-C2 P12-30-F1 (Q-040): the Marketplace legal dashboard `auditSeal` card reads ONE chain's latest audit-chain checkpoint from the audit-chain owner (callee SHARED,
+  // the kernel owner) through the signed service-ports: ONE read-only op `latest({ chain })` answered from the AUDIT_CHAIN_READER the AuditChainOwnerModule provides.
+  // Default OFF: SEPARATION_PORT_AUDIT_CHAIN_READER_REMOTE=true on the Marketplace caller, SEPARATION_PORT_AUDIT_CHAIN_READER_SERVE=true on the owner. A failure is
+  // AUDIT_CHAIN_UNAVAILABLE on the owner side and AuditOwnerUnavailableError on the caller side -> the dashboard's explicit `unavailable` state, never null/0.
+  'audit-chain-reader': {
+    name: 'audit-chain-reader', callee: 'SHARED', description: 'AuditChainReader: latest audit-chain checkpoint of one chain label (kiorly or comms) as { orgId, seq, upToAt, rowCount } or null; read-only, chain-scoped, never a write',
+    ops: { latest: { mutating: false, timeoutMs: 2500 } },
   },
   notify: {
     name: 'notify', callee: 'SHARED', description: 'NotifyPort: the single communication layer stays the only sender; callers queue a notification request',
@@ -103,7 +130,7 @@ const ownerPorts = (zone: 'PROVIDER' | 'MARKETPLACE'): Record<string, PortDef> =
 Object.assign(PORT_DEFS, ownerPorts('PROVIDER'), ownerPorts('MARKETPLACE'));
 // AH-C2 P12-09: the PLATFORM owner zone has ONE port, read only (callee SHARED: SEPARATION_PEER_SHARED_URL, flags SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE / _SERVE, default OFF). No write and no handle port exists for it.
 Object.assign(PORT_DEFS, {
-  'owner-read-platform': { name: 'owner-read-platform' as PortName, callee: 'SHARED', description: 'Reads of PLATFORM-owned identity tables through ZoneReads (allow-listed per model AND per read operation, never a wildcard; a model or operation outside the allow-list is refused)', ops: { zoneRead: ownerReadOps.zoneRead } },
+  'owner-read-platform': { name: 'owner-read-platform' as PortName, callee: 'SHARED', description: 'Reads of PLATFORM-owned identity tables through ZoneReads (allow-listed per model AND per read operation, never a wildcard; a model or operation outside the allow-list is refused) and typed owner dashboard reads through dashboardRead (closed query kinds, non-mutating, owner-bound Prisma only)', ops: { zoneRead: ownerReadOps.zoneRead, dashboardRead: { mutating: false, timeoutMs: 5000 } } },
 });
 
 /** DS-5c single-token owner ports: the same READ_OPS the in-process `readOnlyView` exposes; the write port only answers `updateMany`. */

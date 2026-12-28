@@ -1,10 +1,11 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { Injectable, Inject, Optional } from '@nestjs/common';
 import { AuthUser } from '../common/auth';
 import { ApiError, badRequest, forbidden, notFound } from '../common/errors';
 import { newId } from '../common/ids';
 import { assignmentFromJitScope, assignmentsFromLegacyRoles, isAssignmentEffective, type RoleAssignment } from '../auth/assignments-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
+import { OwnerDashboardReads, dashboardReadApiError } from './owner-dashboard-reads';
 import { healthScore } from '../common/provider-health';
 import { assertControlCenterCapability } from './control-center-enablement-guard';
 import { assertTicketInScope, supportTicketFreeTextBlocked, supportTicketFreeTextWarnings, ticketScopeFor } from './control-center-tickets';
@@ -155,8 +156,13 @@ export class ControlCenterCustomerSuccessService {
   constructor(
     private readonly prisma: PrismaService, @Inject(MARKETPLACE_OWNED_ACCESS) private readonly marketplaceAccess: MarketplaceOwnedAccess,
     private readonly partners: ProductPartnerReadClient,
-    private readonly zoneReads: ZoneReads
-  ) {}
+    private readonly zoneReads: ZoneReads,
+    @Optional() dashboardReads?: OwnerDashboardReads
+  ) {
+    this.dashboardReads = dashboardReads ?? new OwnerDashboardReads({ prisma: this.prisma });
+  }
+
+  private readonly dashboardReads: OwnerDashboardReads;
 
   private assertEnabled() {
     const d = customerSuccessDenial();
@@ -320,6 +326,10 @@ export class ControlCenterCustomerSuccessService {
 
   /** Facts per in-scope organisation. With `only`, restrict to that org (or set); unknown / out of scope look the same (empty). */
   private async loadFacts(scope: CsScope, now: Date, only?: string | readonly string[]): Promise<LoadFactsBundle> {
+    try { return await this.loadFactsInner(scope, now, only); } catch (e) { throw dashboardReadApiError(e); }
+  }
+
+  private async loadFactsInner(scope: CsScope, now: Date, only?: string | readonly string[]): Promise<LoadFactsBundle> {
     const empty: LoadFactsBundle = { facts: [], portfolioScope: { matchedOrgs: 0, capped: false, cap: MAX_ORGS } };
     if (!scope.tuples.length) return empty;
 
@@ -405,25 +415,13 @@ export class ControlCenterCustomerSuccessService {
       this.zoneReads.of('VerticalBooking').groupBy({ by: ['orgRef'], where: { orgRef: { in: orgRefs }, status: 'CONFIRMED', createdAt: { gte: since } }, _count: { _all: true } }),
       this.zoneReads.of('VerticalBooking').groupBy({ by: ['orgRef'], where: { orgRef: { in: orgRefs }, status: 'CONFIRMED' }, _min: { createdAt: true } }),
       inboundOrgIds.length
-        ? this.prisma.inboundEventInbox.groupBy({
-          by: ['orgId'],
-          where: { orgId: { in: inboundOrgIds }, state: 'PROCESSED', createdAt: { gte: since } },
-          _count: { _all: true },
-        })
+        ? this.dashboardReads.run({ kind: 'inboundCountByOrg', orgIds: inboundOrgIds, states: ['PROCESSED'], since })
         : Promise.resolve([] as Array<{ orgId: string; _count: { _all: number } }>),
       inboundOrgIds.length
-        ? this.prisma.inboundEventInbox.groupBy({
-          by: ['orgId'],
-          where: { orgId: { in: inboundOrgIds }, state: { in: ['FAILED', 'DEAD'] }, createdAt: { gte: since } },
-          _count: { _all: true },
-        })
+        ? this.dashboardReads.run({ kind: 'inboundCountByOrg', orgIds: inboundOrgIds, states: ['FAILED', 'DEAD'], since })
         : Promise.resolve([] as Array<{ orgId: string; _count: { _all: number } }>),
       inboundOrgIds.length
-        ? this.prisma.inboundEventInbox.groupBy({
-          by: ['orgId'],
-          where: { orgId: { in: inboundOrgIds }, state: 'PROCESSED' },
-          _min: { createdAt: true },
-        })
+        ? this.dashboardReads.run({ kind: 'inboundFirstAtByOrg', orgIds: inboundOrgIds, state: 'PROCESSED' })
         : Promise.resolve([] as Array<{ orgId: string; _min: { createdAt: Date | null } }>),
       registrationIds.length
         ? this.zoneReads.of('PartnerRegistration').findMany({ where: { id: { in: registrationIds } }, select: { id: true, active: true } })
@@ -1020,6 +1018,10 @@ export class ControlCenterCustomerSuccessService {
    * because subscription status comes from the signed product billing read.
    */
   async localClassificationFingerprint(): Promise<string> {
+    try { return await this.localClassificationFingerprintInner(); } catch (e) { throw dashboardReadApiError(e); }
+  }
+
+  private async localClassificationFingerprintInner(): Promise<string> {
     const source = await this.providerRegistrySourceFingerprint();
     const [policy, signal, signalResolved, ticket, task, booking, vertical, inbound, safetyCase, incident, policyCount, signalCount, ticketCount, taskCount, safetyCaseCount, incidentCount] = await Promise.all([
       this.zoneReads.of('GrowthActivityPolicyVersion').findFirst({ where: { status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
@@ -1029,7 +1031,7 @@ export class ControlCenterCustomerSuccessService {
       this.prisma.customerSuccessTask.findFirst({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
       this.zoneReads.of('BookingIntent').findFirst({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
       this.zoneReads.of('VerticalBooking').findFirst({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
-      this.prisma.inboundEventInbox.findFirst({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
+      this.dashboardReads.run({ kind: 'inboundLatestUpdatedAt' }),
       this.prisma.controlCenterTrustSafetyCase.findFirst({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
       this.prisma.controlCenterIncident.findFirst({ orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
       this.zoneReads.of('GrowthActivityPolicyVersion').count({ where: { status: 'ACTIVE' } }),
@@ -1140,6 +1142,13 @@ export class ControlCenterCustomerSuccessService {
     organisations: CsRegistryIndexRow[];
     portfolioScope: CsPortfolioScopeMeta;
   }> {
+    try { return await this.packageScopedRegistryIndexInner(u, now); } catch (e) { throw dashboardReadApiError(e); }
+  }
+
+  private async packageScopedRegistryIndexInner(u: AuthUser, now = new Date()): Promise<{
+    organisations: CsRegistryIndexRow[];
+    portfolioScope: CsPortfolioScopeMeta;
+  }> {
     const index = await this.loadOrgIndex(this.scopeOf(u), undefined, { uncapped: true });
     const orgRefs = index.organisations.map((o) => o.orgRef);
     if (!orgRefs.length) return { organisations: [], portfolioScope: index.portfolioScope };
@@ -1243,25 +1252,13 @@ export class ControlCenterCustomerSuccessService {
     ];
     const [inboundWindow, inboundFailures, inboundFirst, partnerRows] = await Promise.all([
       inboundOrgIds.length
-        ? this.prisma.inboundEventInbox.groupBy({
-          by: ['orgId'],
-          where: { orgId: { in: inboundOrgIds }, state: 'PROCESSED', createdAt: { gte: since } },
-          _count: { _all: true },
-        })
+        ? this.dashboardReads.run({ kind: 'inboundCountByOrg', orgIds: inboundOrgIds, states: ['PROCESSED'], since })
         : Promise.resolve([] as Array<{ orgId: string; _count: { _all: number } }>),
       inboundOrgIds.length
-        ? this.prisma.inboundEventInbox.groupBy({
-          by: ['orgId'],
-          where: { orgId: { in: inboundOrgIds }, state: { in: ['FAILED', 'DEAD'] }, createdAt: { gte: since } },
-          _count: { _all: true },
-        })
+        ? this.dashboardReads.run({ kind: 'inboundCountByOrg', orgIds: inboundOrgIds, states: ['FAILED', 'DEAD'], since })
         : Promise.resolve([] as Array<{ orgId: string; _count: { _all: number } }>),
       inboundOrgIds.length
-        ? this.prisma.inboundEventInbox.groupBy({
-          by: ['orgId'],
-          where: { orgId: { in: inboundOrgIds }, state: 'PROCESSED' },
-          _min: { createdAt: true },
-        })
+        ? this.dashboardReads.run({ kind: 'inboundFirstAtByOrg', orgIds: inboundOrgIds, state: 'PROCESSED' })
         : Promise.resolve([] as Array<{ orgId: string; _min: { createdAt: Date | null } }>),
       registrationIds.length
         ? this.zoneReads.of('PartnerRegistration').findMany({ where: { id: { in: registrationIds } }, select: { id: true, active: true } })

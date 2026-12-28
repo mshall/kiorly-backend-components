@@ -3,48 +3,19 @@ import type { PaymentIntent, Refund } from '@kiorly/prisma-client';
 import { badRequest, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { SERVED_METHOD_FAMILIES } from '@kiorly/pay-contract/client';
-import { PayControlPlaneService, PayOrchestratorService } from '../pay/pay-public';
+import { PayControlPlaneService, PayOrchestratorService, subjectOf, isOrchestrated, legacyNextAction, toPatientPaymentView, toPatientRefund, type PatientPayment, type PatientRefund } from '../pay/pay-public';
+
+// AH-C2 P12-16 PR-2: the presenter helpers are pure and live in pay/patient-payment-view so the owner read op N-5 (PayReadsHandle.getPatientPaymentView) and this in-process view share one implementation. Re-exported here under their old names for existing importers.
+export { subjectOf, isOrchestrated, legacyNextAction };
+export type { PatientPayment, PatientRefund };
 
 /** The method families the product API serves (pay-contract client; the same list the orchestrator validates). */
 export const METHOD_FAMILIES = SERVED_METHOD_FAMILIES;
 export type MethodFamily = (typeof SERVED_METHOD_FAMILIES)[number];
-const intentStateOf = (p: Pick<PaymentIntent, 'status' | 'pspRef' | 'checkoutUrl'>) => PayOrchestratorService.stateOf(p);
 
 /** The patient-facing side of Kiorly Pay (WS5, mandate sections 11, 21, 24, 32, 33). Flag KX_PAY_ORCHESTRATION (default off): every route answers 403 FEATURE_DISABLED while it is off. */
 export const payOrchestrationOn = () => process.env.KX_PAY_ORCHESTRATION === 'true';
 export const PAY_FLAG_KEY = 'KX_PAY_ORCHESTRATION';
-
-export type PatientRefund = { id: string; paymentId: string; amountMinor: number; currency: string; status: string; requestedAt: string; settledAt: string | null; failedAt: string | null; subject: { kind: string; id: string | null } };
-export type PatientPayment = {
-  id: string; orchestrated: boolean; state: string; amount: { amountMinor: number; currency: string }; refundedMinor: number; method: string | null;
-  /** The pay-contract CheckoutAction the screen renders. A redirect return is never proof of payment: the screen shows pending until this state changes. */
-  nextAction: Record<string, unknown> & { type: string };
-  subject: { kind: string; id: string | null };
-  refunds: PatientRefund[];
-  createdAt: string;
-};
-
-/** What a payment is for, without exposing internal ids beyond the patient's own booking or order. */
-export function subjectOf(p: Pick<PaymentIntent, 'purpose' | 'bookingId' | 'orderRef' | 'productRef'>): { kind: string; id: string | null } {
-  if (p.productRef && p.productRef.includes(':')) { const i = p.productRef.indexOf(':'); return i > 0 ? { kind: p.productRef.slice(0, i), id: p.productRef.slice(i + 1) } : { kind: p.productRef, id: null }; }
-  if (p.purpose === 'DEPOSIT') return { kind: 'BOOKING_DEPOSIT', id: p.bookingId };
-  if (p.purpose === 'PHARMACY') return { kind: 'PHARMACY_ORDER', id: p.orderRef };
-  if (p.purpose === 'LAB') return { kind: 'LAB_BOOKING', id: p.orderRef };
-  return { kind: p.purpose, id: p.orderRef ?? p.bookingId };
-}
-
-/**
- * Orchestrated by Kiorly Pay: product-API payments (purpose ORCHESTRATED) and marketplace deposits and orders bound to the orchestrator while they keep their purpose
- * (WS2 a13c228f, KX_PAY_MARKETPLACE_ORCHESTRATED): both carry a product and an idempotency key. Their checkout action is the one stored at session creation.
- */
-export const isOrchestrated = (p: Pick<PaymentIntent, 'product' | 'idempotencyKey'>) => !!p.product && !!p.idempotencyKey;
-
-/** Today's (non-orchestrated) payments: a live hosted session is a redirect; everything else is pending (still processing) or nothing to do. */
-export function legacyNextAction(p: Pick<PaymentIntent, 'status' | 'checkoutUrl'>): PatientPayment['nextAction'] {
-  if (p.status === 'CREATED' && p.checkoutUrl) return { type: 'redirect', url: p.checkoutUrl };
-  if (p.status === 'PROCESSING' || p.status === 'UNKNOWN') return { type: 'pending', pollAfterMs: 5000 };
-  return { type: 'none' };
-}
 
 @Injectable()
 export class PatientPayService {
@@ -60,16 +31,7 @@ export class PatientPayService {
   }
 
   present(p: PaymentIntent & { refunds: Refund[] }): PatientPayment {
-    const orchestrated = isOrchestrated(p);
-    const subject = subjectOf(p);
-    return {
-      id: p.id, orchestrated, state: intentStateOf(p), amount: { amountMinor: p.amountMinor, currency: p.currency }, refundedMinor: p.refundedMinor, method: p.method,
-      nextAction: (orchestrated ? PayOrchestratorService.nextAction(p as never) : legacyNextAction(p)) as PatientPayment['nextAction'],
-      subject, refunds: p.refunds.map((r) => this.refund(r, p, subject)), createdAt: p.createdAt.toISOString(),
-    };
-  }
-  private refund(r: Refund, p: Pick<PaymentIntent, 'currency'>, subject: { kind: string; id: string | null }): PatientRefund {
-    return { id: r.id, paymentId: r.paymentId, amountMinor: r.amountMinor, currency: p.currency, status: r.status, requestedAt: r.createdAt.toISOString(), settledAt: r.settledAt?.toISOString() ?? null, failedAt: r.failedAt?.toISOString() ?? null, subject };
+    return toPatientPaymentView(p);
   }
 
   async view(sub: string, id: string) { this.on(); return this.present(await this.own(sub, id)); }
@@ -120,6 +82,6 @@ export class PatientPayService {
   async refunds(sub: string) {
     this.on();
     const rows = await this.prisma.refund.findMany({ where: { payment: { sub } }, orderBy: { createdAt: 'desc' }, take: 100, include: { payment: { select: { currency: true, purpose: true, bookingId: true, orderRef: true, productRef: true } } } });
-    return { refunds: rows.map((r: Refund & { payment: Pick<PaymentIntent, "currency" | "purpose" | "bookingId" | "orderRef" | "productRef"> }) => this.refund(r, r.payment, subjectOf(r.payment))) };
+    return { refunds: rows.map((r: Refund & { payment: Pick<PaymentIntent, "currency" | "purpose" | "bookingId" | "orderRef" | "productRef"> }) => toPatientRefund(r, r.payment.currency, subjectOf(r.payment))) };
   }
 }
