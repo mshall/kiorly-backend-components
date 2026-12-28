@@ -6,6 +6,7 @@ export { subjectOf, isOrchestrated, legacyNextAction, nextActionOf, toPatientPay
 export { PayModule } from './pay.module';
 export * as ledger from './ledger';
 export { PspConfigService } from './psp-config.service';
+export { PayWebhookInboxService } from './pay-webhook-inbox.service';
 export { PayReconcileService } from './pay-reconcile.service';
 export { splitDeposit, depositLines } from './deposit-allocation';
 export { postLedgerTx, reverseLedgerTx } from './pay-ledger';

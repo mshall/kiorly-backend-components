@@ -156,7 +156,7 @@ const producers = (prisma: PrismaService) => [
 
 **Not in this PR**: the owner-application binding above (`AuditChainOwnerModule.forRoot(...)` + `AuditChainAdminModule` mounting over the plain owner `PrismaService`) — BLOCKED, no owner app/composition root exists yet (consolidated REQUEST in the Clinic mailbox, `20261228T0245Z-deepseek-to-claude-coordinator-REQUEST-p12-30-b-owner-app-composition-root.md`); a remote `audit-chain.latest` reader for the Marketplace dashboard card (C ships `state: 'unavailable'`); Marketplace producer cleanup/exclusion/exact routes/pin bump (P12-30-C); backfill (P12-30-D); evidence (P12-30-E). Tests: `src/audit-outbox/audit-chain/audit-chain-admin.unit.spec.ts`, `src/audit-outbox/audit-chain/audit-drain-port.unit.spec.ts`; `audit-chain.owner-writers.unit.spec.ts` updated for the lifted controllers. None of the AH-C2 criteria is claimed MET.
 
-## P12-30-F1 (0.84.0, Q-040): signed owner read port `audit-chain-reader.latest` for the legal dashboard `auditSeal` card
+## P12-30-F1 (0.86.0, Q-040): signed owner read port `audit-chain-reader.latest` for the legal dashboard `auditSeal` card
 
 Design: `_docs/separation/AH_C2_P12_30_AUDIT_CHAIN_CHECKPOINT_DESIGN_2026-12-27.md` section 4.6; task row P12-30-F1 in the Clinic Phase B task list section 7. On top of P12-30-A (0.80.0) and P12-30-B (0.81.0). Nothing enabled: default OFF, no deploy, no flag value, no gate, no schema/migration, no owner app or Marketplace pin change. The BC library slice of Q-040; the owner-application mount and the Marketplace `AUDIT_CHAIN_READER` binding are separate PRs (the owner composition root does not exist at this head).
 

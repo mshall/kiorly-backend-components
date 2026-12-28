@@ -51,6 +51,16 @@ export const PORT_DEFS = {
       createPayLink: { mutating: true, timeoutMs: 8000 },
     },
   },
+  // AH-C2 Q-043 (item 6 PR A): narrow owner port for the 4 group 4/5 admin probes (PayWebhookInbox list/drain, PspSetting view, MarketplaceCommissionRule list). Callee SHARED, flags SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE / _SERVE default OFF, drain non-durable. Literal ops keep pay-admin-owner-port -> port-config -> port-definitions acyclic.
+  'pay-admin-owner': {
+    name: 'pay-admin-owner', callee: 'SHARED', description: 'PayAdminOwnerPort: webhook inbox list/drain, PSP settings view and marketplace commission rules list of the PLATFORM owner; fail closed, narrow fields only',
+    ops: {
+      payWebhookInboxList: { mutating: false, timeoutMs: 4000 },
+      payWebhookInboxDrain: { mutating: true, timeoutMs: 15000 },
+      pspSettingsView: { mutating: false, timeoutMs: 4000 },
+      marketplaceCommissionRules: { mutating: false, timeoutMs: 4000 },
+    },
+  },
   // AH-C2 Phase B W1 G2 (W771, CommsOwnerPort): a service whose database does not hold Message and NotificationPreference reads the inbox, switches, counts and delivery status, and changes a switch, through the comms owner. Callee SHARED. Reads fail closed (typed 503, never a default); commands need one key per logical call.
   'comms-owner': {
     name: 'comms-owner', callee: 'SHARED', description: 'CommsOwnerPort: inbox, channel switches, frequency counts, delivery status and switch changes of the comms owner; subject scoped, fail closed, one-way consent ratchet, never an address or a body',
@@ -119,7 +129,7 @@ const ownerPorts = (zone: 'PROVIDER' | 'MARKETPLACE'): Record<string, PortDef> =
 Object.assign(PORT_DEFS, ownerPorts('PROVIDER'), ownerPorts('MARKETPLACE'));
 // AH-C2 P12-09: the PLATFORM owner zone has ONE port, read only (callee SHARED: SEPARATION_PEER_SHARED_URL, flags SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE / _SERVE, default OFF). No write and no handle port exists for it.
 Object.assign(PORT_DEFS, {
-  'owner-read-platform': { name: 'owner-read-platform' as PortName, callee: 'SHARED', description: 'Reads of PLATFORM-owned identity tables through ZoneReads (allow-listed per model AND per read operation, never a wildcard; a model or operation outside the allow-list is refused)', ops: { zoneRead: ownerReadOps.zoneRead } },
+  'owner-read-platform': { name: 'owner-read-platform' as PortName, callee: 'SHARED', description: 'Reads of PLATFORM-owned identity tables through ZoneReads (allow-listed per model AND per read operation, never a wildcard; a model or operation outside the allow-list is refused) and typed owner dashboard reads through dashboardRead (closed query kinds, non-mutating, owner-bound Prisma only)', ops: { zoneRead: ownerReadOps.zoneRead, dashboardRead: { mutating: false, timeoutMs: 5000 } } },
 });
 
 /** DS-5c single-token owner ports: the same READ_OPS the in-process `readOnlyView` exposes; the write port only answers `updateMany`. */
