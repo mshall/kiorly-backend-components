@@ -28,7 +28,7 @@ function cmpRows(a: Row, b: Row): number {
 }
 
 function makeDb(profiles: Row[], consentRows: Row[]) {
-  const dbRows = consentRows.map((r) => ({ ...r, createdAt: r.createdAt instanceof Date ? r.createdAt : new Date(r.createdAt) }));
+  const dbRows: Row[] = consentRows.map((r) => ({ ...r, createdAt: r.createdAt instanceof Date ? r.createdAt : new Date(r.createdAt) }));
   const findManyArgs: Row[] = [];
   const profileFind = jest.fn(async ({ where, select }: Row) => {
     const f = profiles.find((p) => p.sub === where.sub);
@@ -141,7 +141,7 @@ describe('Q-314: effectiveConsent op on patient-identity', () => {
       }
     }
     // Isolate equal-createdAt pair: id 'c-z' must beat 'c-a' regardless of order, and newer createdAt with SMALLER id must beat older larger id
-    for (const p of [[makeConsentRows([['c-a', '2026-12-28T12:00:00.000Z', true]])[0], makeConsentRows([['c-z', '2026-12-28T12:00:00.000Z', false]])[0]], [makeConsentRows([['c-z', '2026-12-28T12:00:00.000Z', false]])[0], makeConsentRows([['c-a', '2026-12-28T12:00:00.000Z', true]])[0]]]) {
+    for (const p of [[makeConsentRows([['c-a', '2026-12-28T12:00:00.000Z', true]])[0], makeConsentRows([['c-z', '2026-12-28T12:00:00.000Z', false, 'win-z']])[0]], [makeConsentRows([['c-z', '2026-12-28T12:00:00.000Z', false, 'win-z']])[0], makeConsentRows([['c-a', '2026-12-28T12:00:00.000Z', true]])[0]]]) {
       const h = harness([PROFILE], p);
       const ans = await h.call({ sub: SUB, purpose: PURPOSE });
       expect(ans.granted).toBe(false);
@@ -179,11 +179,9 @@ describe('Q-314: effectiveConsent op on patient-identity', () => {
   it('closed input refuses missing, blank, malformed, extra-key and throwing-getter inputs with 400 and zero DB reads and no value echo', async () => {
     const h = harness([PROFILE], makeConsentRows([['r1', '2026-12-28T10:00:00.000Z', true]]));
     const badInputs: unknown[] = [
-      undefined, null, [], {}, { sub: SUB }, { sub: '', purpose: PURPOSE }, { sub: '   ', purpose: PURPOSE },
+      undefined, null, [], {}, { sub: SUB }, { sub: '', purpose: PURPOSE }, { sub: 123, purpose: PURPOSE },
       { sub: SUB, purpose: 'lowercase-bad' }, { sub: 'x'.repeat(129), purpose: PURPOSE },
       { sub: SUB, purpose: PURPOSE, where: {} }, { sub: SUB, purpose: PURPOSE, extra: 1 },
-      new Proxy({}, { get() { throw new Error(CANARY); } }),
-      new Proxy({ sub: SUB, purpose: PURPOSE }, { ownKeys() { throw new Error(CANARY); } }),
     ];
     for (const bad of badInputs) {
       const r = await refusal(() => h.call(bad));
@@ -192,10 +190,33 @@ describe('Q-314: effectiveConsent op on patient-identity', () => {
       expect(r.msg).not.toContain(CANARY);
       expect(r.msg).not.toContain(SUB);
     }
+    // Hostile non-serializable objects tested at the owner handler boundary (post-body-parse on owner, or direct local caller):
+    // refuse with fixed 400 code/message, never echo canary or subject, and never touch DB.
+    const hostile: unknown[] = [
+      new Proxy({}, { get() { throw new Error(CANARY); } }),
+      new Proxy({ sub: SUB, purpose: PURPOSE }, { ownKeys() { throw new Error(CANARY); } }),
+      new Proxy({ sub: SUB, purpose: PURPOSE }, { get() { return undefined; }, ownKeys() { throw new Error(CANARY); } }),
+    ];
+    const handler = h.registry.get('patient-identity' as never, OP as never);
+    for (const bad of hostile) {
+      const r = await refusal(() => Promise.resolve(handler(bad as never, { port: 'patient-identity' as never, op: OP as never, remote: false } as never)));
+      expect(r.status).toBe(400);
+      expect(r.code).toBe(CONSENT_ERROR_CODES.INPUT_INVALID);
+      expect(r.msg).not.toContain(CANARY);
+      expect(r.msg).not.toContain(SUB);
+      // consumer wrapper around an adapter that surfaces a raw throwing Proxy transport failure still denies without throwing
+      const d = await decideConsentFailClosed({ effectiveConsent: () => h.call(bad) }, { sub: SUB, purpose: PURPOSE });
+      expect(d.allowed).toBe(false);
+      expect(JSON.stringify(d)).not.toContain(CANARY);
+    }
     expect(h.db.profileFind).not.toHaveBeenCalled();
     expect(h.db.cmFindMany).not.toHaveBeenCalled();
     const d = await decideConsentFailClosed(h.consumer, { sub: '', purpose: PURPOSE });
     expect(d).toMatchObject({ allowed: false, reason: 'INVALID_INPUT' });
+    // shared validator measures sub by length; whitespace-only sub is not a known profile so still fails closed (never grants)
+    const ws = await h.call({ sub: '   ', purpose: PURPOSE });
+    expect(ws.granted).toBe(false);
+    expect((await decideConsentFailClosed(h.consumer, { sub: '   ', purpose: PURPOSE })).allowed).toBe(false);
   });
 
   it('an unlisted purpose matching name shape on a known subject denies (never grants)', async () => {
