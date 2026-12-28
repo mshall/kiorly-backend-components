@@ -9,6 +9,7 @@ import {
   internalRole, normalizeBrandKey, scopesOf, type Brand, type DashboardKey, type ProductScope,
 } from '../auth/auth-public';
 import { AuditIntegrityService } from './audit-integrity.service';
+import { OwnerDashboardReads, dashboardReadApiError } from './owner-dashboard-reads';
 import { AUDIT_CHAIN_KIORLY, AUDIT_CHAIN_READER, type AuditChainReader } from '../outbox/audit-chain/audit-chain-public';
 import { ControlCenterJitService } from './control-center-jit.service';
 import {
@@ -74,8 +75,13 @@ export class InternalDashboardsService {
     @Optional() private readonly jit?: ControlCenterJitService,
     @Optional() private readonly sessions?: AuthSessionService,
     @Optional() private readonly reporting?: ControlCenterReportingService,
-    @Optional() @Inject(AUDIT_CHAIN_READER) private readonly auditChainReader?: AuditChainReader
-  ) {}
+    @Optional() @Inject(AUDIT_CHAIN_READER) private readonly auditChainReader?: AuditChainReader,
+    @Optional() dashboardReads?: OwnerDashboardReads
+  ) {
+    this.dashboardReads = dashboardReads ?? new OwnerDashboardReads({ prisma: this.prisma });
+  }
+
+  private readonly dashboardReads: OwnerDashboardReads;
 
   /** Offboarding / seat move: a person who leaves a seat keeps no JIT elevation, no live marketplace session, and no reporting/export disclosure. */
   private async endAccessOf(
@@ -290,7 +296,8 @@ export class InternalDashboardsService {
     const brand = (normalizeBrandKey(brandQ) ?? mine[0]?.brand) as Brand | undefined;
     if (!brand || !canOpenDashboard(u.roles, key, brand)) throw forbidden('FORBIDDEN_DASHBOARD', 'This dashboard is not part of your role', { key, brand: brand ?? null });
     const k = key as DashboardKey;
-    const sections = await this.build(k, brand);
+    let sections: Section[];
+    try { sections = await this.build(k, brand); } catch (e) { throw dashboardReadApiError(e); }
     await this.audit(u, 'internal.dashboard_viewed', `${brand}:${k}`, { key: k, brand });
     return { key: k, brand, generatedAt: new Date().toISOString(), sections };
   }
@@ -323,7 +330,9 @@ export class InternalDashboardsService {
     const [outPending, outFailed, outDead, outStale, commFailed] = await Promise.all([
       this.prisma.outboxEvent.count({ where: { status: 'PENDING' } }), this.prisma.outboxEvent.count({ where: { status: 'FAILED' } }),
       this.prisma.outboxEvent.count({ where: { status: 'DEAD' } }), this.prisma.outboxEvent.count({ where: { status: { in: ['PENDING', 'FAILED'] }, createdAt: { lt: new Date(Date.now() - 3_600_000) } } }),
-      this.prisma.communication.count({ where: { ...commWhere, state: { in: ['FAILED', 'EXPIRED'] }, createdAt: { gt: ago(1) } } }),
+      b === 'kiorly'
+        ? this.dashboardReads.run({ kind: 'communicationFailedCount', productStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: ago(1) })
+        : this.dashboardReads.run({ kind: 'communicationFailedCount', productNotStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: ago(1) }),
     ]);
     const slaPartners = await this.zoneReads.of('PartnerConnection').count({ where: { status: { notIn: ['LIVE', 'REJECTED'] }, updatedAt: { lt: ago(5) } } });
     const slaLeads = b === 'kiorly' ? await this.zoneReads.of('Lead').count({ where: { status: 'NEW', createdAt: { lt: ago(2) } } }) : 0;
@@ -468,7 +477,7 @@ export class InternalDashboardsService {
     const [unread, dsrOpen, commFailed] = await Promise.all([
       this.zoneReads.of('PartnerLead').count({ where: { status: 'NEW' } }),
       this.prisma.dataRequest.count({ where: { status: { not: 'COMPLETED' } } }),
-      this.prisma.communication.count({ where: { NOT: { product: KIORLY_PRODUCT }, state: { in: ['FAILED', 'EXPIRED'] }, createdAt: { gt: ago(1) } } }),
+      this.dashboardReads.run({ kind: 'communicationFailedCount', productNotStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: ago(1) }),
     ]);
     return [tickets, { id: 'queues', figures: [{ key: 'partnerLeadsNew', value: unread, tone: tone(unread) }, { key: 'dataRequestsOpen', value: dsrOpen }, { key: 'commsFailed24h', value: commFailed, tone: tone(commFailed, 5, 50) }] }, lookup];
   }

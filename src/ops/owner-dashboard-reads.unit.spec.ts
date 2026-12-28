@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import type { Provider } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ApiError } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
@@ -51,12 +52,9 @@ describe('OwnerDashboardReads extra unit behaviour and DI wiring', () => {
     const { OwnerDashboardReads } = await loadClient();
     const providers = Reflect.getMetadata('providers', OpsModule) as Array<unknown>;
     const exportsMeta = Reflect.getMetadata('exports', OpsModule) as Array<unknown>;
-    const def = providers.find((p) => (typeof p === 'object' && p !== null && (p as { provide?: unknown }).provide === OwnerDashboardReads)) as {
-      provide: unknown; useFactory: (prisma: unknown, remote?: unknown) => { run(q: unknown): Promise<unknown> };
-      inject: unknown[];
-    } | undefined;
+    const def = providers.find((p) => (typeof p === 'object' && p !== null && (p as { provide?: unknown }).provide === OwnerDashboardReads)) as Provider | undefined;
     expect(def).toBeDefined();
-    expect(def!.inject).toEqual([PrismaService, { token: OwnerPortRemote, optional: true }]);
+    expect((def as { inject?: unknown }).inject).toEqual([PrismaService, { token: OwnerPortRemote, optional: true }]);
     expect(exportsMeta).not.toContain(OwnerDashboardReads);
 
     const fakePrisma = { communication: { count: jest.fn(async () => 3) }, inboundEventInbox: {} };
@@ -104,7 +102,7 @@ describe('Dashboard cards never turn a 503 dashboard read into 0/[] or unmapped 
 
   it('internal-dashboards operations commsHealth maps 503 to ApiError(503, DASHBOARD_READ_UNAVAILABLE) and uses kiorly productStartsWith', async () => {
     const { DashboardReadUnavailableError } = await loadContract();
-    const run = jest.fn(async () => { throw new DashboardReadUnavailableError(); });
+    const run = jest.fn<(...args: any[]) => Promise<unknown>>(async () => { throw new DashboardReadUnavailableError(); });
     const { svc, prisma } = internalService({ run });
     const u = { sub: 'u1', roles: ['platform_owner'] } as never;
     for (const brand of ['kiorly', 'marketplace']) {
@@ -126,7 +124,7 @@ describe('Dashboard cards never turn a 503 dashboard read into 0/[] or unmapped 
 
   it('internal-dashboards support queues maps 503 to ApiError(503) and productNotStartsWith for marketplace brand', async () => {
     const { DashboardReadUnavailableError } = await loadContract();
-    const run = jest.fn(async () => { throw new DashboardReadUnavailableError(); });
+    const run = jest.fn<(...args: any[]) => Promise<unknown>>(async () => { throw new DashboardReadUnavailableError(); });
     const { svc, prisma } = internalService({ run });
     await expect(svc.dashboard({ sub: 'u1', roles: ['platform_owner'] } as never, 'support', 'marketplace')).rejects.toMatchObject({
       status: 503, code: 'DASHBOARD_READ_UNAVAILABLE',
@@ -140,7 +138,7 @@ describe('Dashboard cards never turn a 503 dashboard read into 0/[] or unmapped 
   });
 
   it('internal-dashboards renders real non-zero commsFailed values through dashboardReads on happy path', async () => {
-    const run = jest.fn(async (q: { kind: string }) => q.kind === 'communicationFailedCount' ? 9 : 0);
+    const run = jest.fn<(...args: any[]) => Promise<unknown>>(async (q) => q.kind === 'communicationFailedCount' ? 9 : 0);
     const { svc } = internalService({ run });
     const d = await svc.dashboard({ sub: 'u1', roles: ['platform_owner'] } as never, 'support', 'marketplace');
     const queues = d.sections.find((s) => s.id === 'queues')!;
@@ -164,7 +162,7 @@ describe('Dashboard cards never turn a 503 dashboard read into 0/[] or unmapped 
       return svc as unknown as { sharedOps(filters: unknown, intel: boolean): Promise<{ metrics: Array<Record<string, unknown>> }> };
     };
 
-    const downRun = jest.fn(async () => { throw new DashboardReadUnavailableError(); });
+    const downRun = jest.fn<(...args: any[]) => Promise<unknown>>(async () => { throw new DashboardReadUnavailableError(); });
     const downOut = await makeExec(downRun).sharedOps(f, true);
     const mDown = downOut.metrics.find((m) => m.key === 'ops.integrationHealthDead')!;
     expect(mDown.state).toBe('unavailable');
@@ -172,7 +170,7 @@ describe('Dashboard cards never turn a 503 dashboard read into 0/[] or unmapped 
     expect(mDown.provenance).toBe('unavailable');
     expect(downRun).toHaveBeenCalledWith({ kind: 'inboundFailedCount', states: ['FAILED', 'DEAD'] });
 
-    const okRun = jest.fn(async () => 4);
+    const okRun = jest.fn<(...args: any[]) => Promise<unknown>>(async () => 4);
     const okOut = await makeExec(okRun).sharedOps(f, true);
     expect(okOut.metrics.find((m) => m.key === 'ops.integrationHealthDead')).toMatchObject({ value: 7, state: 'ok' });
   });
@@ -186,10 +184,10 @@ describe('Dashboard cards never turn a 503 dashboard read into 0/[] or unmapped 
       },
       identityMapping: { findFirst: jest.fn(async () => null), count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
       auditLog: { findFirst: jest.fn(async () => ({ id: 'a1' })), create: jest.fn(async () => ({})) },
-      controlCenterSupportTicket: { findFirst: jest.fn(async () => ({ updatedAt: d })), findMany: jest.fn(async () => []) },
-      customerSuccessTask: { findFirst: jest.fn(async () => ({ updatedAt: d })), findMany: jest.fn(async () => []) },
-      controlCenterTrustSafetyCase: { findFirst: jest.fn(async () => ({ updatedAt: d })), findMany: jest.fn(async () => []) },
-      controlCenterIncident: { findFirst: jest.fn(async () => ({ updatedAt: d })), findMany: jest.fn(async () => []) },
+      controlCenterSupportTicket: { findFirst: jest.fn(async () => ({ updatedAt: d })), findMany: jest.fn(async () => []), count: jest.fn(async () => 0) },
+      customerSuccessTask: { findFirst: jest.fn(async () => ({ updatedAt: d })), findMany: jest.fn(async () => []), count: jest.fn(async () => 0) },
+      controlCenterTrustSafetyCase: { findFirst: jest.fn(async () => ({ updatedAt: d })), findMany: jest.fn(async () => []), count: jest.fn(async () => 0) },
+      controlCenterIncident: { findFirst: jest.fn(async () => ({ updatedAt: d })), findMany: jest.fn(async () => []), count: jest.fn(async () => 0) },
     };
     const marketplaceAccess = { customerSuccessAccount: () => ({ findFirst: jest.fn(async () => null), count: jest.fn(async () => 0), findMany: jest.fn(async () => []) }) };
     const svc = new ControlCenterCustomerSuccessService(prisma as never, marketplaceAccess as never, {} as never, zoneReadsStub() as never, dashboardReads as never);
@@ -198,14 +196,14 @@ describe('Dashboard cards never turn a 503 dashboard read into 0/[] or unmapped 
 
   it('customer-success localClassificationFingerprint maps 503 to ApiError(503) (never blank timestamp) and uses inboundLatestUpdatedAt', async () => {
     const { DashboardReadUnavailableError } = await loadContract();
-    const run = jest.fn(async () => { throw new DashboardReadUnavailableError(); });
+    const run = jest.fn<(...args: any[]) => Promise<unknown>>(async () => { throw new DashboardReadUnavailableError(); });
     const { svc, prisma } = customerSuccessService({ run });
     await expect(svc.localClassificationFingerprint()).rejects.toBeInstanceOf(ApiError);
     await expect(svc.localClassificationFingerprint()).rejects.toMatchObject({ code: 'DASHBOARD_READ_UNAVAILABLE' });
     expect(run).toHaveBeenCalledWith({ kind: 'inboundLatestUpdatedAt' });
     expect(prisma.inboundEventInbox.findFirst).not.toHaveBeenCalled();
 
-    const okRun = jest.fn(async (q: { kind: string }) => q.kind === 'inboundLatestUpdatedAt' ? { updatedAt: d1 } : []);
+    const okRun = jest.fn<(...args: any[]) => Promise<unknown>>(async (q) => q.kind === 'inboundLatestUpdatedAt' ? { updatedAt: d1 } : []);
     const ok = customerSuccessService({ run: okRun }).svc;
     await expect(ok.localClassificationFingerprint()).resolves.toContain(d1.toISOString());
   });
@@ -225,7 +223,7 @@ describe('Dashboard cards never turn a 503 dashboard read into 0/[] or unmapped 
         findMany: jest.fn(async () => (model === 'ProviderApplication' ? [appRow] : model === 'PartnerConnection' ? [connRow] : [])),
       }),
     };
-    const run = jest.fn(async (q: { kind: string; states?: string[] }) => {
+    const run = jest.fn<(...args: any[]) => Promise<unknown>>(async (q) => {
       if (q.kind === 'inboundCountByOrg' && q.states?.length === 1) return [{ orgId: 'org1', _count: { _all: 5 } }];
       if (q.kind === 'inboundCountByOrg') return [{ orgId: 'lab:org1', _count: { _all: 2 } }];
       if (q.kind === 'inboundFirstAtByOrg') return [{ orgId: 'org1', _min: { createdAt: d0 } }];
@@ -264,7 +262,7 @@ describe('Dashboard cards never turn a 503 dashboard read into 0/[] or unmapped 
         findMany: jest.fn(async () => (model === 'ProviderApplication' ? [appRow] : [])),
       }),
     };
-    const run = jest.fn(async () => []);
+    const run = jest.fn<(...args: any[]) => Promise<unknown>>(async () => []);
     const prisma = {
       inboundEventInbox: { groupBy: jest.fn(), findFirst: jest.fn() },
       identityMapping: { findMany: jest.fn(async () => []) },
@@ -296,7 +294,7 @@ describe('Dashboard cards never turn a 503 dashboard read into 0/[] or unmapped 
           findMany: jest.fn(async () => (model === 'ProviderApplication' ? [appRow] : model === 'PartnerConnection' ? [connRow] : [])),
         }),
       };
-      const run = jest.fn(async (q: { kind: string }) => {
+      const run = jest.fn<(...args: any[]) => Promise<unknown>>(async (q) => {
         if (q.kind === failKind) throw new DashboardReadUnavailableError();
         return [];
       });

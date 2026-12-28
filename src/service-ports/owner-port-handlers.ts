@@ -11,6 +11,7 @@ import { ACCESS_OPS, OWNED_DELEGATES, OWNER_TOKEN_PORTS, SERVICE_HANDLE_EXPOSURE
 import { decodeWire, encodeWire } from './port-wire-codec';
 import { PLATFORM_ZONE_READ_POLICY, projectPlatformRow, runScopedPlatformRead, sanitizePlatformZoneRead } from './platform-zone-read-policy';
 import { rawPlatformModelFindMany } from './platform-model-reader';
+import { DASHBOARD_READ_ERROR, DashboardReadInputError, runDashboardQueryOnPrisma } from '../common/ports/dashboard-read-port';
 
 const TOKENS = { PROVIDER: { reads: PROVIDER_OWNED_READS, access: PROVIDER_OWNED_ACCESS }, MARKETPLACE: { reads: MARKETPLACE_OWNED_READS, access: MARKETPLACE_OWNED_ACCESS } } as const;
 const str = (v: unknown, f: string) => { if (typeof v !== 'string' || !v) throw new PortError(400, 'INVALID_INPUT', `${f} is required`); return v; };
@@ -67,7 +68,10 @@ export class OwnerPortHandlers implements OnModuleInit {
           }
           return encodeWire(await reader[op](argsOf(i.args)));
         }));
-        if (zone === 'PLATFORM') continue; // PLATFORM is read-only through ZoneReads: no owned delegates, no access, no write or handle port
+        if (zone === 'PLATFORM') {
+          this.registry.register(reads, 'dashboardRead', (i) => this.guard(async () => encodeWire(await this.runDashboardRead(i))));
+          continue; // PLATFORM is read-only through ZoneReads and dashboardRead: no owned delegates, no access, no write or handle port
+        }
         this.registry.register(reads, 'ownedRead', (i) => this.guard(async () => {
           const delegate = str(i?.delegate, 'delegate'), op = str(i?.op, 'op');
           if (!OWNED_DELEGATES[zone].includes(delegate) || !(READ_OPS as readonly string[]).includes(op)) throw refuse(`${delegate}.${op}`);
@@ -100,6 +104,18 @@ export class OwnerPortHandlers implements OnModuleInit {
     for (const [port, spec] of Object.entries(OWNER_TOKEN_PORTS) as Array<[keyof typeof OWNER_TOKEN_PORTS, OwnerTokenPortSpec]>) {
       if (!isPortServed(port as PortName)) continue;
       this.registerTokenPort(port as PortName, spec);
+    }
+  }
+
+  private async runDashboardRead(i: unknown): Promise<unknown> {
+    let prisma: PrismaService | undefined;
+    try { prisma = this.moduleRef.get(PrismaService, { strict: false }); } catch { prisma = undefined; }
+    if (!prisma) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
+    try {
+      return await runDashboardQueryOnPrisma(prisma, i);
+    } catch (e) {
+      if (e instanceof DashboardReadInputError) throw new PortError(400, DASHBOARD_READ_ERROR.BAD_INPUT, 'Dashboard read query is invalid');
+      throw new PortError(503, DASHBOARD_READ_ERROR.UNAVAILABLE, 'Dashboard read source is unavailable');
     }
   }
 

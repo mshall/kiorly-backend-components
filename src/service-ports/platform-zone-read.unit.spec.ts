@@ -57,12 +57,12 @@ describe('PLATFORM owner zone: catalogue', () => {
 });
 
 describe('PLATFORM owner zone: port', () => {
-  it('there is exactly one platform port, read only, callee SHARED, with the zoneRead op and nothing else', () => {
+  it('there is exactly one platform port, read only, callee SHARED, with the zoneRead and dashboardRead read ops and nothing else', () => {
     const names = Object.keys(PORT_DEFS).filter((n) => n.endsWith('-platform'));
     expect(names).toEqual(['owner-read-platform']);
     const def = PORT_DEFS['owner-read-platform' as PortName];
     expect(def.callee).toBe('SHARED');
-    expect(Object.keys(def.ops)).toEqual(['zoneRead']);
+    expect(Object.keys(def.ops)).toEqual(['zoneRead', 'dashboardRead']);
     expect(def.ops.zoneRead.mutating).toBe(false);
   });
   it('is OFF by default in both directions', () => {
@@ -128,8 +128,8 @@ describe('PLATFORM owner zone: owner side handler', () => {
   it('serves nothing when the serve flag is off (default)', () => {
     expect(build(false).wired().filter((k) => k.includes('platform'))).toEqual([]);
   });
-  it('registers ONLY zoneRead for the platform port: no ownedRead, accessRead, write or handle', () => {
-    expect(build(true).wired().filter((k) => k.includes('platform'))).toEqual(['owner-read-platform.zoneRead']);
+  it('registers only zoneRead and dashboardRead for the platform port: no ownedRead, accessRead, write or handle', () => {
+    expect(build(true).wired().filter((k) => k.includes('platform'))).toEqual(['owner-read-platform.dashboardRead', 'owner-read-platform.zoneRead']);
   });
   it('answers an allowed read from the local reader and refuses every other operation, model and shape', async () => {
     const seen: unknown[] = [];

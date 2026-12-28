@@ -49,8 +49,8 @@ describe('OwnerPortHandlers dashboardRead registration and flags OFF default', (
   });
 
   it('registered handler answers only via owner in-process PrismaService (never a remote client) and round-trips Dates without payloadEnc', async () => {
-    const findFirst = jest.fn(async () => ({ updatedAt: d1, payloadEnc: 'must-not-leave-owner' }));
-    const groupBy = jest.fn(async () => [{ orgId: 'o1', _count: { _all: 2, _sum: 5 }, payloadEnc: 'must-not-leave-owner' }]);
+    const findFirst = jest.fn<(...args: any[]) => Promise<unknown>>(async () => ({ updatedAt: d1, payloadEnc: 'must-not-leave-owner' }));
+    const groupBy = jest.fn<(...args: any[]) => Promise<unknown>>(async () => [{ orgId: 'o1', _count: { _all: 2, _sum: 5 }, payloadEnc: 'must-not-leave-owner' }]);
     const fakePrisma = { communication: { count: jest.fn(async () => 7) }, inboundEventInbox: { findFirst, groupBy } };
     const regs = setup({ serve: 'true', prisma: fakePrisma });
     const fn = regs.find((r) => r.port === 'owner-read-platform' && r.op === 'dashboardRead')!.fn;

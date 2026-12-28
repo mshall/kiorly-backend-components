@@ -295,7 +295,12 @@
   "audit-outbox/audit-chain/audit-drain-port.ts",
   "audit-outbox/audit-chain/audit-chain-admin.unit.spec.ts",
   "audit-outbox/audit-chain/audit-drain-port.unit.spec.ts",
-  "ops/ops-chain-admin-public.ts"
+  "ops/ops-chain-admin-public.ts",
+  "common/ports/dashboard-read-port.ts",
+  "ops/owner-dashboard-reads.ts",
+  "ops/owner-dashboard-read.unit.spec.ts",
+  "ops/owner-dashboard-reads.unit.spec.ts",
+  "service-ports/owner-port-dashboard.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",

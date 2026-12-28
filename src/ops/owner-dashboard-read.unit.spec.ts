@@ -217,12 +217,8 @@ describe('item 5 contract on existing owner-read-platform port', () => {
     const build = (getImpl: () => unknown) => {
       const registered: Array<{ port: string; op: string; fn: (i: unknown) => Promise<unknown> }> = [];
       const fakeRegistry = { register: (port: string, op: string, fn: (i: unknown) => Promise<unknown>) => { registered.push({ port, op, fn }); } };
-      try {
-        const handlers = new OwnerPortHandlers(fakeRegistry as never, { get: getImpl } as never, undefined);
-        handlers.onModuleInit();
-      } finally {
-        if (prev === undefined) delete process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE; else process.env.SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE = prev;
-      }
+      const handlers = new OwnerPortHandlers(fakeRegistry as never, { get: getImpl } as never, undefined);
+      handlers.onModuleInit();
       const dash = registered.filter((r) => r.op === 'dashboardRead' && r.port === 'owner-read-platform');
       expect(dash).toHaveLength(1);
       return dash[0]!.fn;
