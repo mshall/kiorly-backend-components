@@ -208,9 +208,28 @@ export class PayReadsHandle {
     };
   }
 
-  /** N-8 `listRewardBearing` (Q-239, ruling Q-118 D-3 option (b)): RED FIRST stub, implemented in the next commit. */
-  async listRewardBearing(_i: { from: string; to: string; limit?: number; after?: string }): Promise<{ items: PayRewardBearingFact[]; nextAfter: string | null }> {
-    throw new Error('NOT_IMPLEMENTED');
+  /**
+   * N-8 `listRewardBearing` (Q-239, ruling Q-118 D-3 option (b)): payments with `rewardMinor > 0` created in [from, to), oldest first, for the Marketplace reward reconciliation RC-4
+   * (`rewardMinor` and the REFUNDED status live only on PaymentIntent). Bounded: a period of at most 366 days and a page of 1..500 (default 200) behind a `createdAt|id` keyset cursor
+   * returned as nextAfter. A malformed period, limit or cursor is a 400 before any read. Read only (no idempotency key, ledger entry or event); facts only: id, status, integer rewardMinor.
+   */
+  async listRewardBearing(i: { from: string; to: string; limit?: number; after?: string }): Promise<{ items: PayRewardBearingFact[]; nextAfter: string | null }> {
+    const { from, to } = payReadsPeriod(i?.from, i?.to);
+    const limit = i?.limit === undefined ? PAY_READS_DEFAULT_LIMIT : i.limit;
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > PAY_READS_MAX_LIMIT) throw badRequest('PAY_READS_BAD_LIMIT', `limit must be a whole number from 1 to ${PAY_READS_MAX_LIMIT}`);
+    const where: Record<string, unknown> = { rewardMinor: { gt: 0 }, createdAt: { gte: from, lt: to } };
+    if (i.after !== undefined) {
+      const [at, id] = typeof i.after === 'string' ? i.after.split('|') : [];
+      const d = new Date(at ?? '');
+      if (!at || !id || Number.isNaN(d.getTime())) throw badRequest('PAY_READS_BAD_CURSOR', 'Invalid cursor');
+      where.OR = [{ createdAt: { gt: d } }, { createdAt: d, id: { gt: id } }];
+    }
+    const rows = (await this.prisma.paymentIntent.findMany({
+      where: where as never, select: { id: true, status: true, rewardMinor: true, createdAt: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: limit + 1,
+    })) as unknown as Array<PayRewardBearingFact & { createdAt: Date }>;
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    return { items: page.map((r) => ({ id: r.id, status: r.status, rewardMinor: r.rewardMinor })), nextAfter: rows.length > limit && last ? `${last.createdAt.toISOString()}|${last.id}` : null };
   }
 
   /** How many payments of this booking were refunded (fully or partly) or are in an open or lost dispute (PAY-READY: a chargeback counts as refunded). */
