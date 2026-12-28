@@ -326,7 +326,6 @@ export class InternalDashboardsService {
       this.zoneReads.of('ImagingFacilityRecord').count({ where: { licenceValidUntil: { lt: new Date(Date.now() + 30 * DAY) } } }),
       this.zoneReads.of('ImagingFacilityRecord').count({ where: { licenceEvidenceRef: null } }),
     ]);
-    const commWhere = b === 'kiorly' ? { product: KIORLY_PRODUCT } : { NOT: { product: KIORLY_PRODUCT } };
     const [outPending, outFailed, outDead, outStale, commFailed] = await Promise.all([
       this.prisma.outboxEvent.count({ where: { status: 'PENDING' } }), this.prisma.outboxEvent.count({ where: { status: 'FAILED' } }),
       this.prisma.outboxEvent.count({ where: { status: 'DEAD' } }), this.prisma.outboxEvent.count({ where: { status: { in: ['PENDING', 'FAILED'] }, createdAt: { lt: new Date(Date.now() - 3_600_000) } } }),

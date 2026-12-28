@@ -16,6 +16,8 @@ import { DASHBOARD_READ_ERROR, DashboardReadInputError, runDashboardQueryOnPrism
 const TOKENS = { PROVIDER: { reads: PROVIDER_OWNED_READS, access: PROVIDER_OWNED_ACCESS }, MARKETPLACE: { reads: MARKETPLACE_OWNED_READS, access: MARKETPLACE_OWNED_ACCESS } } as const;
 const str = (v: unknown, f: string) => { if (typeof v !== 'string' || !v) throw new PortError(400, 'INVALID_INPUT', `${f} is required`); return v; };
 const argsOf = (v: unknown) => { if (v !== undefined && (v === null || typeof v !== 'object' || Array.isArray(v))) throw new PortError(400, 'INVALID_INPUT', 'args must be an object'); return decodeWire(v); };
+/** A dashboardRead query crosses JSON: restore its tagged Dates, but never rebuild a Date that already is one (in-process callers) and never loosen the strict ISO-string refusal. */
+const dashboardQueryOf = (v: unknown): unknown => (v !== null && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x instanceof Date ? x : decodeWire(x)])) : v);
 const refuse = (what: string) => new PortError(403, 'OP_NOT_ALLOWED', what);
 
 /** A Prisma error the caller must see as a definitive answer: the owner's own 4xx, not a 500 that the transport would retry. */
@@ -112,7 +114,7 @@ export class OwnerPortHandlers implements OnModuleInit {
     try { prisma = this.moduleRef.get(PrismaService, { strict: false }); } catch { prisma = undefined; }
     if (!prisma) throw new PortError(503, 'OWNER_BINDING_UNAVAILABLE');
     try {
-      return await runDashboardQueryOnPrisma(prisma, i);
+      return await runDashboardQueryOnPrisma(prisma, dashboardQueryOf(i));
     } catch (e) {
       if (e instanceof DashboardReadInputError) throw new PortError(400, DASHBOARD_READ_ERROR.BAD_INPUT, 'Dashboard read query is invalid');
       throw new PortError(503, DASHBOARD_READ_ERROR.UNAVAILABLE, 'Dashboard read source is unavailable');

@@ -300,7 +300,8 @@
   "ops/owner-dashboard-reads.ts",
   "ops/owner-dashboard-read.unit.spec.ts",
   "ops/owner-dashboard-reads.unit.spec.ts",
-  "service-ports/owner-port-dashboard.unit.spec.ts"
+  "service-ports/owner-port-dashboard.unit.spec.ts",
+  "ops/owner-dashboard-read-remote-wire.unit.spec.ts"
  ],
  "skip": [
   "prisma/data-split/model-databases.generated.ts",

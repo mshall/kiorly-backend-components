@@ -288,7 +288,7 @@ describe('OwnerDashboardReads strict mode, validation boundary and remote fail-c
     const callComm = jest.fn(async (_port: string, _op: string, _input: unknown) => 12);
     const svcComm = new OwnerDashboardReads({ prisma, remote: { call: callComm }, env: remoteEnv });
     await expect(svcComm.run(qDate)).resolves.toBe(12);
-    const a3 = callComm.mock.calls[0]![2] as Q;
+    const a3 = decodeWire(callComm.mock.calls[0]![2]) as Q; // Q-072 B1: the query now crosses the wire encoded; decode it as the owner does
     expect(a3).toEqual({ kind: 'communicationFailedCount', productStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: d0 });
     expect(a3.createdAtAfter).toBeInstanceOf(Date);
     expect(a3.createdAtAfter).not.toBe(dIn);

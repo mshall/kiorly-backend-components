@@ -148,6 +148,7 @@ describe('B2/F2: orgIds above 500 are chunked by the client, never a 400', () =>
 describe('F3: dead local removed', () => {
   it('internal-dashboards.service no longer declares the unused operations commWhere', () => {
     const src = readFileSync(resolve(__dirname, 'internal-dashboards.service.ts'), 'utf8');
-    expect(src).not.toContain("const commWhere = b === 'kiorly' ? { product: KIORLY_PRODUCT } : { NOT: { product: KIORLY_PRODUCT } };");
+    // the aggregate at the cost card legitimately keeps its own `commWhere`; the dead operations copy must be gone, so exactly one declaration remains
+    expect(src.split('const commWhere =').length - 1).toBe(1);
   });
 });
