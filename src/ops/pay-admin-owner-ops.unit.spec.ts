@@ -1,15 +1,18 @@
 /**
  * Item 6: RED tests FIRST for narrow `pay-admin-owner` owner port covering the 4 Marketplace admin probes.
- * Design note (revision 2, addresses DeepSeek design review B1-B8): `design/p12-16-pay-admin-owner-port.md`.
+ * Design note (revision 4, addresses DeepSeek r3 review R2a/R2b/R2c and notes 1-3): `design/p12-16-pay-admin-owner-port.md`.
  * Synthetic values only. Expected to FAIL on this draft PR (module/port def not implemented yet); `tsc --noEmit` passes.
  * No production file is edited by this PR.
  */
+import 'reflect-metadata';
 import { describe, expect, it, jest } from '@jest/globals';
 import { PORT_DEFS } from '../common/ports/port-definitions';
 import { isPortRemote } from '../common/ports/port-config';
 import { ApiError, AllExceptionsFilter } from '../common/errors';
 import { PortError, PortUnavailableError } from '../service-ports/port-contract';
-import { HttpException } from '@nestjs/common';
+import { PortRegistry } from '../service-ports/port-registry';
+import { Global, HttpException, Module } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
 
 type Q = Record<string, unknown>;
 interface OpSpec { mutating?: boolean; timeoutMs?: number; durable?: boolean }
@@ -17,6 +20,7 @@ interface ContractMod {
   PAY_ADMIN_OWNER_PORT_NAME: string;
   PAY_ADMIN_OWNER_OPS: Record<string, boolean>;
   PAY_ADMIN_OWNER_ERROR: { BAD_INPUT: string; UNAVAILABLE: string; NOT_LOCAL: string };
+  PAY_ADMIN_OWNER_CLIENT: symbol;
   payAdminOwnerRemoteMode: (env?: Record<string, string | undefined>) => boolean;
   payAdminTimerEnabled: (env?: Record<string, string | undefined>) => boolean;
   PAY_ADMIN_OWNER_DOWN_REASON: string;
@@ -66,6 +70,29 @@ async function loadHandlersMod(): Promise<PortHandlersMod> {
 async function loadClientModule(): Promise<ClientModuleMod> {
   const p = '../pay-admin-owner-port/pay-admin-owner-client.module';
   try { return (await import(p)) as unknown as ClientModuleMod; } catch { throw new Error('RED (expected on design PR): pay-admin-owner-client.module.ts is not implemented yet'); }
+}
+interface PayAdminLocalHandlersShape {
+  payWebhookInboxList: (input?: Q) => Promise<unknown>;
+  payWebhookInboxDrain: (input?: Q) => Promise<unknown>;
+  pspSettingsView: (input?: Q) => Promise<unknown>;
+  marketplaceCommissionRules: (input?: Q) => Promise<unknown>;
+}
+interface LocalHandlersFactoryMod {
+  buildPayAdminLocalHandlers: (deps: { inbox: unknown; psp: unknown; commission: unknown }) => PayAdminLocalHandlersShape;
+  PAY_ADMIN_OWNER_LOCAL_HANDLERS: symbol;
+}
+interface PortModuleMod {
+  PayAdminOwnerPortModule: {
+    forOwner(local: { inject?: unknown[]; useFactory: (...deps: any[]) => unknown }): { module: any; imports?: any[]; providers?: any[]; exports?: any[] };
+  };
+}
+async function loadLocalHandlersFactory(): Promise<LocalHandlersFactoryMod> {
+  const p = '../pay-admin-owner-port/pay-admin-owner-local-handlers';
+  try { return (await import(p)) as unknown as LocalHandlersFactoryMod; } catch { throw new Error('RED (expected on design PR): pay-admin-owner-local-handlers.ts is not implemented yet'); }
+}
+async function loadPortModule(): Promise<PortModuleMod> {
+  const p = '../pay-admin-owner-port/pay-admin-owner-port.module';
+  try { return (await import(p)) as unknown as PortModuleMod; } catch { throw new Error('RED (expected on design PR): pay-admin-owner-port.module.ts is not implemented yet'); }
 }
 async function caught(p: Promise<unknown>): Promise<unknown> {
   try { await p; throw new Error('expected rejection but promise resolved'); } catch (e) { return e; }
@@ -437,5 +464,191 @@ describe('Item 6 revision 3 R1 HTTP error boundary and R2 module boot wiring (RE
     expect(() => new cm.PayAdminOwnerClientModule({ SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true' }).onModuleInit()).toThrow(); // REMOTE without peer URL / pair secret refused
     expect(() => new cm.PayAdminOwnerClientModule({}).onModuleInit()).not.toThrow(); // default OFF local safe
     expect(() => new cm.PayAdminOwnerClientModule({ SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true', SEPARATION_PEER_SHARED_URL: 'https://owner.internal.example', SEPARATION_PORT_SECRET: 's'.repeat(32) }).onModuleInit()).not.toThrow();
+  });
+});
+
+describe('Item 6 revision 4 R2a/R2b/R2c Nest DI composition, real-service adapters, client exports and owner boundary wrap (RED until built)', () => {
+  it('R2a/R2b: PayAdminOwnerPortModule.forOwner imports ServicePortsModule when serving, co-locates token provider with handler, resolves in real Nest Test DI and registers 4 ops (default non-serving registers none)', async () => {
+    const pm = await loadPortModule();
+    const hm = await loadHandlersMod();
+    const lm = await loadLocalHandlersFactory();
+    const spPath = '../service-ports/service-ports.module';
+    const spNs: Record<string, any> = await import(spPath);
+    const payPath = '../pay/pay-public'; const payNs: Record<string, any> = await import(payPath);
+    const patientPath = '../patient/patient-public'; const patientNs: Record<string, any> = await import(patientPath);
+    const engPath = '../engagement/engagement-public'; const engNs: Record<string, any> = await import(engPath);
+    const outboxPath = '../outbox/outbox-public'; const outboxNs: Record<string, any> = await import(outboxPath);
+    const cpPath = '../control-plane/control-plane-public'; const cpNs: Record<string, any> = await import(cpPath);
+    const prismaPath = '../prisma/prisma.service'; const prismaNs: Record<string, any> = await import(prismaPath);
+    const storePath = '../service-ports/port-state-store'; const storeNs: Record<string, any> = await import(storePath);
+
+    const localHandlers = {
+      payWebhookInboxList: jest.fn(async (_input?: Q) => [fullMetaRow()]),
+      payWebhookInboxDrain: jest.fn(async (_input?: Q) => ({ processed: 0, failed: 0, dead: 0 })),
+      pspSettingsView: jest.fn(async (_input?: Q) => []),
+      marketplaceCommissionRules: jest.fn(async (_input?: Q) => ({ market: 'EG', editorPath: '/p', note: 'n', rules: [] })),
+    };
+
+    const staticProviders = (Reflect.getMetadata('providers', pm.PayAdminOwnerPortModule) ?? []) as unknown[];
+    expect(staticProviders).not.toContain(hm.PayAdminOwnerPortHandlers);
+
+    const stub = (name: string, tokens: any[]) => {
+      @Global()
+      @Module({ providers: tokens.map((t) => ({ provide: t, useValue: {} })), exports: tokens })
+      class S {}
+      Object.defineProperty(S, 'name', { value: name });
+      return S;
+    };
+
+    const ENV_KEYS = ['SEPARATION_PORT_PAY_ADMIN_OWNER_SERVE', 'SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE', 'SEPARATION_PORT_ALLOWED_CALLERS', 'KIORLY_PORT_TRANSPORT'];
+    const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]])) as Record<string, string | undefined>;
+    try {
+      delete process.env.SEPARATION_PORT_PAY_ADMIN_OWNER_SERVE;
+      const offDyn = pm.PayAdminOwnerPortModule.forOwner({ inject: [], useFactory: () => localHandlers });
+      expect(offDyn.imports ?? []).not.toContain(spNs.ServicePortsModule);
+      expect(offDyn.providers ?? []).not.toContain(hm.PayAdminOwnerPortHandlers);
+      expect((offDyn.providers ?? []).some((p) => (p as { provide?: unknown } | null)?.provide === lm.PAY_ADMIN_OWNER_LOCAL_HANDLERS)).toBe(false);
+
+      process.env.SEPARATION_PORT_PAY_ADMIN_OWNER_SERVE = 'true';
+      process.env.SEPARATION_PORT_ALLOWED_CALLERS = 'marketplace';
+      delete process.env.SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE;
+      delete process.env.KIORLY_PORT_TRANSPORT;
+      const dyn = pm.PayAdminOwnerPortModule.forOwner({ inject: [], useFactory: () => localHandlers });
+      expect(dyn.imports).toContain(spNs.ServicePortsModule);
+      expect(dyn.providers).toContain(hm.PayAdminOwnerPortHandlers);
+      expect((dyn.providers ?? []).some((p) => (p as { provide?: unknown } | null)?.provide === lm.PAY_ADMIN_OWNER_LOCAL_HANDLERS)).toBe(true);
+
+      const compileFor = (registryFake: { register: jest.Mock }) =>
+        Test.createTestingModule({ imports: [pm.PayAdminOwnerPortModule.forOwner({ inject: [], useFactory: () => localHandlers })] })
+          .overrideModule(payNs.PayModule).useModule(stub('PayStub', [payNs.PayService]))
+          .overrideModule(patientNs.PatientModule).useModule(stub('PatientStub', [patientNs.PatientService]))
+          .overrideModule(engNs.EngagementModule).useModule(stub('EngagementStub', [engNs.EngagementService]))
+          .overrideModule(outboxNs.OutboxModule).useModule(stub('OutboxStub', [cpNs.FlagsService]))
+          .overrideProvider(prismaNs.PrismaService).useValue({})
+          .overrideProvider(storeNs.PortStateStore).useValue(new storeNs.MemoryPortStateStore())
+          .overrideProvider(PortRegistry).useValue(registryFake)
+          .compile(); // instantiates providers, does NOT run onModuleInit hooks or connect Prisma
+
+      const fakeReg = { register: jest.fn() };
+      const mod = await compileFor(fakeReg);
+      try {
+        const h = mod.get(hm.PayAdminOwnerPortHandlers, { strict: false });
+        expect(h).toBeInstanceOf(hm.PayAdminOwnerPortHandlers);
+        expect(mod.get(lm.PAY_ADMIN_OWNER_LOCAL_HANDLERS, { strict: false })).toBe(localHandlers);
+        expect(() => h.onModuleInit()).not.toThrow();
+        expect(fakeReg.register).toHaveBeenCalledTimes(4);
+        const calls = fakeReg.register.mock.calls as unknown as Array<[string, string, (i: unknown, ctx?: Q) => Promise<unknown>]>;
+        for (const c of calls) expect(c[0]).toBe('pay-admin-owner');
+        expect(calls.map((c) => c[1]).sort()).toEqual(['marketplaceCommissionRules', 'payWebhookInboxDrain', 'payWebhookInboxList', 'pspSettingsView']);
+      } finally { await mod.close(); }
+
+      delete process.env.SEPARATION_PORT_ALLOWED_CALLERS;
+      const badReg = { register: jest.fn() };
+      const badMod = await compileFor(badReg);
+      try {
+        const hBad = badMod.get(hm.PayAdminOwnerPortHandlers, { strict: false });
+        expect(() => hBad.onModuleInit()).toThrow();
+        expect(badReg.register).not.toHaveBeenCalled();
+      } finally { await badMod.close(); }
+    } finally {
+      for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    }
+  });
+
+  it('R2c: buildPayAdminLocalHandlers binds real PayWebhookInboxService list/drain positional signatures (service clock/default take) and psp/commission market scalars against stub Prisma (no DB)', async () => {
+    const lm = await loadLocalHandlersFactory();
+    const inboxPath = '../pay/pay-webhook-inbox.service';
+    const inboxNs: Record<string, any> = await import(inboxPath);
+    const findMany = jest.fn(async (_arg: Q) => [] as unknown[]);
+    const updateMany = jest.fn(async (_arg: Q) => ({ count: 0 }));
+    // Construct directly and never call onModuleInit so no 30s interval timer starts.
+    const realInbox = new inboxNs.PayWebhookInboxService({ payWebhookInbox: { findMany, updateMany } }, {});
+    const pspView = jest.fn(async (_market?: string) => [] as unknown[]);
+    const commList = jest.fn(async (market?: string) => ({ market: market ?? 'EG', editorPath: '/p', note: 'n', rules: [] as unknown[] }));
+    const handlers = lm.buildPayAdminLocalHandlers({ inbox: realInbox, psp: { view: pspView }, commission: { list: commList } });
+    expect(Object.keys(handlers).sort()).toEqual(['marketplaceCommissionRules', 'payWebhookInboxDrain', 'payWebhookInboxList', 'pspSettingsView']);
+
+    await handlers.payWebhookInboxList({ state: 'FAILED', take: 5 });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { state: 'FAILED' }, take: 5 }));
+    await handlers.payWebhookInboxList({});
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: {}, take: 100 }));
+
+    await handlers.payWebhookInboxDrain({ limit: 20 });
+    const drainCalls = findMany.mock.calls as unknown as Array<[Q]>;
+    const drainArg = drainCalls[drainCalls.length - 1]![0];
+    expect(drainArg.take).toBe(20);
+    expect(drainArg.orderBy).toEqual({ receivedAt: 'asc' });
+    const where = drainArg.where as Q;
+    expect(where.state).toEqual({ in: ['RECEIVED', 'FAILED'] });
+    const lte = (where.nextAttemptAt as Q).lte;
+    expect(lte).toBeInstanceOf(Date);
+    expect(Math.abs((lte as Date).getTime() - Date.now())).toBeLessThan(5000);
+
+    await handlers.pspSettingsView({ market: 'EG' });
+    expect(pspView).toHaveBeenCalledWith('EG');
+    await handlers.marketplaceCommissionRules({ market: 'EG' });
+    expect(commList).toHaveBeenCalledWith('EG');
+  });
+
+  it('Note 2: @Global PayAdminOwnerClientModule metadata explicitly exports PAY_ADMIN_OWNER_CLIENT', async () => {
+    const c = await loadContract();
+    const cm = await loadClientModule();
+    expect(c.PAY_ADMIN_OWNER_CLIENT).toBeDefined();
+    expect(typeof cm.PayAdminOwnerClientModule).toBe('function');
+    expect(Reflect.getMetadata('__module:global__', cm.PayAdminOwnerClientModule)).toBe(true);
+    const exportsMeta = (Reflect.getMetadata('exports', cm.PayAdminOwnerClientModule) ?? []) as unknown[];
+    expect(exportsMeta).toContain(c.PAY_ADMIN_OWNER_CLIENT);
+  });
+
+  it('Note 3: owner boundary registered handlers wrap typed errors as safe PortError and untyped/generic errors as 503 PAY_ADMIN_OWNER_UNAVAILABLE without peer text', async () => {
+    const m = await loadHandlersMod();
+    const serveEnv = { SEPARATION_PORT_PAY_ADMIN_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace' };
+    type HandlerFn = (i: unknown, ctx?: Q) => Promise<unknown>;
+    const registered = (local: Q): Record<string, HandlerFn> => {
+      const fakeReg = { register: jest.fn() };
+      const h = new m.PayAdminOwnerPortHandlers(fakeReg, local, serveEnv);
+      h.onModuleInit();
+      const out: Record<string, HandlerFn> = {};
+      for (const call of fakeReg.register.mock.calls as unknown as Array<[string, string, HandlerFn]>) { expect(call[0]).toBe('pay-admin-owner'); out[call[1]] = call[2]; }
+      return out;
+    };
+
+    const typed400 = registered({
+      payWebhookInboxList: jest.fn(async () => { throw Object.assign(new Error('raw input detail'), { status: 400, code: 'PAY_ADMIN_OWNER_BAD_INPUT' }); }),
+    });
+    const e400 = await caught(typed400.payWebhookInboxList!({}, {}));
+    expect(e400).toBeInstanceOf(PortError);
+    expect((e400 as PortError).status).toBe(400);
+    expect((e400 as PortError).code).toBe('PAY_ADMIN_OWNER_BAD_INPUT');
+    expect((e400 as PortError).message).toBe('invalid pay admin owner input');
+
+    const typed503 = registered({
+      payWebhookInboxList: jest.fn(async () => { throw new PortError(503, 'PAY_ADMIN_OWNER_UNAVAILABLE', 'raw owner secret detail'); }),
+    });
+    const e503 = await caught(typed503.payWebhookInboxList!({}, {}));
+    expect(e503).toBeInstanceOf(PortError);
+    expect((e503 as PortError).status).toBe(503);
+    expect((e503 as PortError).code).toBe('PAY_ADMIN_OWNER_UNAVAILABLE');
+    expect((e503 as PortError).message).toBe('pay admin owner unavailable');
+    expect((e503 as PortError).message).not.toContain('raw owner secret detail');
+
+    const foreignCode = registered({
+      payWebhookInboxList: jest.fn(async () => { throw new PortError(404, 'PORT_NOT_SERVED', 'secret peer detail text'); }),
+    });
+    const eForeign = await caught(foreignCode.payWebhookInboxList!({}, {}));
+    expect(eForeign).toBeInstanceOf(PortError);
+    expect((eForeign as PortError).status).toBe(503);
+    expect((eForeign as PortError).code).toBe('PAY_ADMIN_OWNER_UNAVAILABLE');
+    expect((eForeign as PortError).message).not.toContain('secret peer detail text');
+
+    const generic = registered({
+      payWebhookInboxDrain: jest.fn(async () => { throw new Error('secret peer detail text'); }),
+    });
+    const eGen = await caught(generic.payWebhookInboxDrain!({}, { idempotencyKey: 'pay-admin-drain:key-1' }));
+    expect(eGen).toBeInstanceOf(PortError);
+    expect((eGen as PortError).status).toBe(503);
+    expect((eGen as PortError).code).toBe('PAY_ADMIN_OWNER_UNAVAILABLE');
+    expect((eGen as PortError).message).toBe('pay admin owner unavailable');
+    expect((eGen as PortError).message).not.toContain('secret peer detail text');
   });
 });
