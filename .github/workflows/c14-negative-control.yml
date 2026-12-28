@@ -1,0 +1,56 @@
+# AH-C2 criterion 14 negative control for backend-components (queue row Q-453, step C14-4; port of the Clinic control). Names fixed by the
+# declared control nc-backend-components in the Clinic file _docs/separation/ah-c2-c14-declared.json: workflow c14-negative-control.yml,
+# event workflow_dispatch, job c14-negative-control. Purpose: prove AT THE CANDIDATE MAIN HEAD that the gates criterion 14 relies on CAN go
+# red. The job FAILS (the expected outcome) when the real ci-required aggregate (the inline script of the workspace composite
+# mshall/kiorly-workspace/.github/actions/aggregate, executed from a read-only checkout at the SAME pin ci.yml uses) and the criterion 14
+# bypass scanner both reject seeded violations after green baselines; a GREEN run is the alarm and the criterion 14 inventory counts it under
+# negative_controls_not_red. Logic and fixture: scripts/separation/c14-negative-control.mjs and its node:test file (run by the tree-gate
+# job of ci.yml). The bypass scanner lives only in the public Clinic repo; it is checked out read-only at the pin the script verifies (no
+# token, no secret). workflow_dispatch ONLY: no push, pull_request or schedule trigger, so it never runs in PR or main CI and is not (and
+# must not become) a required check. Dispatching it is an authorised, manual act by the coordinator (gh workflow run
+# c14-negative-control.yml --ref main). Read-only: contents: read, no secrets, no deploy, no write.
+name: c14-negative-control
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  c14-negative-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            scripts/separation
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: mshall/kiorly-workspace
+          ref: 88d1e5c71857eff6a2c2fd537da72728a1a9774f
+          path: c14-workspace-aggregate
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/aggregate/action.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: mshall/kiorly-clinic
+          ref: 51101b8a50a6106de57295a8c59853947fce7bff
+          path: c14-clinic-scanner
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/separation/ci-gate-inventory.mjs
+            scripts/separation/ci-negative-control-reader.mjs
+            scripts/ci/docs-only/allowlist.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+      - name: seeded violations must turn the gates red at this head (this step is expected to fail)
+        run: node scripts/separation/c14-negative-control.mjs
