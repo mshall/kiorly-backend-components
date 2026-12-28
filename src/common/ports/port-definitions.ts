@@ -93,6 +93,14 @@ export const PORT_DEFS = {
     name: 'audit-drain', callee: 'MARKETPLACE', description: 'AuditDrainPort: unbounded non-SENT audit-outbox state (pending, dead, oldest) of one producer; read-only, owner pull, never a checkpoint payload',
     ops: { state: { mutating: false, timeoutMs: 2500 } },
   },
+  // AH-C2 P12-30-F1 (Q-040): the Marketplace legal dashboard `auditSeal` card reads ONE chain's latest audit-chain checkpoint from the audit-chain owner (callee SHARED,
+  // the kernel owner) through the signed service-ports: ONE read-only op `latest({ chain })` answered from the AUDIT_CHAIN_READER the AuditChainOwnerModule provides.
+  // Default OFF: SEPARATION_PORT_AUDIT_CHAIN_READER_REMOTE=true on the Marketplace caller, SEPARATION_PORT_AUDIT_CHAIN_READER_SERVE=true on the owner. A failure is
+  // AUDIT_CHAIN_UNAVAILABLE on the owner side and AuditOwnerUnavailableError on the caller side -> the dashboard's explicit `unavailable` state, never null/0.
+  'audit-chain-reader': {
+    name: 'audit-chain-reader', callee: 'SHARED', description: 'AuditChainReader: latest audit-chain checkpoint of one chain label (kiorly or comms) as { orgId, seq, upToAt, rowCount } or null; read-only, chain-scoped, never a write',
+    ops: { latest: { mutating: false, timeoutMs: 2500 } },
+  },
   notify: {
     name: 'notify', callee: 'SHARED', description: 'NotifyPort: the single communication layer stays the only sender; callers queue a notification request',
     ops: {
