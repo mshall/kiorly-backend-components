@@ -9,7 +9,7 @@
  * drift: two rows with equal `createdAt` are decided by `id`, in code-unit order (the same order PostgreSQL gives lower-case ASCII ids such as cuid; UNVERIFIED for other collations).
  *
  * Extension point reused, nothing duplicated: the existing `patient-identity` port definition already names a `consentCheck` op (`common/ports/port-definitions.ts`); this file only
- * types the answer. Registration of the proposed op (`CONSENT_PORT`) in `port-definitions.ts` follows after the port-plan task T5 and is NOT done here. The unrelated
+ * types the answer. The op (`CONSENT_PORT`, `effectiveConsent`) is registered on `patient-identity` in `port-definitions.ts` and `shared-port-handlers.ts` (Q-314, owner `PatientService.effectiveConsentRead`). The unrelated
  * `ConsentScopePort` (`common/ports/consent-scope.port.ts`, Marketplace record-sharing revocation) is a different read and is left untouched.
  *
  * Fail closed: unknown subject, input that is not valid, timeout, any throw (typed or not) and any malformed answer all become `allowed: false`. Errors carry a fixed code and a fixed
@@ -17,7 +17,7 @@
  */
 import { ApiError } from '../../common/errors';
 
-/** Proposed registration of the op in the existing `patient-identity` port definition (T5 task, not registered here). */
+/** Registration of the op in the `patient-identity` port definition (registered on `patient-identity` by Q-314). */
 export const CONSENT_PORT = { port: 'patient-identity', op: 'effectiveConsent', mutating: false, timeoutMs: 3000 } as const;
 
 /** The only fields an answer may carry. Anything else is a contract change (class F for a replica). */

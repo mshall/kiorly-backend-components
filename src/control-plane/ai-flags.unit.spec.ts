@@ -15,8 +15,8 @@ import { ALL_PRODUCTS, newService, oldService, type DbState, type Row } from './
 const KEYS = ['platform.ai_interface', 'platform.ai_external_providers'] as const;
 const GATE = 'AI-FOUNDER';
 
-/** The catalogues at kiorly-backend-components main 4a3a3a0, before Q-397: a later catalogue change updates these values in the same PR. */
-const BASELINE = { flags: 378, flagDigest: '43e4a918af0247b05c8c09c89d22771883fa53524f194031e0c706a592459e28', gates: 46, gateDigest: '37d82235d58b1e6544c74e98b07c4cf3fa09c35da70c006650a6646e80a899de' };
+/** The catalogues at kiorly-backend-components main f036d57 (0.92.0, Q-440 G1 adds clinic.direct_site_api_v1 and gate W104-DSITE), before Q-397: a later catalogue change updates these values in the same PR. */
+const BASELINE = { flags: 379, flagDigest: '3e27bc9928d9720dd23b1a686512140a60bbd89af570a367508d4f8d6a986d1a', gates: 47, gateDigest: 'ec4d8ab29960abece983d226efa778280c6779eb497353d3f108da1324cf06ae' };
 const canon = (v: unknown): unknown => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])])) : v);
 const digest = (rows: readonly object[]): string => createHash('sha256').update(JSON.stringify(canon(rows))).digest('hex');
 
@@ -87,7 +87,7 @@ describe('Q-397 flags: definitions only, no evidence and no flag value flipped',
     for (const key of KEYS) expect(upserts.find((u) => u.create.key === key)?.create).toMatchObject({ launchLocked: true, gateIds: [GATE] });
   });
 
-  it('catalogue is the 4a3a3a0 baseline plus exactly these two flags; gate catalogue and every other flag entry are byte-unchanged (digest)', () => {
+  it('catalogue is the f036d57 baseline plus exactly these two flags; gate catalogue and every other flag entry are byte-unchanged (digest)', () => {
     expect(FLAG_CATALOGUE.length).toBe(BASELINE.flags + KEYS.length);
     expect(digest(FLAG_CATALOGUE.filter((d) => !(KEYS as readonly string[]).includes(d.key)))).toBe(BASELINE.flagDigest);
     expect(GATE_CATALOGUE.length).toBe(BASELINE.gates);

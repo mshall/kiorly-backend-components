@@ -245,6 +245,7 @@
     "service-ports/patient-dependant-write-ops.unit.spec.ts",
     "patient/care-grant-write-ops.ts",
     "service-ports/patient-care-grant-write-ops.unit.spec.ts",
+    "service-ports/patient-effective-consent-op.unit.spec.ts",
     "audit-outbox/audit-actor-profile.unit.spec.ts",
     "audit-outbox/audit-owner-apply.outbox-db.spec.ts",
     "audit-outbox/audit-clinic-schema-real-client.outbox-db.spec.ts",
