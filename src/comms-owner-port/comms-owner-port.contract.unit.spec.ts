@@ -542,6 +542,12 @@ describe.each([['local', direct], ['remote', remote]] as const)('W1 DeviceToken 
     expect(JSON.stringify(a)).not.toContain('tok-secret');
     expect(Object.keys(a.items[0]!)).not.toContain('token');
     expect((await r.port.listDevices({ sub: 's3' })).items).toEqual([]);
+    // kimi non-blocking note 2: listDevices validates `take` like activeDevices (1..COMMS_LIMITS.devices)
+    expect((await r.port.listDevices({ sub: 's1', take: 1 })).items.map((d) => d.id)).toEqual(['kx_dev_b']);
+    await expect(r.port.listDevices({ sub: 's1', take: 0 })).rejects.toMatchObject({ status: 400 });
+    await expect(r.port.listDevices({ sub: 's1', take: -1 })).rejects.toMatchObject({ status: 400 });
+    await expect(r.port.listDevices({ sub: 's1', take: 1.5 })).rejects.toMatchObject({ status: 400 });
+    await expect(r.port.listDevices({ sub: 's1', take: COMMS_LIMITS.devices + 1 })).rejects.toMatchObject({ status: 400 });
     await expect(r.port.listDevices({} as never)).rejects.toMatchObject({ status: 400 });
   });
   it('devicesByIds: active rows for the requested ids AND subject only, token included, bounded ids (1..COMMS_LIMITS.deviceIds, distinct safe ids)', async () => {

@@ -165,6 +165,8 @@ const oneOf = (c: Record<string, unknown>, f: string, allowed: readonly string[]
   if (typeof v !== 'string' || !allowed.includes(v)) throw bad(`${f} must be one of ${allowed.join(', ')}`);
 };
 const hour = (c: Record<string, unknown>, f: string) => { const v = c[f]; if (v === undefined || v === null) return; if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 23) throw bad(`${f} must be an hour 0 to 23 or null`); };
+/** W1 slice 3: `take` of the device reads — integer 1..COMMS_LIMITS.devices (the owner returns at most 10 active rows per subject). */
+const deviceTake = (c: Record<string, unknown>) => { if (c.take !== undefined && (typeof c.take !== 'number' || !Number.isInteger(c.take) || c.take < 1 || c.take > COMMS_LIMITS.devices)) throw bad(`take must be an integer 1 to ${COMMS_LIMITS.devices}`); };
 const iso = (c: Record<string, unknown>, f: string): number => { const v = c[f]; const t = typeof v === 'string' ? Date.parse(v) : NaN; if (Number.isNaN(t)) throw bad(`${f} must be an ISO date-time`); return t; };
 
 /** Validates a call BEFORE any state is touched (caller side and owner side both run it). Throws a CommsOwnerPortError (400). Returns the same object so it composes. */
@@ -235,12 +237,8 @@ export function assertCommsOwnerCall<T extends object>(op: CommsOwnerOp, input: 
       break;
     }
     case 'liftSuppression': safeId(c, 'id'); break;
-    case 'activeDevices': {
-      safeId(c, 'sub');
-      if (c.take !== undefined && (typeof c.take !== 'number' || !Number.isInteger(c.take) || c.take < 1 || c.take > COMMS_LIMITS.devices)) throw bad(`take must be an integer 1 to ${COMMS_LIMITS.devices}`);
-      break;
-    }
-    case 'listDevices': safeId(c, 'sub'); break;
+    case 'activeDevices': safeId(c, 'sub'); deviceTake(c); break;
+    case 'listDevices': safeId(c, 'sub'); deviceTake(c); break; // kimi non-blocking note 2: same take validation as activeDevices
     case 'devicesByIds': {
       safeId(c, 'sub'); // F2: explicit-id read is scoped to the caller's subject
       const ids = c.ids;
