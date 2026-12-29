@@ -2,6 +2,16 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.94.0 (minor, CONTRACT step of the vertical booking move: the MARKETPLACE lists drop `verticalBooking`, P5 of D09 wave 6, W566)
+
+Version **0.94.0** (renumbered from 0.91.0 on the origin/main merge of 2026-12-29; main is now 0.92.0 and BC PR 251 claims 0.93.0; the merge queue assigns the final minor): main is at 0.88.0 (BC PR 247); open PRs 248 (0.89.0) and 249 (0.90.0) already claim the next two minors, so this PR takes 0.91.0 (whichever of these merges later renumbers). Earlier numbers of this same change: 0.78.0 (`2f646480`). This PR's own diff is unchanged since `6143d075`; only the version heading and this note moved.
+
+- BREAKING, in a minor bump: this package is on the 0.x line, where a CONTRACT step ships as a minor and the header rule ("additive unless a major bump says otherwise") is relaxed for it on purpose; the Migration note below is the upgrade path. A consumer that still binds the table through the MARKETPLACE tokens loses `verticalBooking`: it is removed from `MARKETPLACE_OWNED_DELEGATES` and from `MARKETPLACE_OWNED_ACCESS_OPS` (`src/common/ports/owner-reads.port.ts`). The PROVIDER entry in `PROVIDER_OWNED_DELEGATES` and `ZONE_READ_OWNER.VerticalBooking = 'PROVIDER'` stay. `PROVIDER_OWNED_ACCESS_OPS` is NOT extended (no new remote write surface).
+- Migration note: release order is provider first (its OFF path and mirror removed), then THIS release, then the Marketplace pin with the model, registers, seeds and the reviewed rename migration (P5a); the permanent drop (P5b) follows the intensive validation gate. A Marketplace on an older pin keeps serving the table until it moves: expand was 0.27.0, so the lists were the only thing keeping the Marketplace a second owner.
+- Why it is safe to read the lists as late-bound (CODE-READ): `readViews` and `buildAccess` resolve the delegate at CALL time (`readOnlyView`), so a list entry for a delegate a client no longer has does not fail at boot; it fails only when an operation is called. Removing the entry first is still the right order.
+- Needs a hand release on the 0.17 line for a Marketplace that stays on it (W526/W528 method); this entry is mainline only.
+- Test: `src/common/ports/vertical-booking-owner.unit.spec.ts` (the transition assertion became the contract assertion). Draft until the P5 intensive validation gate passes.
+
 ## 0.92.0 (minor, additive; Q-440 G1: `clinic.direct_site_api_v1` and gate `W104-DSITE` in the control-plane catalogues; launch-locked and OFF everywhere; no gate evidence, no flag value, no migration, no deploy)
 
 Q-440 S11 TEST plan (`_docs/separation/Q440_S11_DIRECT_SITE_API_TEST_PLAN_2026-12-28.md` section 5, row G1) and coordinator ruling `20261228T1230Z` section B in `mshall/kiorly-clinic`. Without the key in the catalogue the gate route answered `FLAG_NOT_FOUND`, the `kiorly-clinic` snapshot did not carry the key, and the owner evaluator and a snapshot consumer answered `UNKNOWN_FLAG` (ON) for it.
