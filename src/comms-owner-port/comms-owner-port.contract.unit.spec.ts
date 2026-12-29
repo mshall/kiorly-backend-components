@@ -43,7 +43,9 @@ function matches(row: Record<string, unknown>, where: Record<string, unknown>): 
 }
 class Owner {
   messages: Row[] = []; prefs: Array<PreferenceRow & { sub: string }> = []; delivered: string[] = []; calls: Record<string, number> = {};
+  templates: Array<{ key: string; version: number; status: string; subjectEn: string | null; subjectAr: string | null; textEn: string; textAr: string }> = [];
   prisma: CommsOwnerPrisma = {
+    commsTemplate: { findFirst: async ({ where, orderBy }) => { const rows = this.templates.filter((t) => t.key === where.key && t.status === where.status).sort((a, b) => (orderBy.version === 'desc' ? b.version - a.version : a.version - b.version)); return rows[0] ?? null; } },
     notificationPreference: { findMany: async ({ where }) => this.prefs.filter((p) => matches(p as never, where)) },
     message: {
       count: async ({ where }) => this.messages.filter((m) => matches(m as never, where)).length,
@@ -153,6 +155,29 @@ describe.each([['local', direct], ['remote', remote]] as const)('CommsOwnerPort 
     expect((await r.port.messageStatus({ sub: 's1', dedupeKey: 'pn:K:s1:e1:INAPP' })).items).toHaveLength(1);
     expect((await r.port.messageStatus({ sub: 's1', dedupeKeyPrefix: 'LAB_RESULT_RELEASED:rec1:1:' })).items.map((i) => i.id)).toEqual(['x1']);
   });
+  it('activeTemplate: the ACTIVE newest row for one key as its source texts only; other statuses, keys and older versions never win; no row -> null', async () => {
+    r.owner.templates.push(
+      { key: 'kiorly.otp', version: 1, status: 'ACTIVE', subjectEn: 'old subject', subjectAr: 'قديم', textEn: 'old body', textAr: 'قديم' },
+      { key: 'kiorly.otp', version: 3, status: 'ACTIVE', subjectEn: 'DB subject', subjectAr: 'موضوع', textEn: 'DB body {code}', textAr: 'نص {code}', secret: 'must-not-leave' } as never,
+      { key: 'kiorly.otp', version: 9, status: 'RETIRED', subjectEn: 'retired', subjectAr: 'م', textEn: 'retired body', textAr: 'م' },
+      { key: 'kiorly.other', version: 5, status: 'ACTIVE', subjectEn: null, subjectAr: null, textEn: 'other', textAr: 'آخر' },
+    );
+    const a = await r.port.activeTemplate({ key: 'kiorly.otp' });
+    expect(a.template).toEqual({ key: 'kiorly.otp', version: 3, subjectEn: 'DB subject', subjectAr: 'موضوع', textEn: 'DB body {code}', textAr: 'نص {code}' });
+    expect(JSON.stringify(a)).not.toContain('must-not-leave'); // only the six source fields leave the owner
+    expect(typeof a.asOf).toBe('string');
+    expect((await r.port.activeTemplate({ key: 'kiorly.missing' })).template).toBeNull();
+    expect((await r.port.activeTemplate({ key: 'kiorly.other' })).template).toMatchObject({ version: 5, subjectEn: null, subjectAr: null });
+  });
+  it('IR 1300Z: activeTemplate accepts the generic seed key *.<name> (in-code COMMS_TEMPLATE sources) and still refuses malformed keys', async () => {
+    r.owner.templates.push({ key: '*.otp', version: 2, status: 'ACTIVE', subjectEn: 'generic subject', subjectAr: 'عام', textEn: 'generic body', textAr: 'نص', secret: 'must-not-leave' } as never);
+    const g = await r.port.activeTemplate({ key: '*.otp' });
+    expect(g.template).toMatchObject({ key: '*.otp', version: 2, subjectEn: 'generic subject', textEn: 'generic body' });
+    expect(JSON.stringify(g)).not.toContain('must-not-leave');
+    expect((await r.port.activeTemplate({ key: '*.missing' })).template).toBeNull();
+    for (const bad of ['*', '*.', '*..otp', '.otp', 'bad key', '*otp', '', '*.*', 'a'.repeat(121)])
+      await expect(r.port.activeTemplate({ key: bad })).rejects.toMatchObject({ status: 400 });
+  });
   it('setPreference: PATIENT turns on and off; the row view comes back; a quiet-hours change alone is allowed', async () => {
     const k = (n: string) => commsOwnerKey.setPreference('s1', 'EMAIL', n);
     expect(await r.port.setPreference({ sub: 's1', channel: 'EMAIL', enabled: false, source: 'PATIENT', idempotencyKey: k('aaaaaaaa'), issuedAt: NOW() })).toMatchObject({ enabled: false, source: 'ROW' });
@@ -194,6 +219,7 @@ describe.each([['local', direct], ['remote', remote]] as const)('CommsOwnerPort 
   it('input bounds are refused with 400 before any state is touched', async () => {
     const bad = [
       r.port.getPreferences({ sub: '' }), r.port.getPreferences({ sub: 's1', channel: 'INAPP' as never }), r.port.listInApp({ sub: 's1', limit: 101 }),
+      r.port.activeTemplate({ key: '' }), r.port.activeTemplate({ key: 'has space' }), r.port.activeTemplate({ key: 'x'.repeat(121) }), r.port.activeTemplate({} as never),
       r.port.countRecent({ sub: 's1', windowsMs: [], templateIds: ['a'], statuses: ['SENT'] }), r.port.countRecent({ sub: 's1', windowsMs: [1, 2, 3, 4, 5], templateIds: ['a'], statuses: ['SENT'] }),
       r.port.countRecent({ sub: 's1', windowsMs: [32 * 86_400_000], templateIds: ['a'], statuses: ['SENT'] }), r.port.countRecent({ sub: 's1', windowsMs: [1], templateIds: Array.from({ length: 51 }, (_, i) => `t${i}`), statuses: ['SENT'] }),
       r.port.messageStatus({ sub: 's1', dedupeKeyPrefix: 'ANY:' }), r.port.messageStatus({ sub: 's1', id: 'a', dedupeKey: 'b' } as never), r.port.messageStatus({ id: 'a' } as never), r.port.messageStatus({ dedupeKey: 'pn:K:s1:e1:INAPP' } as never), r.port.messageStatus({ dedupeKeyPrefix: 'LAB_RESULT_RELEASED:rec1:1:' } as never),
@@ -212,7 +238,7 @@ describe('REMOTE fail closed', () => {
   const everyOp = (p: CommsOwnerPort) => ({
     getPreferences: () => p.getPreferences({ sub: 's1' }), listInApp: () => p.listInApp({ sub: 's1' }),
     countRecent: () => p.countRecent({ sub: 's1', windowsMs: [1000], templateIds: ['t'], statuses: ['SENT'] }), marketingSentSince: () => p.marketingSentSince({ sub: 's1', since: new Date().toISOString() }),
-    messageStatus: () => p.messageStatus({ sub: 's1', id: 'm1' }), setPreference: () => p.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, source: 'PATIENT', idempotencyKey: 'pref-key-0001', issuedAt: NOW() }),
+    messageStatus: () => p.messageStatus({ sub: 's1', id: 'm1' }), activeTemplate: () => p.activeTemplate({ key: 'kiorly.otp' }), setPreference: () => p.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, source: 'PATIENT', idempotencyKey: 'pref-key-0001', issuedAt: NOW() }),
     markRead: () => p.markRead({ sub: 's1', id: 'm1', idempotencyKey: 'read-key-0001', issuedAt: NOW() }), requeueFailed: () => p.requeueFailed({ sub: 's1', dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0]!, idempotencyKey: 'requeue-key-0001', issuedAt: NOW() }),
   });
   it('the operations table of the port equals PORT_DEFS (every op exists once, mutating flags agree)', () => {
@@ -290,7 +316,7 @@ describe('caller allow-list and handler guards', () => {
 describe('contract rules', () => {
   it('every state-changing op demands a key of 8 to 120 safe characters; reads do not', () => {
     for (const [op, mutating] of Object.entries(COMMS_OWNER_OPS)) {
-      const base = ({ getPreferences: { sub: 's' }, listInApp: { sub: 's' }, countRecent: { sub: 's', windowsMs: [1], templateIds: ['t'], statuses: ['SENT'] }, marketingSentSince: { sub: 's', since: new Date().toISOString() }, messageStatus: { sub: 's', id: 'i' }, setPreference: { sub: 's', channel: 'PUSH', enabled: false, source: 'PATIENT', issuedAt: NOW() }, markRead: { sub: 's', id: 'i', issuedAt: NOW() }, requeueFailed: { sub: 's', dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0], issuedAt: NOW() } } as Record<string, object>)[op]!;
+      const base = ({ getPreferences: { sub: 's' }, listInApp: { sub: 's' }, countRecent: { sub: 's', windowsMs: [1], templateIds: ['t'], statuses: ['SENT'] }, marketingSentSince: { sub: 's', since: new Date().toISOString() }, messageStatus: { sub: 's', id: 'i' }, activeTemplate: { key: 'kiorly.otp' }, setPreference: { sub: 's', channel: 'PUSH', enabled: false, source: 'PATIENT', issuedAt: NOW() }, markRead: { sub: 's', id: 'i', issuedAt: NOW() }, requeueFailed: { sub: 's', dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0], issuedAt: NOW() } } as Record<string, object>)[op]!;
       if (mutating) { expect(() => assertCommsOwnerCall(op as never, base)).toThrow(/idempotencyKey/); expect(() => assertCommsOwnerCall(op as never, { ...base, idempotencyKey: 'a b c d e f g h' })).toThrow(/idempotencyKey/); expect(() => assertCommsOwnerCall(op as never, { ...base, idempotencyKey: 'abcdefgh', issuedAt: NOW() })).not.toThrow(); }
       else expect(() => assertCommsOwnerCall(op as never, base)).not.toThrow();
     }
@@ -339,7 +365,7 @@ describe('W836 findings batch (F1 to F4, M1, M2)', () => {
   });
   it('F1 (mutant B of W789): the LOCAL port drops a row of another subject or without a subject even when the store returns one', async () => {
     const o = new Owner(); const mk = (id: string, sub?: string): MessageRow => ({ id, sub, status: 'SENT', channel: 'PUSH', createdAt: new Date(), sentAt: null });
-    const port = new LocalCommsOwnerPort(o.engagement, { preferences: async () => [], count: async () => 0, messages: async () => [mk('x', 's2'), mk('y'), mk('z', 's1')], requeueFailed: async () => [] });
+    const port = new LocalCommsOwnerPort(o.engagement, { preferences: async () => [], count: async () => 0, messages: async () => [mk('x', 's2'), mk('y'), mk('z', 's1')], requeueFailed: async () => [], templateSource: async () => null });
     expect((await port.messageStatus({ sub: 's1', id: 'z' })).items.map((i) => i.id)).toEqual(['z']);
   });
   it('F2: requeueFailed is subject scoped and capped per call; another subject keeps its FAILED rows', async () => {

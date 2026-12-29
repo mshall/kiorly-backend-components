@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { localeSupportFromFlags, type LocaleSupport, type ReviewStatus } from '@kiorly/contracts/i18n';
 import { smsSegments } from '@kiorly/contracts/notify';
 import type { AuthUser } from '../common/auth';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../common/errors';
 import { FlagsService } from '../control-plane/flags-service-public';
+import { COMMS_OWNER_PORT, isCommsTemplateKey, type CommsOwnerPort } from '../common/ports/comms-owner-port';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import {
@@ -37,7 +38,7 @@ const SAMPLE: Record<string, string> = { doctor: 'Dr. Salma Hassan', time: 'Mon 
 export class ContentI18nService {
   private readonly log = new Logger('content-i18n');
   private cache = new Map<string, { at: number; rows: Row[] }>();
-  constructor(private readonly prisma: PrismaService, private readonly flags: FlagsService, private readonly zoneReads: ZoneReads) {}
+  constructor(private readonly prisma: PrismaService, private readonly flags: FlagsService, private readonly zoneReads: ZoneReads, @Optional() @Inject(COMMS_OWNER_PORT) private readonly comms?: CommsOwnerPort | null) {}
 
   private ttl(): number { const v = Number(process.env.CONTENT_I18N_CACHE_MS); return Number.isFinite(v) && v >= 0 ? v : 10_000; }
   invalidate(): void { this.cache.clear(); }
@@ -71,9 +72,16 @@ export class ContentI18nService {
    */
   async sourceOf(entity: string, entityKey: string, field: string): Promise<SourceItem | undefined> {
     if (entity === 'COMMS_TEMPLATE') {
-      const exact = await this.prisma.commsTemplate.findFirst({ where: { key: entityKey, status: 'ACTIVE' }, orderBy: { version: 'desc' } });
       const generic = staticSource(entity, commsKeyCandidates(entityKey).at(-1)!, field) ?? staticSource(entity, entityKey, field);
-      if (exact && generic) return { ...generic, entityKey, en: field === 'subject' ? exact.subjectEn : exact.textEn, ar: field === 'subject' ? exact.subjectAr : exact.textAr };
+      // W1 comms owner-port slice: the ACTIVE hub template (an ops-edited comms-owned row) is read through the comms owner port (LOCAL or REMOTE),
+      // never through a local Prisma delegate on the comms-owned table. No port wired or no ACTIVE row -> the in-code generic source only.
+      // Generic in-code sources are keyed `*.<name>`; an odd editor key is not sent to the port (it would answer 400) and falls through to 404.
+      const active = this.comms && isCommsTemplateKey(entityKey) ? (await this.comms.activeTemplate({ key: entityKey })).template : null;
+      if (active && generic) {
+        const en = field === 'subject' ? active.subjectEn ?? generic.en : active.textEn;
+        const ar = field === 'subject' ? active.subjectAr ?? generic.ar : active.textAr;
+        return { ...generic, entityKey, en, ar };
+      }
       return generic ? { ...generic, entityKey } : undefined;
     }
     if (entity === 'SEO_SETTING') return this.seoSource(entityKey, field);

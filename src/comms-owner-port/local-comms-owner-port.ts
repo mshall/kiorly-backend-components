@@ -1,6 +1,6 @@
 import {
   COMMS_CHANNELS, COMMS_LIMITS, COMMS_OWNER_ERROR, CommsOwnerPortError, assertCommsOwnerCall,
-  type CommsChannel, type CommsOwnerPort, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type MessageStatusView,
+  type CommsChannel, type CommsOwnerPort, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type TemplateSourceAnswer, type TemplateSourceQuery, type MessageStatusView,
   type PreferenceQuery, type PreferenceView, type PreferencesAnswer, type RequeueFailedCommand, type RequeueFailedView, type SentSinceAnswer, type SentSinceQuery, type SetPreferenceCommand,
 } from '../common/ports/comms-owner-port';
 
@@ -14,6 +14,8 @@ export interface CommsOwnerEngagement {
   deliver(id: string): Promise<string>;
 }
 export interface PreferenceRow { channel: string; enabled: boolean; quietStart: number | null; quietEnd: number | null }
+/** One ACTIVE comms template row as the source layer needs it (no bodies of other kinds, no variables/purposes). */
+export interface TemplateSourceRow { key: string; version: number; subjectEn: string | null; subjectAr: string | null; textEn: string; textAr: string }
 export interface MessageRow { id: string; sub?: string; status: string; channel: string; createdAt: Date; sentAt: Date | null; params?: unknown }
 /** The owner-side reads and the one bulk write that EngagementService has no method for (they moved here from the Marketplace call sites; see PrismaCommsOwnerStore). */
 export interface CommsOwnerStore {
@@ -22,6 +24,8 @@ export interface CommsOwnerStore {
   messages(q: { sub: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number }): Promise<MessageRow[]>;
   /** FAILED to SCHEDULED for the ids of ONE subject that are still FAILED (a compare-and-set, so a concurrent retry does not double); at most `limit`; answers the ids it changed */
   requeueFailed(sub: string, prefix: string, now: Date, limit: number): Promise<string[]>;
+  /** W1: the ACTIVE template row for one key, newest version; null when there is none. Read-only. */
+  templateSource(key: string): Promise<TemplateSourceRow | null>;
 }
 
 const NOTICE_KEYS = ['kind', 'ref', 'refType'] as const;
@@ -53,6 +57,12 @@ export class LocalCommsOwnerPort implements CommsOwnerPort {
   async getPreferences(q: PreferenceQuery): Promise<PreferencesAnswer> {
     assertCommsOwnerCall('getPreferences', q);
     return { items: preferenceViews(await this.store.preferences(q.sub, q.channel), q.channel), asOf: asOf() };
+  }
+  /** W1: ACTIVE template source texts by key (newest version), mapped explicitly so no other column leaves the owner. */
+  async activeTemplate(q: TemplateSourceQuery): Promise<TemplateSourceAnswer> {
+    assertCommsOwnerCall('activeTemplate', q);
+    const r = await this.store.templateSource(q.key);
+    return { template: r ? { key: r.key, version: r.version, subjectEn: r.subjectEn ?? null, subjectAr: r.subjectAr ?? null, textEn: r.textEn, textAr: r.textAr } : null, asOf: asOf() };
   }
   async listInApp(q: InboxQuery): Promise<InboxAnswer> {
     assertCommsOwnerCall('listInApp', q);
@@ -104,6 +114,8 @@ export { COMMS_OWNER_ERROR, CommsOwnerPortError };
 
 /** A structural slice of the Prisma delegates the store touches (the real PrismaService satisfies it; the unit suite drives it with a fake). */
 export interface CommsOwnerPrisma {
+  /** W1: the comms-owned template table (ACTIVE row for a key, newest version). */
+  commsTemplate: { findFirst(a: { where: { key: string; status: string }; orderBy: { version: 'desc' } }): Promise<TemplateSourceRow | null> };
   notificationPreference: { findMany(a: { where: { sub: string; channel?: string } }): Promise<PreferenceRow[]> };
   message: {
     count(a: { where: Record<string, unknown> }): Promise<number>;
@@ -115,6 +127,7 @@ export interface CommsOwnerPrisma {
 /** The three Prisma queries that used to sit in the Marketplace (patient-notice counts, handoff lookups and replay), written once on the owner. Semantics are copied verbatim from those call sites and pinned by tests. */
 export class PrismaCommsOwnerStore implements CommsOwnerStore {
   constructor(private readonly prisma: CommsOwnerPrisma) {}
+  templateSource(key: string) { return this.prisma.commsTemplate.findFirst({ where: { key, status: 'ACTIVE' }, orderBy: { version: 'desc' } }); }
   preferences(sub: string, channel?: string) { return this.prisma.notificationPreference.findMany({ where: { sub, ...(channel ? { channel } : {}) } }); }
   count(i: { sub: string; since: Date; templateIds: string[]; excludeChannel?: 'INAPP'; statuses: string[] }) {
     return this.prisma.message.count({ where: { sub: i.sub, ...(i.excludeChannel ? { channel: { not: i.excludeChannel } } : {}), templateId: { in: i.templateIds }, status: { in: i.statuses }, createdAt: { gte: i.since } } });

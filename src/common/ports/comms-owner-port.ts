@@ -34,10 +34,16 @@ export interface SentSinceAnswer { sentAt: string[]; truncated: boolean; asOf: s
 export interface MessageStatusView { id: string; status: string; channel: string; createdAt: string; sentAt: string | null; /** only the keys `kind`, `ref`, `refType` of the message params, never a body or an address */ noticeParams?: { kind?: string; ref?: string; refType?: string } }
 export interface MessageStatusAnswer { items: MessageStatusView[]; asOf: string }
 
+/** W1 comms owner-port addition (CommsTemplate source read): one ACTIVE template by key, newest version; no list-all. */
+export interface TemplateSourceView { key: string; version: number; subjectEn: string | null; subjectAr: string | null; textEn: string; textAr: string }
+export interface TemplateSourceAnswer { template: TemplateSourceView | null; asOf: string }
+
 export interface PreferenceQuery { sub: string; channel?: CommsChannel }
 export interface InboxQuery { sub: string; limit?: number }
 export interface CountQuery { sub: string; windowsMs: number[]; templateIds: string[]; excludeChannel?: 'INAPP'; statuses: Array<'SENT' | 'SCHEDULED'> }
 export interface SentSinceQuery { sub: string; since: string; excludeDedupeKey?: string }
+/** Template key of one comms template (`<product>.<name>`, e.g. `kiorly.otp`); a key is not personal data. */
+export interface TemplateSourceQuery { key: string }
 /** `sub` is required in every form: a status read never crosses subjects (finding F1) */
 export type MessageStatusQuery = { sub: string } & ({ id: string } | { dedupeKey: string } | { dedupeKeyPrefix: string; limit?: number });
 export interface SetPreferenceCommand { sub: string; channel: CommsChannel; enabled?: boolean; quietStart?: number | null; quietEnd?: number | null; source: CommsPreferenceSource; idempotencyKey: string; /** ISO time the command was built; the owner refuses it when older than COMMS_LIMITS.commandMaxAgeMs */ issuedAt: string }
@@ -54,13 +60,15 @@ export interface CommsOwnerPort {
   countRecent(q: CountQuery): Promise<CountAnswer>;
   marketingSentSince(q: SentSinceQuery): Promise<SentSinceAnswer>;
   messageStatus(q: MessageStatusQuery): Promise<MessageStatusAnswer>;
+  /** W1: the ACTIVE `CommsTemplate` row for a key (newest version) as its source texts, or null; read-only, bounded, never a local read. */
+  activeTemplate(q: TemplateSourceQuery): Promise<TemplateSourceAnswer>;
   setPreference(c: SetPreferenceCommand): Promise<PreferenceView>;
   markRead(c: MarkReadCommand): Promise<{ ok: true }>;
   requeueFailed(c: RequeueFailedCommand): Promise<RequeueFailedView>;
 }
 
 /** Operations of the port: which are state-changing (an idempotency key is required on the wire). */
-export const COMMS_OWNER_OPS = { getPreferences: false, listInApp: false, countRecent: false, marketingSentSince: false, messageStatus: false, setPreference: true, markRead: true, requeueFailed: true } as const;
+export const COMMS_OWNER_OPS = { getPreferences: false, listInApp: false, countRecent: false, marketingSentSince: false, messageStatus: false, activeTemplate: false, setPreference: true, markRead: true, requeueFailed: true } as const;
 export type CommsOwnerOp = keyof typeof COMMS_OWNER_OPS;
 
 export type CommsOwnerPortMode = 'LOCAL' | 'REMOTE';
@@ -79,6 +87,9 @@ export class CommsOwnerPortError extends Error {
 export const COMMS_OWNER_ERROR = { BAD_INPUT: 'COMMS_OWNER_BAD_INPUT', UNAVAILABLE: 'COMMS_OWNER_UNAVAILABLE', RATCHET: 'COMMS_OWNER_RATCHET', NOT_LOCAL: 'COMMS_OWNER_NOT_LOCAL', STALE: 'COMMS_OWNER_STALE_COMMAND' } as const;
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9:_.\-@]{0,119}$/;
+/** A comms template source key: `<product>.<name>` or the generic seed key `*.<name>` that in-code COMMS_TEMPLATE sources are keyed by (e.g. `*.otp`). */
+const COMMS_TEMPLATE_KEY = /^(?:\*\.)?[A-Za-z0-9][A-Za-z0-9:_.\-@]*$/;
+export function isCommsTemplateKey(key: unknown): key is string { return typeof key === 'string' && key.length >= 1 && key.length <= 120 && COMMS_TEMPLATE_KEY.test(key); }
 const bad = (m: string) => new CommsOwnerPortError(400, COMMS_OWNER_ERROR.BAD_INPUT, m);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const safeId = (c: Record<string, unknown>, f: string, optional = false): string | undefined => {
@@ -105,6 +116,7 @@ export function assertCommsOwnerCall<T extends object>(op: CommsOwnerOp, input: 
     if (at < now - COMMS_LIMITS.commandMaxAgeMs || at > now + COMMS_LIMITS.clockSkewMs) throw new CommsOwnerPortError(400, COMMS_OWNER_ERROR.STALE, 'the command is too old or from the future; build a new command with a new key');
   }
   switch (op) {
+    case 'activeTemplate': if (!isCommsTemplateKey(c.key)) throw bad('key must be <product>.<name> or *.<name>'); break;
     case 'getPreferences': safeId(c, 'sub'); oneOf(c, 'channel', COMMS_CHANNELS, true); break;
     case 'listInApp': {
       safeId(c, 'sub');
