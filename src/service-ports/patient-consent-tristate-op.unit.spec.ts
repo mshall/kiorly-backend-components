@@ -1,5 +1,5 @@
 /**
- * Q-693 0.100.0 `rowCreatedAt` cutoff parity (IR option 1): tests withdrawal-row `createdAt` in `consentState` answer.
+ * Q-693 0.100.0 `withdrawnAt` cutoff parity (IR option 1): tests withdrawal-row `createdAt` in `consentState` answer.
  * Q-693 Option A (follow-up after 0.98.0 Option B merged before ruling was read): `patient-identity.consentState` tri-state read op where
  * `NO_ROW` = zero ConsentRecord rows for `(sub, purpose)` with NO `PatientProfile` gate. Pure leaf contract (`createConsentTriStateReadPort`,
  * `parseConsentTriStateAnswer`, `CONSENT_TRI_STATE_VALUES`, `CONSENT_TRISTATE_PORT`), owner `PatientService.consentStateRead` over mock
@@ -142,24 +142,24 @@ describe('Q-693 consentState: pure owner-side tri-state read port', () => {
   it('known subject with no row for the purpose answers NO_ROW with version null and exact 4 keys', async () => {
     const s = sourceOf({ exists: true, rows: [] });
     const ans = await portWith(s).consentState({ sub: SUB, purpose: PURPOSE });
-    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, rowCreatedAt: null });
-    expect(Object.keys(ans).sort()).toEqual(['asOf', 'rowCreatedAt', 'state', 'version']);
+    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null });
+    expect(Object.keys(ans).sort()).toEqual(['asOf', 'withdrawnAt', 'state', 'version']);
     expect(parseConsentTriStateAnswer(ans)).toEqual(ans);
     expect(s.listRows).toHaveBeenCalledWith(SUB, PURPOSE);
   });
 
-  it('latest row granted true -> GRANTED, granted false -> NO_GRANT with row version and rowCreatedAt; missing row version -> null', async () => {
+  it('latest row granted true -> GRANTED with withdrawnAt null, granted false -> NO_GRANT with withdrawnAt; missing row version -> null', async () => {
     const s1 = sourceOf({ rows: [row('r1', '2026-12-28T10:00:00.000Z', true), row('r2', '2026-12-29T10:00:00.000Z', false, 'withdraw-v2')] });
-    expect(await portWith(s1).consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'NO_GRANT', version: 'withdraw-v2', asOf: NOW_ISO, rowCreatedAt: '2026-12-29T10:00:00.000Z' });
+    expect(await portWith(s1).consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'NO_GRANT', version: 'withdraw-v2', asOf: NOW_ISO, withdrawnAt: '2026-12-29T10:00:00.000Z' });
     const s2 = sourceOf({ rows: [row('r2', '2026-12-29T10:00:00.000Z', false), row('r3', '2026-12-30T10:00:00.000Z', true, null)] });
-    expect(await portWith(s2).consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'GRANTED', version: null, asOf: NOW_ISO, rowCreatedAt: '2026-12-30T10:00:00.000Z' });
+    expect(await portWith(s2).consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'GRANTED', version: null, asOf: NOW_ISO, withdrawnAt: null });
   });
 
   it('subject without PatientProfile and zero rows answers NO_ROW with version null and never calls subjectExists (Option A ruling)', async () => {
     // Ruling Option A explicitly updates the old unknown-subject = NO_GRANT expectation: NO_ROW is zero rows for (sub, purpose), never gated on PatientProfile.
     const s = sourceOf({ exists: false, rows: [] });
     const ans = await portWith(s).consentState({ sub: SUB, purpose: PURPOSE });
-    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, rowCreatedAt: null });
+    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null });
     expect(ans.state).toBe('NO_ROW');
     expect(s.subjectExists).not.toHaveBeenCalled();
     expect(s.listRows).toHaveBeenCalledTimes(1);
@@ -182,13 +182,13 @@ describe('Q-693 consentState: pure owner-side tri-state read port', () => {
     const grantLow = row('tie-a', ISO, true, 'v-grant-a');
     for (const perm of [[denyHigh, grantLow], [grantLow, denyHigh]]) {
       const ans = await portWith(sourceOf({ rows: perm })).consentState({ sub: SUB, purpose: PURPOSE });
-      expect(ans).toEqual({ state: 'NO_GRANT', version: 'v-deny-z', asOf: NOW_ISO, rowCreatedAt: ISO });
+      expect(ans).toEqual({ state: 'NO_GRANT', version: 'v-deny-z', asOf: NOW_ISO, withdrawnAt: ISO });
     }
     const grantHigh = row('tie-z', ISO, true, 'v-grant-z');
     const denyLow = row('tie-a', ISO, false, 'v-deny-a');
     for (const perm of [[grantHigh, denyLow], [denyLow, grantHigh]]) {
       const ans = await portWith(sourceOf({ rows: perm })).consentState({ sub: SUB, purpose: PURPOSE });
-      expect(ans).toEqual({ state: 'GRANTED', version: 'v-grant-z', asOf: NOW_ISO, rowCreatedAt: ISO });
+      expect(ans).toEqual({ state: 'GRANTED', version: 'v-grant-z', asOf: NOW_ISO, withdrawnAt: null });
     }
     // newer createdAt with smaller id beats older createdAt with larger id
     const olderBig = row('zz-top', '2026-12-29T00:00:00.000Z', true, 'old');
@@ -200,7 +200,7 @@ describe('Q-693 consentState: pure owner-side tri-state read port', () => {
     for (const v of ['', 'v'.repeat(64)]) {
       const s = sourceOf({ rows: [{ id: 'r1', createdAt: 0, granted: true, version: v }, { id: 'r0', createdAt: new Date(-1000), granted: false }] });
       const ans = await portWith(s).consentState({ sub: SUB, purpose: PURPOSE });
-      expect(ans).toEqual({ state: 'GRANTED', version: v, asOf: NOW_ISO, rowCreatedAt: '1970-01-01T00:00:00.000Z' });
+      expect(ans).toEqual({ state: 'GRANTED', version: v, asOf: NOW_ISO, withdrawnAt: null });
       expect(parseConsentTriStateAnswer(ans)).toEqual(ans);
     }
   });
@@ -337,15 +337,15 @@ describe('Q-693 consentState: pure owner-side tri-state read port', () => {
 });
 
 describe('Q-693 parseConsentTriStateAnswer: strict 3-key/4-key parser and read-once safety', () => {
-  it('accepts NO_ROW (version null), valid NO_GRANT (4-key rowCreatedAt) and GRANTED and returns a fresh normalized 4-key object', () => {
+  it('accepts NO_ROW (version null), valid NO_GRANT (4-key withdrawnAt) and GRANTED and returns a fresh normalized 4-key object', () => {
     for (const state of CONSENT_TRI_STATE_VALUES) {
       const src = state === 'NO_GRANT'
-        ? { state, version: 'v1', asOf: ISO, rowCreatedAt: ISO }
+        ? { state, version: 'v1', asOf: ISO, withdrawnAt: ISO }
         : { state, version: state === 'NO_ROW' ? null : 'v1', asOf: ISO };
       const out = parseConsentTriStateAnswer(src);
-      expect(out).toEqual({ state, version: src.version, asOf: ISO, rowCreatedAt: state === 'NO_GRANT' ? ISO : null });
+      expect(out).toEqual({ state, version: src.version, asOf: ISO, withdrawnAt: state === 'NO_GRANT' ? ISO : null });
       expect(out).not.toBe(src);
-      expect(Object.keys(out).sort()).toEqual(['asOf', 'rowCreatedAt', 'state', 'version']);
+      expect(Object.keys(out).sort()).toEqual(['asOf', 'withdrawnAt', 'state', 'version']);
     }
   });
 
@@ -404,7 +404,7 @@ describe('Q-693 parseConsentTriStateAnswer: strict 3-key/4-key parser and read-o
     expect(rr.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
   });
 
-  it('reads state, version, asOf and rowCreatedAt EXACTLY ONCE: flip-flopping getters/Proxy cannot bypass invariants', () => {
+  it('reads state, version, asOf and withdrawnAt EXACTLY ONCE: flip-flopping getters/Proxy cannot bypass invariants', () => {
     const reads: Record<string, number> = { state: 0, version: 0, asOf: 0 };
     const flipper = {
       get state() { reads.state += 1; return reads.state === 1 ? 'GRANTED' : 'NO_ROW'; },
@@ -413,7 +413,7 @@ describe('Q-693 parseConsentTriStateAnswer: strict 3-key/4-key parser and read-o
     };
     const out = parseConsentTriStateAnswer(flipper);
     expect(reads).toEqual({ state: 1, version: 1, asOf: 1 });
-    expect(out).toEqual({ state: 'GRANTED', version: 'v1', asOf: ISO, rowCreatedAt: null });
+    expect(out).toEqual({ state: 'GRANTED', version: 'v1', asOf: ISO, withdrawnAt: null });
     // a NO_ROW answer whose version getter would flip from null to 'v1' cannot produce NO_ROW + non-null version
     let vReads = 0;
     const flipVersion = {
@@ -423,15 +423,15 @@ describe('Q-693 parseConsentTriStateAnswer: strict 3-key/4-key parser and read-o
     };
     const out2 = parseConsentTriStateAnswer(flipVersion);
     expect(vReads).toBe(1);
-    expect(out2).toEqual({ state: 'NO_ROW', version: null, asOf: ISO, rowCreatedAt: null });
+    expect(out2).toEqual({ state: 'NO_ROW', version: null, asOf: ISO, withdrawnAt: null });
 
-    // NO_GRANT parser fixture needs non-null rowCreatedAt under strict cutoff rule; Proxy proves all 4 fields read once
+    // NO_GRANT parser fixture needs non-null withdrawnAt under strict cutoff rule; Proxy proves all 4 fields read once
     const proxyReads: Record<string, number> = {};
-    const px = new Proxy({ state: 'NO_GRANT', version: null, asOf: ISO, rowCreatedAt: ISO }, {
+    const px = new Proxy({ state: 'NO_GRANT', version: null, asOf: ISO, withdrawnAt: ISO }, {
       get(t, k) { if (typeof k === 'string') proxyReads[k] = (proxyReads[k] ?? 0) + 1; return (t as Row)[k as string]; },
     });
-    expect(parseConsentTriStateAnswer(px)).toEqual({ state: 'NO_GRANT', version: null, asOf: ISO, rowCreatedAt: ISO });
-    expect(proxyReads).toEqual({ state: 1, version: 1, asOf: 1, rowCreatedAt: 1 });
+    expect(parseConsentTriStateAnswer(px)).toEqual({ state: 'NO_GRANT', version: null, asOf: ISO, withdrawnAt: ISO });
+    expect(proxyReads).toEqual({ state: 1, version: 1, asOf: 1, withdrawnAt: 1 });
   });
 });
 
@@ -456,8 +456,8 @@ describe('Q-693 consentState: PatientService owner integration and SharedPortHan
   it('LOCAL PortClients dispatch needs no idempotency key, makes zero remote/outbox calls, and answers exact 4 keys', async () => {
     const h = harness([PROFILE], makeConsentRows([['r1', '2026-12-28T10:00:00.000Z', true, 'txt-v2']]));
     const ans = await h.call({ sub: SUB, purpose: PURPOSE });
-    expect(ans).toMatchObject({ state: 'GRANTED', version: 'txt-v2', rowCreatedAt: '2026-12-28T10:00:00.000Z' });
-    expect(Object.keys(ans).sort()).toEqual(['asOf', 'rowCreatedAt', 'state', 'version']);
+    expect(ans).toMatchObject({ state: 'GRANTED', version: 'txt-v2', withdrawnAt: null });
+    expect(Object.keys(ans).sort()).toEqual(['asOf', 'withdrawnAt', 'state', 'version']);
     expect(parseConsentTriStateAnswer(ans)).toEqual(ans);
     expect(JSON.stringify(ans)).not.toContain(CANARY);
     for (const k of ['sub', 'purpose', 'id', 'createdAt', 'ipHash', 'evidence', 'source', 'channel', 'known', 'granted']) expect(ans).not.toHaveProperty(k);
@@ -670,7 +670,7 @@ describe('Q-693 Option A parity: NO_ROW = zero rows for (sub, purpose), never ga
     const listRows = jest.fn(async () => [] as ConsentRowInput[]);
     const port = createConsentTriStateReadPort({ listRows }, { now: () => new Date(NOW.getTime()) });
     const ans = await port.consentState({ sub: SUB, purpose: PURPOSE });
-    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, rowCreatedAt: null });
+    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null });
     expect(parseConsentTriStateAnswer(ans)).toEqual(ans);
     expect(listRows).toHaveBeenCalledTimes(1);
     expect(listRows).toHaveBeenCalledWith(SUB, PURPOSE);
@@ -681,7 +681,7 @@ describe('Q-693 Option A parity: NO_ROW = zero rows for (sub, purpose), never ga
     const listRows = jest.fn(async () => [] as ConsentRowInput[]);
     const port = createConsentTriStateReadPort({ subjectExists, listRows } as never, { now: () => new Date(NOW.getTime()) });
     const ans = await port.consentState({ sub: SUB, purpose: PURPOSE });
-    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, rowCreatedAt: null });
+    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null });
     expect(subjectExists).not.toHaveBeenCalled();
     expect(listRows).toHaveBeenCalledTimes(1);
 
@@ -699,9 +699,9 @@ describe('Q-693 Option A parity: NO_ROW = zero rows for (sub, purpose), never ga
     const olderGrantNewerDeny = [row('o1', '2026-12-28T10:00:00.000Z', true, 'old-grant'), row('o2', '2026-12-29T10:00:00.000Z', false, 'new-deny')];
     const olderDenyNewerGrant = [row('o1', '2026-12-28T10:00:00.000Z', false, 'old-deny'), row('o2', '2026-12-29T10:00:00.000Z', true, 'new-grant')];
     const p1 = createConsentTriStateReadPort({ subjectExists, listRows: async () => olderGrantNewerDeny } as never, { now: () => new Date(NOW.getTime()) });
-    expect(await p1.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'NO_GRANT', version: 'new-deny', asOf: NOW_ISO, rowCreatedAt: '2026-12-29T10:00:00.000Z' });
+    expect(await p1.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'NO_GRANT', version: 'new-deny', asOf: NOW_ISO, withdrawnAt: '2026-12-29T10:00:00.000Z' });
     const p2 = createConsentTriStateReadPort({ subjectExists, listRows: async () => olderDenyNewerGrant } as never, { now: () => new Date(NOW.getTime()) });
-    expect(await p2.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'GRANTED', version: 'new-grant', asOf: NOW_ISO, rowCreatedAt: '2026-12-29T10:00:00.000Z' });
+    expect(await p2.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'GRANTED', version: 'new-grant', asOf: NOW_ISO, withdrawnAt: null });
     expect(subjectExists).not.toHaveBeenCalled();
 
     // Owner PatientService over mock Prisma with NO PatientProfile at all
@@ -720,12 +720,12 @@ describe('Q-693 Option A parity: NO_ROW = zero rows for (sub, purpose), never ga
     const denyHigh = row('tie-z', ISO, false, 'v-deny-z'), grantLow = row('tie-a', ISO, true, 'v-grant-a');
     for (const rows of [[denyHigh, grantLow], [grantLow, denyHigh]]) {
       const p = createConsentTriStateReadPort({ subjectExists, listRows: async () => rows } as never, { now: () => new Date(NOW.getTime()) });
-      expect(await p.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'NO_GRANT', version: 'v-deny-z', asOf: NOW_ISO, rowCreatedAt: ISO });
+      expect(await p.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'NO_GRANT', version: 'v-deny-z', asOf: NOW_ISO, withdrawnAt: ISO });
     }
     const grantHigh = row('tie-z', ISO, true, 'v-grant-z'), denyLow = row('tie-a', ISO, false, 'v-deny-a');
     for (const rows of [[grantHigh, denyLow], [denyLow, grantHigh]]) {
       const p = createConsentTriStateReadPort({ subjectExists, listRows: async () => rows } as never, { now: () => new Date(NOW.getTime()) });
-      expect(await p.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'GRANTED', version: 'v-grant-z', asOf: NOW_ISO, rowCreatedAt: ISO });
+      expect(await p.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'GRANTED', version: 'v-grant-z', asOf: NOW_ISO, withdrawnAt: null });
     }
     expect(subjectExists).not.toHaveBeenCalled();
 
@@ -781,28 +781,28 @@ describe('Q-693 Option A parity: NO_ROW = zero rows for (sub, purpose), never ga
   });
 });
 
-describe('Q-693 rowCreatedAt withdrawal cutoff parity (IR option 1, 0.100.0)', () => {
+describe('Q-693 withdrawnAt withdrawal cutoff parity (IR option 1, 0.100.0)', () => {
   const WD_ISO = '2026-12-29T08:09:10.123Z';
 
-  it('(a) NO_GRANT rowCreatedAt equals selected withdrawal row createdAt ISO (id tie-break picks right row timestamp), never asOf clock', async () => {
-    // equal createdAt tie between grant id tie-a and withdraw id tie-z: tie-z wins -> withdrawal rowCreatedAt, distinct from injected now clock
+  it('(a) NO_GRANT withdrawnAt equals selected withdrawal row createdAt ISO (id tie-break picks right row timestamp), never asOf clock', async () => {
+    // equal createdAt tie between grant id tie-a and withdraw id tie-z: tie-z wins -> withdrawal withdrawnAt, distinct from injected now clock
     const tieTime = '2026-12-29T08:09:10.123Z';
     const grantLow = row('tie-a', tieTime, true, 'g-a'), denyHigh = row('tie-z', tieTime, false, 'w-z');
     for (const rows of [[grantLow, denyHigh], [denyHigh, grantLow]]) {
       const port = createConsentTriStateReadPort({ listRows: async () => rows }, { now: () => new Date(NOW.getTime()) });
       const ans = await port.consentState({ sub: SUB, purpose: PURPOSE });
-      expect(ans).toEqual({ state: 'NO_GRANT', version: 'w-z', asOf: NOW_ISO, rowCreatedAt: tieTime });
-      expect(ans.rowCreatedAt).not.toBe(ans.asOf);
+      expect(ans).toEqual({ state: 'NO_GRANT', version: 'w-z', asOf: NOW_ISO, withdrawnAt: tieTime });
+      expect(ans.withdrawnAt).not.toBe(ans.asOf);
       expect(parseConsentTriStateAnswer(ans)).toEqual(ans);
     }
-    // string and number createdAt inputs both normalize to canonical ISO UTC in rowCreatedAt (GRANTED and NO_GRANT)
+    // string and number createdAt inputs both normalize to canonical ISO UTC in withdrawnAt (GRANTED and NO_GRANT)
     const pStr = createConsentTriStateReadPort({ listRows: async () => [row('s1', WD_ISO, false, 'w-str')].map((r) => ({ ...r, createdAt: WD_ISO })) }, { now: () => new Date(NOW.getTime()) });
-    expect(await pStr.consentState({ sub: SUB, purpose: PURPOSE })).toMatchObject({ state: 'NO_GRANT', rowCreatedAt: WD_ISO });
+    expect(await pStr.consentState({ sub: SUB, purpose: PURPOSE })).toMatchObject({ state: 'NO_GRANT', withdrawnAt: WD_ISO });
     const epoch = Date.parse(WD_ISO);
     const pNum = createConsentTriStateReadPort({ listRows: async () => [{ id: 'n1', createdAt: epoch, granted: false, version: 'w-num' }] }, { now: () => new Date(NOW.getTime()) });
-    expect(await pNum.consentState({ sub: SUB, purpose: PURPOSE })).toMatchObject({ state: 'NO_GRANT', rowCreatedAt: WD_ISO });
+    expect(await pNum.consentState({ sub: SUB, purpose: PURPOSE })).toMatchObject({ state: 'NO_GRANT', withdrawnAt: WD_ISO });
     const pGrant = createConsentTriStateReadPort({ listRows: async () => [{ id: 'g1', createdAt: epoch, granted: true, version: 'g' }] }, { now: () => new Date(NOW.getTime()) });
-    expect(await pGrant.consentState({ sub: SUB, purpose: PURPOSE })).toMatchObject({ state: 'GRANTED', rowCreatedAt: WD_ISO });
+    expect(await pGrant.consentState({ sub: SUB, purpose: PURPOSE })).toMatchObject({ state: 'GRANTED', withdrawnAt: null });
   });
 
   it('(g) owner PatientService.consentStateRead returns DB withdrawal createdAt ISO for NO_GRANT via ConsentRecord select without reading PatientProfile', async () => {
@@ -815,18 +815,18 @@ describe('Q-693 rowCreatedAt withdrawal cutoff parity (IR option 1, 0.100.0)', (
     const parsed = parseConsentTriStateAnswer(direct);
     expect(parsed.state).toBe('NO_GRANT');
     expect(parsed.version).toBe('w-db');
-    expect(parsed.rowCreatedAt).toBe('2026-12-29T10:20:30.456Z');
-    expect(parsed.rowCreatedAt).not.toBe(parsed.asOf);
-    expect(Object.keys(parsed).sort()).toEqual(['asOf', 'rowCreatedAt', 'state', 'version']);
+    expect(parsed.withdrawnAt).toBe('2026-12-29T10:20:30.456Z');
+    expect(parsed.withdrawnAt).not.toBe(parsed.asOf);
+    expect(Object.keys(parsed).sort()).toEqual(['asOf', 'state', 'version', 'withdrawnAt']);
     expect(h.db.profileFind).not.toHaveBeenCalled();
     expect(h.db.cmFindMany).toHaveBeenCalled();
     for (const arg of h.db.findManyArgs) expect(Object.keys(arg.select).sort()).toEqual(['createdAt', 'granted', 'id', 'version']);
 
-    // GRANTED rowCreatedAt and NO_ROW null over owner too (profileFind still never called)
+    // GRANTED withdrawnAt and NO_ROW null over owner too (profileFind still never called)
     const hGrant = harness([], makeConsentRows([['g-only', WD_ISO, true, 'g-1']]));
-    expect(parseConsentTriStateAnswer(await hGrant.patients.consentStateRead({ sub: SUB, purpose: PURPOSE }))).toMatchObject({ state: 'GRANTED', rowCreatedAt: WD_ISO });
+    expect(parseConsentTriStateAnswer(await hGrant.patients.consentStateRead({ sub: SUB, purpose: PURPOSE }))).toMatchObject({ state: 'GRANTED', withdrawnAt: null });
     const hEmpty = harness([], []);
-    expect(parseConsentTriStateAnswer(await hEmpty.patients.consentStateRead({ sub: SUB, purpose: PURPOSE }))).toMatchObject({ state: 'NO_ROW', rowCreatedAt: null });
+    expect(parseConsentTriStateAnswer(await hEmpty.patients.consentStateRead({ sub: SUB, purpose: PURPOSE }))).toMatchObject({ state: 'NO_ROW', withdrawnAt: null });
     expect(hGrant.db.profileFind).not.toHaveBeenCalled();
     expect(hEmpty.db.profileFind).not.toHaveBeenCalled();
   });
@@ -836,71 +836,69 @@ describe('Q-693 rowCreatedAt withdrawal cutoff parity (IR option 1, 0.100.0)', (
     const listRows = jest.fn(async () => [row('orphan-w', WD_ISO, false, 'orphan-w-v')] as ConsentRowInput[]);
     const port = createConsentTriStateReadPort({ subjectExists, listRows } as never, { now: () => new Date(NOW.getTime()) });
     const ans = await port.consentState({ sub: SUB, purpose: PURPOSE });
-    expect(ans).toEqual({ state: 'NO_GRANT', version: 'orphan-w-v', asOf: NOW_ISO, rowCreatedAt: WD_ISO });
-    expect(ans.rowCreatedAt).not.toBe(ans.asOf);
+    expect(ans).toEqual({ state: 'NO_GRANT', version: 'orphan-w-v', asOf: NOW_ISO, withdrawnAt: WD_ISO });
+    expect(ans.withdrawnAt).not.toBe(ans.asOf);
     expect(subjectExists).not.toHaveBeenCalled();
     expect(listRows).toHaveBeenCalledTimes(1);
   });
 
-  it('(c) parser rejects NO_GRANT with missing/3-key rowCreatedAt, null, non-canonical ISO and non-string -> 502 ANSWER_MALFORMED', () => {
-    const badRowCreatedAt: unknown[] = [null, '2026-12-29T10:20:30+00:00', '2026-12-29T10:20:30+02:00', '2026-12-29T10:20:30Z', '2026-12-29', '12/29/2026', '2026-02-30T00:00:00.000Z', 'garbage', '', 0, 12345, new Date(WD_ISO), {}, true];
+  it('(c) parser rejects NO_GRANT with missing/3-key withdrawnAt, null, non-canonical ISO and non-string -> 502 ANSWER_MALFORMED', () => {
+    const badWithdrawnAt: unknown[] = [null, '2026-12-29T10:20:30+00:00', '2026-12-29T10:20:30+02:00', '2026-12-29T10:20:30Z', '2026-12-29', '12/29/2026', '2026-02-30T00:00:00.000Z', 'garbage', '', 0, 12345, new Date(WD_ISO), {}, true];
     const threeKey = refusalSync(() => parseConsentTriStateAnswer({ state: 'NO_GRANT', version: 'w', asOf: NOW_ISO }));
     expect(threeKey.e).toBeInstanceOf(ConsentPortError);
     expect(threeKey.status).toBe(502);
     expect(threeKey.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
 
-    for (const rc of badRowCreatedAt) {
-      const r = refusalSync(() => parseConsentTriStateAnswer({ state: 'NO_GRANT', version: 'w', asOf: NOW_ISO, rowCreatedAt: rc }));
+    for (const rc of badWithdrawnAt) {
+      const r = refusalSync(() => parseConsentTriStateAnswer({ state: 'NO_GRANT', version: 'w', asOf: NOW_ISO, withdrawnAt: rc }));
       expect(r.e).toBeInstanceOf(ConsentPortError);
       expect(r.status).toBe(502);
       expect(r.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
     }
-    // extra key even with a valid rowCreatedAt is rejected
-    const extra = refusalSync(() => parseConsentTriStateAnswer({ state: 'NO_GRANT', version: 'w', asOf: NOW_ISO, rowCreatedAt: WD_ISO, extra: 1 }));
+    // extra key even with a valid withdrawnAt is rejected
+    const extra = refusalSync(() => parseConsentTriStateAnswer({ state: 'NO_GRANT', version: 'w', asOf: NOW_ISO, withdrawnAt: WD_ISO, extra: 1 }));
     expect(extra.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
   });
 
-  it('(d) parser NO_ROW: rejects non-null rowCreatedAt, accepts 4-key null and 3-key NO_ROW normalizing rowCreatedAt to null', () => {
+  it('(d) parser NO_ROW: rejects non-null withdrawnAt, accepts 4-key null and 3-key NO_ROW normalizing withdrawnAt to null', () => {
     for (const badRc of [WD_ISO, '', 123]) {
-      const r = refusalSync(() => parseConsentTriStateAnswer({ state: 'NO_ROW', version: null, asOf: NOW_ISO, rowCreatedAt: badRc }));
+      const r = refusalSync(() => parseConsentTriStateAnswer({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: badRc }));
       expect(r.status).toBe(502);
       expect(r.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
     }
-    const four = parseConsentTriStateAnswer({ state: 'NO_ROW', version: null, asOf: NOW_ISO, rowCreatedAt: null });
-    expect(four).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, rowCreatedAt: null });
+    const four = parseConsentTriStateAnswer({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null });
+    expect(four).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null });
     const three = parseConsentTriStateAnswer({ state: 'NO_ROW', version: null, asOf: NOW_ISO });
-    expect(three).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, rowCreatedAt: null });
-    expect(Object.keys(three).sort()).toEqual(['asOf', 'rowCreatedAt', 'state', 'version']);
+    expect(three).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null });
+    expect(Object.keys(three).sort()).toEqual(['asOf', 'withdrawnAt', 'state', 'version']);
   });
 
-  it('(e) parser GRANTED: accepts 4-key valid rowCreatedAt, 4-key null and 3-key (normalizes null); rejects invalid 4-key rowCreatedAt', () => {
-    expect(parseConsentTriStateAnswer({ state: 'GRANTED', version: 'g', asOf: NOW_ISO, rowCreatedAt: WD_ISO }))
-      .toEqual({ state: 'GRANTED', version: 'g', asOf: NOW_ISO, rowCreatedAt: WD_ISO });
-    expect(parseConsentTriStateAnswer({ state: 'GRANTED', version: 'g', asOf: NOW_ISO, rowCreatedAt: null }))
-      .toEqual({ state: 'GRANTED', version: 'g', asOf: NOW_ISO, rowCreatedAt: null });
+  it('(e) parser GRANTED: accepts ONLY 4-key withdrawnAt null and 3-key (normalizes null); rejects non-null withdrawnAt', () => {
+    expect(parseConsentTriStateAnswer({ state: 'GRANTED', version: 'g', asOf: NOW_ISO, withdrawnAt: null }))
+      .toEqual({ state: 'GRANTED', version: 'g', asOf: NOW_ISO, withdrawnAt: null });
     expect(parseConsentTriStateAnswer({ state: 'GRANTED', version: 'g', asOf: NOW_ISO }))
-      .toEqual({ state: 'GRANTED', version: 'g', asOf: NOW_ISO, rowCreatedAt: null });
-    for (const badRc of ['2026-12-29T10:20:30+01:00', 'not-iso', 42]) {
-      const r = refusalSync(() => parseConsentTriStateAnswer({ state: 'GRANTED', version: 'g', asOf: NOW_ISO, rowCreatedAt: badRc }));
+      .toEqual({ state: 'GRANTED', version: 'g', asOf: NOW_ISO, withdrawnAt: null });
+    for (const badRc of [WD_ISO, '2026-12-29T10:20:30+01:00', 'not-iso', 42]) {
+      const r = refusalSync(() => parseConsentTriStateAnswer({ state: 'GRANTED', version: 'g', asOf: NOW_ISO, withdrawnAt: badRc }));
       expect(r.status).toBe(502);
       expect(r.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
     }
   });
 
-  it('(f) rowCreatedAt getter read-once safety, throwing getter and Proxy ownKeys trap give typed 502 ANSWER_MALFORMED', () => {
+  it('(f) withdrawnAt getter read-once safety, throwing getter and Proxy ownKeys trap give typed 502 ANSWER_MALFORMED', () => {
     let reads = 0;
     const flipToNull = {
       state: 'NO_GRANT', version: 'w', asOf: NOW_ISO,
-      get rowCreatedAt() { reads += 1; return reads === 1 ? WD_ISO : null; },
+      get withdrawnAt() { reads += 1; return reads === 1 ? WD_ISO : null; },
     };
     const out = parseConsentTriStateAnswer(flipToNull);
     expect(reads).toBe(1);
-    expect(out.rowCreatedAt).toBe(WD_ISO);
+    expect(out.withdrawnAt).toBe(WD_ISO);
 
     let badReads = 0;
     const invalidFirst = {
       state: 'NO_GRANT', version: 'w', asOf: NOW_ISO,
-      get rowCreatedAt() { badReads += 1; return badReads === 1 ? 'not-iso' : WD_ISO; },
+      get withdrawnAt() { badReads += 1; return badReads === 1 ? 'not-iso' : WD_ISO; },
     };
     const rBadFirst = refusalSync(() => parseConsentTriStateAnswer(invalidFirst));
     expect(badReads).toBe(1);
@@ -908,17 +906,74 @@ describe('Q-693 rowCreatedAt withdrawal cutoff parity (IR option 1, 0.100.0)', (
     expect(rBadFirst.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
 
     const canaryThrow = () => { throw new Error(CANARY); };
-    const thrower = { state: 'NO_ROW', version: null, asOf: NOW_ISO, get rowCreatedAt(): unknown { return canaryThrow(); } };
+    const thrower = { state: 'NO_ROW', version: null, asOf: NOW_ISO, get withdrawnAt(): unknown { return canaryThrow(); } };
     const rThrow = refusalSync(() => parseConsentTriStateAnswer(thrower));
     expect(rThrow.e).toBeInstanceOf(ConsentPortError);
     expect(rThrow.status).toBe(502);
     expect(rThrow.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
     expect(rThrow.msg).not.toContain(CANARY);
 
-    const ownKeysTrap = new Proxy({ state: 'NO_ROW', version: null, asOf: NOW_ISO, rowCreatedAt: null }, { ownKeys: canaryThrow });
+    const ownKeysTrap = new Proxy({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null }, { ownKeys: canaryThrow });
     const rOwn = refusalSync(() => parseConsentTriStateAnswer(ownKeysTrap));
     expect(rOwn.e).toBeInstanceOf(ConsentPortError);
     expect(rOwn.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
     expect(rOwn.msg).not.toContain(CANARY);
+  });
+});
+
+describe('Q-693 withdrawnAt cutoff scope: only NO_GRANT carries withdrawal timestamp', () => {
+  it('parser GRANTED rejects ANY non-null withdrawnAt (even a valid ISO timestamp or a getter returning one)', () => {
+    const validIso = parseConsentTriStateAnswer({ state: 'NO_GRANT', version: null, asOf: NOW_ISO, withdrawnAt: WD_ISO }); // control valid ISO string constant
+    expect(validIso.withdrawnAt).toBe(WD_ISO);
+    for (const g of [
+      { state: 'GRANTED', version: 'v1', asOf: NOW_ISO, withdrawnAt: WD_ISO },
+      { state: 'GRANTED', version: 'v1', asOf: NOW_ISO, withdrawnAt: '' },
+      { state: 'GRANTED', version: null, asOf: NOW_ISO, withdrawnAt: '2026-01-01T00:00:00.000Z' },
+    ]) {
+      const r = refusalSync(() => parseConsentTriStateAnswer(g));
+      expect(r.e).toBeInstanceOf(ConsentPortError);
+      expect(r.status).toBe(502);
+      expect(r.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
+    }
+    let reads = 0;
+    const getterGranted = {
+      state: 'GRANTED', version: 'v1', asOf: NOW_ISO,
+      get withdrawnAt() { reads += 1; return WD_ISO; },
+    };
+    const rg = refusalSync(() => parseConsentTriStateAnswer(getterGranted));
+    expect(reads).toBe(1);
+    expect(rg.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
+    expect(rg.status).toBe(502);
+  });
+
+  it('owner and port NEVER attach withdrawnAt on failures or errors, and failures never return NO_ROW', async () => {
+    const portBadIn = createConsentTriStateReadPort({ listRows: jest.fn(async () => []) }, { now: () => new Date(NOW.getTime()) });
+    const rIn = await refusal(() => portBadIn.consentState({ sub: '', purpose: PURPOSE }));
+    expect(rIn.status).toBe(400);
+    expect((rIn.e as Row).withdrawnAt).toBeUndefined();
+
+    const portBadRow = createConsentTriStateReadPort({ listRows: async () => [{ id: '', createdAt: 'bad', granted: true }] });
+    const rRow = await refusal(() => portBadRow.consentState({ sub: SUB, purpose: PURPOSE }));
+    expect(rRow.status).toBe(502);
+    expect((rRow.e as Row).withdrawnAt).toBeUndefined();
+
+    const portFail = createConsentTriStateReadPort({ listRows: async () => { throw new Error(CANARY); } });
+    const rSrc = await refusal(() => portFail.consentState({ sub: SUB, purpose: PURPOSE }));
+    expect(rSrc.status).toBe(503);
+    expect(rSrc.code).toBe(CONSENT_ERROR_CODES.SOURCE_UNAVAILABLE);
+    expect((rSrc.e as Row).withdrawnAt).toBeUndefined();
+
+    const rAns = await refusal(() => parseConsentTriStateAnswer({ state: 'NO_GRANT', version: null, asOf: NOW_ISO, withdrawnAt: null }));
+    expect(rAns.status).toBe(502);
+    expect(rAns.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
+    expect((rAns.e as Row).withdrawnAt).toBeUndefined();
+
+    const h = harness([], []);
+    h.db.cmFindMany.mockRejectedValueOnce(new Error(CANARY));
+    const rOwner = await refusal(() => h.call({ sub: SUB, purpose: PURPOSE }));
+    expect(rOwner.status).toBe(503);
+    expect(rOwner.code).toBe(CONSENT_ERROR_CODES.SOURCE_UNAVAILABLE);
+    expect((rOwner.e as Row).withdrawnAt).toBeUndefined();
+    expect(h.db.profileFind).not.toHaveBeenCalled();
   });
 });
