@@ -500,7 +500,9 @@ describe('Q-693 consentState: PatientService owner integration and SharedPortHan
     expect(h.db.profileFind).not.toHaveBeenCalled();
     expect(h.db.cmFindMany).toHaveBeenCalledTimes(1);
     const direct = await h.patients.consentStateRead({ sub: SUB, purpose: PURPOSE });
-    expect(parseConsentTriStateAnswer(direct)).toEqual(ans);
+    // owner calls use wall clock, so two sequential calls may cross a millisecond: compare state/version strictly and parse asOf via contract parser
+    expect(parseConsentTriStateAnswer(direct)).toMatchObject({ state: ans.state, version: ans.version });
+    expect(Number.isFinite(Date.parse(direct.asOf))).toBe(true);
     expect(h.db.profileFind).not.toHaveBeenCalled();
   });
 
