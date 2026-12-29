@@ -425,11 +425,11 @@ export class PatientService implements OnModuleInit {
   }
 
   /**
-   * Q-693 `patient-identity.consentState` owner read (`0.100.0` adds `rowCreatedAt` for IR option 1 cutoff parity). Same closed `{ sub, purpose }` input rule, narrow `select`
+   * Q-693 `patient-identity.consentState` owner read (`0.100.0` adds `withdrawnAt` for IR option 1 cutoff parity). Same closed `{ sub, purpose }` input rule, narrow `select`
    * (already includes `createdAt`) and error mapping family as `effectiveConsentRead` (unchanged, still checks `PatientProfile`), but `consentState` NEVER reads `PatientProfile`
-   * and calls `ConsentRecord.findMany` once: zero rows -> `NO_ROW` (`version: null`, `rowCreatedAt: null`); latest `(createdAt desc, id desc)` row decides `GRANTED` or `NO_GRANT`
-   * with `version: row.version ?? null` and `rowCreatedAt: row.createdAt` ISO — for `NO_GRANT` the withdrawal row `createdAt` cutoff (consumer drops `occurredAt <= rowCreatedAt`),
-   * NEVER `asOf` (the read clock). Failures/invalid input never return `NO_ROW`.
+   * and calls `ConsentRecord.findMany` once: zero rows -> `NO_ROW` (`version: null`, `withdrawnAt: null`); latest `(createdAt desc, id desc)` row decides `GRANTED` (`withdrawnAt: null`,
+   * no cutoff) or `NO_GRANT` (`version: row.version ?? null`, `withdrawnAt: row.createdAt` ISO — the withdrawal row `createdAt` cutoff, consumer drops only `occurredAt <= withdrawnAt`
+   * and keeps later touches, NEVER `asOf` read clock). Failures/invalid input never return `NO_ROW` or a cutoff.
    */
   async consentStateRead(input: unknown): Promise<ConsentTriStateAnswer> {
     const bad = () => new ConsentPortError(CONSENT_ERROR_CODES.INPUT_INVALID);

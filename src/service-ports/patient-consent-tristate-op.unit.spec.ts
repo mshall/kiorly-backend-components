@@ -143,7 +143,7 @@ describe('Q-693 consentState: pure owner-side tri-state read port', () => {
     const s = sourceOf({ exists: true, rows: [] });
     const ans = await portWith(s).consentState({ sub: SUB, purpose: PURPOSE });
     expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null });
-    expect(Object.keys(ans).sort()).toEqual(['asOf', 'withdrawnAt', 'state', 'version']);
+    expect(Object.keys(ans).sort()).toEqual(['asOf', 'state', 'version', 'withdrawnAt']);
     expect(parseConsentTriStateAnswer(ans)).toEqual(ans);
     expect(s.listRows).toHaveBeenCalledWith(SUB, PURPOSE);
   });
@@ -345,7 +345,7 @@ describe('Q-693 parseConsentTriStateAnswer: strict 3-key/4-key parser and read-o
       const out = parseConsentTriStateAnswer(src);
       expect(out).toEqual({ state, version: src.version, asOf: ISO, withdrawnAt: state === 'NO_GRANT' ? ISO : null });
       expect(out).not.toBe(src);
-      expect(Object.keys(out).sort()).toEqual(['asOf', 'withdrawnAt', 'state', 'version']);
+      expect(Object.keys(out).sort()).toEqual(['asOf', 'state', 'version', 'withdrawnAt']);
     }
   });
 
@@ -457,7 +457,7 @@ describe('Q-693 consentState: PatientService owner integration and SharedPortHan
     const h = harness([PROFILE], makeConsentRows([['r1', '2026-12-28T10:00:00.000Z', true, 'txt-v2']]));
     const ans = await h.call({ sub: SUB, purpose: PURPOSE });
     expect(ans).toMatchObject({ state: 'GRANTED', version: 'txt-v2', withdrawnAt: null });
-    expect(Object.keys(ans).sort()).toEqual(['asOf', 'withdrawnAt', 'state', 'version']);
+    expect(Object.keys(ans).sort()).toEqual(['asOf', 'state', 'version', 'withdrawnAt']);
     expect(parseConsentTriStateAnswer(ans)).toEqual(ans);
     expect(JSON.stringify(ans)).not.toContain(CANARY);
     for (const k of ['sub', 'purpose', 'id', 'createdAt', 'ipHash', 'evidence', 'source', 'channel', 'known', 'granted']) expect(ans).not.toHaveProperty(k);
@@ -870,7 +870,7 @@ describe('Q-693 withdrawnAt withdrawal cutoff parity (IR option 1, 0.100.0)', ()
     expect(four).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null });
     const three = parseConsentTriStateAnswer({ state: 'NO_ROW', version: null, asOf: NOW_ISO });
     expect(three).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO, withdrawnAt: null });
-    expect(Object.keys(three).sort()).toEqual(['asOf', 'withdrawnAt', 'state', 'version']);
+    expect(Object.keys(three).sort()).toEqual(['asOf', 'state', 'version', 'withdrawnAt']);
   });
 
   it('(e) parser GRANTED: accepts ONLY 4-key withdrawnAt null and 3-key (normalizes null); rejects non-null withdrawnAt', () => {
@@ -922,6 +922,8 @@ describe('Q-693 withdrawnAt withdrawal cutoff parity (IR option 1, 0.100.0)', ()
 });
 
 describe('Q-693 withdrawnAt cutoff scope: only NO_GRANT carries withdrawal timestamp', () => {
+  const WD_ISO = '2026-12-29T08:09:10.123Z';
+
   it('parser GRANTED rejects ANY non-null withdrawnAt (even a valid ISO timestamp or a getter returning one)', () => {
     const validIso = parseConsentTriStateAnswer({ state: 'NO_GRANT', version: null, asOf: NOW_ISO, withdrawnAt: WD_ISO }); // control valid ISO string constant
     expect(validIso.withdrawnAt).toBe(WD_ISO);
