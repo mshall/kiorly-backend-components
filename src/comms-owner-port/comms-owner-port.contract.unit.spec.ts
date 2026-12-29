@@ -460,6 +460,20 @@ describe('W836 findings batch (F1 to F4, M1, M2)', () => {
     process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE = 'true';
     try { await expect(h.handler('setPreference')(enable, { port: 'comms-owner', op: 'setPreference', idempotencyKey: k('0004'), remote: true })).resolves.toMatchObject({ enabled: true }); } finally { delete process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE; }
   });
+  it('F3d: a remote liftSuppression sits behind the same owner opt-in (default off); LOCAL lift and remote addSuppression are unaffected', async () => {
+    const o = new Owner(); delete process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE;
+    const h = new CommsOwnerPortHandlers(new PortRegistry(), o.local);
+    const sup = await o.local.addSuppression({ market: 'EG', channel: 'WHATSAPP', reason: 'STOP', source: 'whatsapp-inbound', addressHash: 'A'.repeat(43), idempotencyKey: k('0010'), issuedAt: NOW() });
+    const lift = { id: sup.suppression.id, idempotencyKey: k('0011'), issuedAt: NOW() };
+    const ctx = { port: 'comms-owner', op: 'liftSuppression', idempotencyKey: k('0011'), remote: true } as const;
+    await expect(h.handler('liftSuppression')(lift, ctx)).rejects.toMatchObject({ status: 403, code: 'COMMS_OWNER_RATCHET' });
+    expect((await o.local.suppressionStatus({ id: sup.suppression.id }))?.suppression?.liftedAt).toBeNull(); // the row is still active: the refusal happened before any write
+    process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE = 'true';
+    try { await expect(h.handler('liftSuppression')(lift, ctx)).resolves.toMatchObject({ lifted: true }); } finally { delete process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE; }
+    // LOCAL (ctx.remote falsy) is not gated
+    const sup2 = await o.local.addSuppression({ market: 'EG', channel: 'SMS', reason: 'MANUAL', source: 'ops:u1', addressHash: 'B'.repeat(43), idempotencyKey: k('0012'), issuedAt: NOW() });
+    await expect(o.local.liftSuppression({ id: sup2.suppression.id, idempotencyKey: k('0013'), issuedAt: NOW() })).resolves.toMatchObject({ lifted: true });
+  });
   it('F3c: serving the port without a caller allow-list refuses to boot', () => {
     const local = { useFactory: () => ({ engagement: new Owner().engagement, store: new PrismaCommsOwnerStore(new Owner().prisma) }) };
     expect(() => CommsOwnerPortModule.register({ env: { SEPARATION_PORT_COMMS_OWNER_SERVE: 'true' }, local })).toThrow(/SEPARATION_PORT_ALLOWED_CALLERS/);

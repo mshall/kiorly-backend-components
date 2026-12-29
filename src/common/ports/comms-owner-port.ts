@@ -9,6 +9,7 @@
  *    `readPreferenceFailClosed` turns that failure into "not enabled, not known", so a send that needs the switch is not sent;
  *  - one-way consent ratchet: only `source: 'PATIENT'` may send `enabled: true`; `STOP_KEYWORD` and `SYSTEM` may only disable or change quiet hours (no read-before-write, so no race);
  *  - a state change needs an idempotency key, one per LOGICAL call (never a digest of the values: ON, OFF, ON must be three effects);
+ *  - a remote `liftSuppression` (like a remote `setPreference enabled: true`) is refused with `403 COMMS_OWNER_RATCHET` unless the owner opted in with `SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE=true` (default off); LOCAL is unaffected;
  *  - bounded: windows, template sets, page sizes, the `since` lower bound, the answer rows and the requeue prefix allow-list are closed; nothing else is accepted (the owner reads only the known fields);
  *  - suppression admin ops (W1 slice 2) are the one deliberate exception to subject scoping: `listSuppressions` / `suppressionStatus` / `addSuppression` / `liftSuppression` serve the
  *    super-admin suppression console and the inbound STOP path. Reads never return an address or a full hash (the last six hash characters only), the list is bounded (take <= 200),
