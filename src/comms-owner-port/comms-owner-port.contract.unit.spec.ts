@@ -9,7 +9,7 @@ import { PORT_DEFS } from '../common/ports/port-definitions';
 import {
   COMMS_LIMITS, COMMS_OWNER_OPS, COMMS_OWNER_PORT_NAME, COMMS_REQUEUE_PREFIXES, CommsOwnerPortError, assertCommsOwnerCall, commsOwnerKey, commsOwnerPortMode, countRecentFailClosed, readPreferenceFailClosed, type CommsOwnerPort,
 } from '../common/ports/comms-owner-port';
-import { LocalCommsOwnerPort, PrismaCommsOwnerStore, type CommsOwnerEngagement, type CommsOwnerPrisma, type MessageRow, type PreferenceRow, type SuppressionRow } from './local-comms-owner-port';
+import { LocalCommsOwnerPort, PrismaCommsOwnerStore, type CommsOwnerEngagement, type CommsOwnerPrisma, type DeviceTokenRow, type MessageRow, type PreferenceRow, type SuppressionRow } from './local-comms-owner-port';
 import { CommsOwnerPortHandlers } from './comms-owner-port-handlers';
 import { CommsOwnerPortModule, assertCommsOwnerPortConfig } from './comms-owner-port.module';
 import { RemoteCommsOwnerPort, commsOwnerHttpError } from './remote-comms-owner-port';
@@ -45,6 +45,7 @@ class Owner {
   messages: Row[] = []; prefs: Array<PreferenceRow & { sub: string }> = []; delivered: string[] = []; calls: Record<string, number> = {};
   templates: Array<{ key: string; version: number; status: string; subjectEn: string | null; subjectAr: string | null; textEn: string; textAr: string }> = [];
   suppressions: SuppressionRow[] = [];
+  devices: DeviceTokenRow[] = [];
   prisma: CommsOwnerPrisma = {
     commsTemplate: { findFirst: async ({ where, orderBy }) => { const rows = this.templates.filter((t) => t.key === where.key && t.status === where.status).sort((a, b) => (orderBy.version === 'desc' ? b.version - a.version : a.version - b.version)); return rows[0] ?? null; } },
     notificationPreference: { findMany: async ({ where }) => this.prefs.filter((p) => matches(p as never, where)) },
@@ -53,6 +54,11 @@ class Owner {
       findMany: async ({ where, take }) => this.messages.filter((m) => matches(m as never, where)).slice(0, take),
       findUnique: async ({ where }) => this.messages.find((m) => matches(m as never, where)) ?? null,
       updateMany: async ({ where, data }) => { const hit = this.messages.filter((m) => matches(m as never, where)); hit.forEach((m) => Object.assign(m, data)); return { count: hit.length }; },
+    },
+    deviceToken: {
+      findMany: async ({ where, orderBy, take }) => { let rows = this.devices.filter((d) => matches(d as never, where)); if (orderBy?.lastSeenAt === 'desc') rows = rows.sort((a, b) => b.lastSeenAt.getTime() - a.lastSeenAt.getTime()); return take ? rows.slice(0, take) : rows; },
+      findFirst: async ({ where }) => { const r = this.devices.find((d) => matches(d as never, where)); return r ? { id: r.id } : null; },
+      updateMany: async ({ where, data }) => { const hit = this.devices.filter((d) => matches(d as never, where)); hit.forEach((d) => Object.assign(d, data)); return { count: hit.length }; },
     },
     communicationSuppression: {
       findMany: async ({ where, take }) => this.suppressions.filter((r) => matches(r as never, where)).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, take),
@@ -302,6 +308,8 @@ describe('REMOTE fail closed', () => {
     listSuppressions: () => p.listSuppressions({}), suppressionStatus: () => p.suppressionStatus({ id: 'sup1' }),
     addSuppression: () => p.addSuppression({ market: 'EG', channel: 'SMS', reason: 'MANUAL', source: 'ops:u1', addressHash: 'A'.repeat(43), idempotencyKey: 'supp-key-0001', issuedAt: NOW() }),
     liftSuppression: () => p.liftSuppression({ id: 'sup1', idempotencyKey: 'lift-key-0001', issuedAt: NOW() }),
+    activeDevices: () => p.activeDevices({ sub: 's1' }), listDevices: () => p.listDevices({ sub: 's1' }), devicesByIds: () => p.devicesByIds({ ids: ['kx_dev_1'] }),
+    deviceById: () => p.deviceById({ id: 'kx_dev_1', sub: 's1' }), revokeDevice: () => p.revokeDevice({ id: 'kx_dev_1', idempotencyKey: 'devrev-key-0001', issuedAt: NOW() }),
   });
   it('the operations table of the port equals PORT_DEFS (every op exists once, mutating flags agree)', () => {
     const def = PORT_DEFS[COMMS_OWNER_PORT_NAME]; expect(def.callee).toBe('SHARED');
@@ -378,7 +386,7 @@ describe('caller allow-list and handler guards', () => {
 describe('contract rules', () => {
   it('every state-changing op demands a key of 8 to 120 safe characters; reads do not', () => {
     for (const [op, mutating] of Object.entries(COMMS_OWNER_OPS)) {
-      const base = ({ getPreferences: { sub: 's' }, listInApp: { sub: 's' }, countRecent: { sub: 's', windowsMs: [1], templateIds: ['t'], statuses: ['SENT'] }, marketingSentSince: { sub: 's', since: new Date().toISOString() }, messageStatus: { sub: 's', id: 'i' }, activeTemplate: { key: 'kiorly.otp' }, listSuppressions: {}, suppressionStatus: { id: 'i' }, addSuppression: { market: 'EG', channel: 'SMS', reason: 'MANUAL', source: 'ops:u1', addressHash: 'A'.repeat(43), issuedAt: NOW() }, liftSuppression: { id: 'i', issuedAt: NOW() }, setPreference: { sub: 's', channel: 'PUSH', enabled: false, source: 'PATIENT', issuedAt: NOW() }, markRead: { sub: 's', id: 'i', issuedAt: NOW() }, requeueFailed: { sub: 's', dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0], issuedAt: NOW() } } as Record<string, object>)[op]!;
+      const base = ({ getPreferences: { sub: 's' }, listInApp: { sub: 's' }, countRecent: { sub: 's', windowsMs: [1], templateIds: ['t'], statuses: ['SENT'] }, marketingSentSince: { sub: 's', since: new Date().toISOString() }, messageStatus: { sub: 's', id: 'i' }, activeTemplate: { key: 'kiorly.otp' }, listSuppressions: {}, suppressionStatus: { id: 'i' }, activeDevices: { sub: 's' }, listDevices: { sub: 's' }, devicesByIds: { ids: ['d'] }, deviceById: { id: 'd', sub: 's' }, revokeDevice: { id: 'd' }, addSuppression: { market: 'EG', channel: 'SMS', reason: 'MANUAL', source: 'ops:u1', addressHash: 'A'.repeat(43), issuedAt: NOW() }, liftSuppression: { id: 'i', issuedAt: NOW() }, setPreference: { sub: 's', channel: 'PUSH', enabled: false, source: 'PATIENT', issuedAt: NOW() }, markRead: { sub: 's', id: 'i', issuedAt: NOW() }, requeueFailed: { sub: 's', dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0], issuedAt: NOW() } } as Record<string, object>)[op]!;
       if (mutating) { expect(() => assertCommsOwnerCall(op as never, base)).toThrow(/idempotencyKey/); expect(() => assertCommsOwnerCall(op as never, { ...base, idempotencyKey: 'a b c d e f g h' })).toThrow(/idempotencyKey/); expect(() => assertCommsOwnerCall(op as never, { ...base, idempotencyKey: 'abcdefgh', issuedAt: NOW() })).not.toThrow(); }
       else expect(() => assertCommsOwnerCall(op as never, base)).not.toThrow();
     }
@@ -391,6 +399,7 @@ describe('contract rules', () => {
     expect(commsOwnerKey.requeueFailed('s1', 'LAB_RESULT_RELEASED:', 'n1')).not.toBe(commsOwnerKey.requeueFailed('s2', 'LAB_RESULT_RELEASED:', 'n1'));
     expect(commsOwnerKey.addSuppression(long, 'SMS', 'nonce-1').length).toBeLessThanOrEqual(120); expect(commsOwnerKey.addSuppression('EG', 'SMS', 'n1')).not.toBe(commsOwnerKey.addSuppression('EG', 'SMS', 'n2'));
     expect(commsOwnerKey.liftSuppression(long, 'nonce-1').length).toBeLessThanOrEqual(120); expect(commsOwnerKey.liftSuppression('s1', 'n1')).not.toBe(commsOwnerKey.liftSuppression('s1', 'n2'));
+    expect(commsOwnerKey.revokeDevice('nonce-1')).toBe('comms-devrev:nonce-1'); expect(commsOwnerKey.revokeDevice('n1')).not.toBe(commsOwnerKey.revokeDevice('n2'));
   });
   it('commsOwnerPortMode: unset and false are LOCAL, true is REMOTE, anything else is a boot error', () => {
     expect(commsOwnerPortMode({})).toBe('LOCAL'); expect(commsOwnerPortMode({ COMMS_OWNER_PORT_REMOTE: 'false' })).toBe('LOCAL'); expect(commsOwnerPortMode({ COMMS_OWNER_PORT_REMOTE: 'TRUE' })).toBe('REMOTE');
@@ -429,7 +438,7 @@ describe('W836 findings batch (F1 to F4, M1, M2)', () => {
   });
   it('F1 (mutant B of W789): the LOCAL port drops a row of another subject or without a subject even when the store returns one', async () => {
     const o = new Owner(); const mk = (id: string, sub?: string): MessageRow => ({ id, sub, status: 'SENT', channel: 'PUSH', templateId: 'TPL_X', createdAt: new Date(), sentAt: null });
-    const port = new LocalCommsOwnerPort(o.engagement, { preferences: async () => [], count: async () => 0, messages: async () => [mk('x', 's2'), mk('y'), mk('z', 's1')], requeueFailed: async () => [], templateSource: async () => null, listSuppressions: async () => [], suppressionStatus: async () => null, addSuppression: async () => { throw new Error('unused'); }, liftSuppression: async () => false });
+    const port = new LocalCommsOwnerPort(o.engagement, { preferences: async () => [], count: async () => 0, messages: async () => [mk('x', 's2'), mk('y'), mk('z', 's1')], requeueFailed: async () => [], templateSource: async () => null, listSuppressions: async () => [], suppressionStatus: async () => null, addSuppression: async () => { throw new Error('unused'); }, liftSuppression: async () => false, activeDevices: async () => [], devicesByIds: async () => [], deviceById: async () => null, revokeDevice: async () => false });
     expect((await port.messageStatus({ sub: 's1', id: 'z' })).items.map((i) => i.id)).toEqual(['z']);
   });
   it('F2: requeueFailed is subject scoped and capped per call; another subject keeps its FAILED rows', async () => {
@@ -498,5 +507,105 @@ describe('W836 findings batch (F1 to F4, M1, M2)', () => {
     const o = new Owner(); o.msg({ id: 'long', sub: 's1', params: { kind: 'K'.repeat(500), ref: 'R'.repeat(121), refType: 'T', other: 'x' } });
     const n = (await o.local.messageStatus({ sub: 's1', id: 'long' })).items[0]!.noticeParams!;
     expect(n.kind).toHaveLength(120); expect(n.ref).toHaveLength(120); expect(n.refType).toBe('T'); expect(Object.keys(n).sort()).toEqual(['kind', 'ref', 'refType']);
+  });
+});
+
+
+describe.each([['local', direct], ['remote', remote]] as const)('W1 DeviceToken registry gap ops (0.97.0): %s', (_n, make) => {
+  let r: Rig;
+  beforeEach(async () => { r = await make(); });
+  afterEach(async () => { await r.close(); });
+  const dev = (id: string, sub: string, token: string, hAgo: number, revokedAt: Date | null = null): DeviceTokenRow => ({ id, sub, platform: 'IOS', token, appVersion: '1.0', locale: 'en', createdAt: ago(3 * H), lastSeenAt: ago(hAgo), revokedAt });
+  it('activeDevices: active rows of that subject only, newest lastSeenAt first, token included, default take = COMMS_LIMITS.devices (<=10)', async () => {
+    const o = r.owner;
+    for (let i = 0; i < 12; i++) o.devices.push(dev(`kx_dev_${i}`, 's1', `tok-${i}`, (i + 1) * 1000));
+    o.devices.push(dev('kx_dev_rev', 's1', 'tok-rev', 1, ago(H)));
+    o.devices.push(dev('kx_dev_other', 's2', 'tok-other', 1));
+    const a = await r.port.activeDevices({ sub: 's1' });
+    expect(a.items).toHaveLength(COMMS_LIMITS.devices);
+    expect(a.items.map((d) => d.id)).toEqual(['kx_dev_0', 'kx_dev_1', 'kx_dev_2', 'kx_dev_3', 'kx_dev_4', 'kx_dev_5', 'kx_dev_6', 'kx_dev_7', 'kx_dev_8', 'kx_dev_9']);
+    expect(a.items[0]).toEqual({ id: 'kx_dev_0', platform: 'IOS', token: 'tok-0', appVersion: '1.0', locale: 'en', createdAt: expect.any(String), lastSeenAt: expect.any(String) });
+    expect(a.items.some((d) => d.id === 'kx_dev_rev' || d.id === 'kx_dev_other')).toBe(false);
+    expect((await r.port.activeDevices({ sub: 's1', take: 2 })).items.map((d) => d.id)).toEqual(['kx_dev_0', 'kx_dev_1']);
+    expect((await r.port.activeDevices({ sub: 's3' })).items).toEqual([]);
+    expect(COMMS_LIMITS.devices).toBeLessThanOrEqual(10);
+    await expect(r.port.activeDevices({ sub: 's1', take: COMMS_LIMITS.devices + 1 })).rejects.toMatchObject({ status: 400 });
+    await expect(r.port.activeDevices({ sub: 's1', take: 0 })).rejects.toMatchObject({ status: 400 });
+    await expect(r.port.activeDevices({} as never)).rejects.toMatchObject({ status: 400 });
+  });
+  it('listDevices: the presented view never carries the push token; active only, newest first', async () => {
+    const o = r.owner;
+    o.devices.push(dev('kx_dev_a', 's1', 'tok-secret-a', 5000), dev('kx_dev_b', 's1', 'tok-secret-b', 1000), dev('kx_dev_c', 's1', 'tok-secret-c', 1, ago(H)), dev('kx_dev_d', 's2', 'tok-secret-d', 1));
+    const a = await r.port.listDevices({ sub: 's1' });
+    expect(a.items.map((d) => d.id)).toEqual(['kx_dev_b', 'kx_dev_a']);
+    expect(a.items[0]).toEqual({ id: 'kx_dev_b', platform: 'IOS', appVersion: '1.0', locale: 'en', createdAt: expect.any(String), lastSeenAt: expect.any(String) });
+    expect(JSON.stringify(a)).not.toContain('tok-secret');
+    expect(Object.keys(a.items[0]!)).not.toContain('token');
+    expect((await r.port.listDevices({ sub: 's3' })).items).toEqual([]);
+    await expect(r.port.listDevices({} as never)).rejects.toMatchObject({ status: 400 });
+  });
+  it('devicesByIds: active rows for the requested ids only, token included, bounded ids (1..COMMS_LIMITS.deviceIds, distinct safe ids)', async () => {
+    const o = r.owner;
+    o.devices.push(dev('kx_dev_1', 's1', 'tok-1', 5000), dev('kx_dev_2', 's1', 'tok-2', 1000), dev('kx_dev_3', 's2', 'tok-3', 1), dev('kx_dev_4', 's1', 'tok-4', 1, ago(H)));
+    const a = await r.port.devicesByIds({ ids: ['kx_dev_2', 'kx_dev_1', 'kx_dev_4', 'kx_dev_missing'] });
+    expect(a.items.map((d) => d.id)).toEqual(['kx_dev_2', 'kx_dev_1']);
+    expect(a.items[0]).toMatchObject({ id: 'kx_dev_2', token: 'tok-2', platform: 'IOS' });
+    expect(JSON.stringify(a)).not.toContain('tok-3');
+    await expect(r.port.devicesByIds({ ids: [] })).rejects.toMatchObject({ status: 400 });
+    await expect(r.port.devicesByIds({ ids: ['kx_dev_1', 'kx_dev_1'] })).rejects.toMatchObject({ status: 400 });
+    await expect(r.port.devicesByIds({ ids: Array.from({ length: COMMS_LIMITS.deviceIds + 1 }, (_, i) => `kx_dev_${i}`) })).rejects.toMatchObject({ status: 400 });
+    await expect(r.port.devicesByIds({ ids: ['bad id!'] })).rejects.toMatchObject({ status: 400 });
+  });
+  it('deviceById: an active row of id+sub answers { id } only; another subject or a revoked row reads like a missing device', async () => {
+    const o = r.owner;
+    o.devices.push(dev('kx_dev_1', 's1', 'tok-1', 1), dev('kx_dev_2', 's2', 'tok-2', 1), dev('kx_dev_3', 's1', 'tok-3', 1, ago(H)));
+    expect(await r.port.deviceById({ id: 'kx_dev_1', sub: 's1' })).toMatchObject({ device: { id: 'kx_dev_1' } });
+    expect(JSON.stringify(await r.port.deviceById({ id: 'kx_dev_1', sub: 's1' }))).not.toContain('tok-1');
+    expect((await r.port.deviceById({ id: 'kx_dev_2', sub: 's1' })).device).toBeNull();
+    expect((await r.port.deviceById({ id: 'kx_dev_3', sub: 's1' })).device).toBeNull();
+    expect((await r.port.deviceById({ id: 'kx_dev_missing', sub: 's1' })).device).toBeNull();
+    await expect(r.port.deviceById({ id: 'kx_dev_1' } as never)).rejects.toMatchObject({ status: 400 });
+  });
+  it('revokeDevice by id and by token: only the matching active row is revoked; a second revoke answers false; other rows untouched', async () => {
+    const o = r.owner;
+    o.devices.push(dev('kx_dev_1', 's1', 'token-0001', 1), dev('kx_dev_2', 's2', 'token-0002', 1), dev('kx_dev_3', 's1', 'token-0003', 1), dev('kx_dev_4', 's1', 'token-0004', 1, ago(H)));
+    const byId = await r.port.revokeDevice({ id: 'kx_dev_1', idempotencyKey: 'devrev-key-0001', issuedAt: NOW() });
+    expect(byId.revoked).toBe(true);
+    expect(o.devices.find((d) => d.id === 'kx_dev_1')!.revokedAt).toBeInstanceOf(Date);
+    expect(o.devices.find((d) => d.id === 'kx_dev_2')!.revokedAt).toBeNull();
+    expect((await r.port.revokeDevice({ id: 'kx_dev_1', idempotencyKey: 'devrev-key-0002', issuedAt: NOW() })).revoked).toBe(false);
+    expect((await r.port.revokeDevice({ token: 'token-0003', idempotencyKey: 'devrev-key-0003', issuedAt: NOW() })).revoked).toBe(true);
+    expect(o.devices.find((d) => d.id === 'kx_dev_3')!.revokedAt).toBeInstanceOf(Date);
+    expect(o.devices.find((d) => d.id === 'kx_dev_2')!.revokedAt).toBeNull();
+    expect((await r.port.revokeDevice({ token: 'token-0004', idempotencyKey: 'devrev-key-0004', issuedAt: NOW() })).revoked).toBe(false); // already revoked: nothing active
+    expect((await r.port.revokeDevice({ id: 'kx_dev_missing', idempotencyKey: 'devrev-key-0005', issuedAt: NOW() })).revoked).toBe(false);
+    // exactly one of id / token
+    for (const bad of [{}, { id: 'kx_dev_2', token: 'token-0002' }, { id: 'bad id!' }, { token: 'short' }, { token: 'tok with space!' }])
+      await expect(r.port.revokeDevice({ ...(bad as object), idempotencyKey: 'devrev-key-0006', issuedAt: NOW() } as never)).rejects.toMatchObject({ status: 400 });
+    expect(o.devices.find((d) => d.id === 'kx_dev_2')!.revokedAt).toBeNull();
+  });
+  it('revokeDevice is a keyed command: the idempotency key and a fresh issuedAt are required, and a stale command is refused before any write', async () => {
+    const o = r.owner; o.devices.push(dev('kx_dev_1', 's1', 'tok-1', 1));
+    await expect(r.port.revokeDevice({ id: 'kx_dev_1' } as never)).rejects.toMatchObject({ status: 400 });
+    await expect(r.port.revokeDevice({ id: 'kx_dev_1', idempotencyKey: 'devrev-key-0001', issuedAt: new Date(Date.now() - 20 * 60_000).toISOString() })).rejects.toMatchObject({ status: 400 });
+    expect(o.devices[0]!.revokedAt).toBeNull();
+    expect(COMMS_OWNER_OPS.revokeDevice).toBe(true);
+    expect(COMMS_OWNER_OPS.activeDevices).toBe(false); expect(COMMS_OWNER_OPS.listDevices).toBe(false); expect(COMMS_OWNER_OPS.devicesByIds).toBe(false); expect(COMMS_OWNER_OPS.deviceById).toBe(false);
+  });
+});
+
+describe('W1 DeviceToken registry: ratchet and privacy', () => {
+  it('a remote revokeDevice is restrict-only and is NOT behind the allow-remote-enable opt-in (unlike enable/lift)', async () => {
+    const o = new Owner(); delete process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE;
+    o.devices.push({ id: 'kx_dev_1', sub: 's1', platform: 'IOS', token: 'tok-1', appVersion: null, locale: null, createdAt: new Date(), lastSeenAt: new Date(), revokedAt: null });
+    const h = new CommsOwnerPortHandlers(new PortRegistry(), o.local);
+    const c = { id: 'kx_dev_1', idempotencyKey: 'devrev-key-0010', issuedAt: NOW() };
+    await expect(h.handler('revokeDevice')(c, { port: 'comms-owner', op: 'revokeDevice', idempotencyKey: 'devrev-key-0010', remote: true })).resolves.toMatchObject({ revoked: true });
+    expect(o.devices[0]!.revokedAt).toBeInstanceOf(Date);
+  });
+  it('the revokeDevice key recipe carries only the nonce (never a token or an id)', () => {
+    const k = commsOwnerKey.revokeDevice('nonce-1');
+    expect(k).toBe('comms-devrev:nonce-1');
+    expect(k).not.toMatch(/tok|kx_dev/);
   });
 });

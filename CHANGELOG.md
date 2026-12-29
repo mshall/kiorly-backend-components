@@ -2,6 +2,18 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.97.0 (minor, additive; W1 comms owner-port slice 3: DeviceToken registry gap ops on `CommsOwnerPort`; no flag, no gate, no schema/migration)
+
+W1 slice 3 (Q-702 claim `20261229T1835Z`; coordinator QUEUE `20261229T1828Z` item 1, option B): the Marketplace's remaining direct `DeviceToken` queries move to the comms owner port. Additive five ops; LOCAL behaviour identical, no flag value, no gate/MFA, no route unmount.
+
+- `activeDevices({ sub, take? })` — active push devices of one subject, newest `lastSeenAt` first, `take` 1..10 (default 10; `COMMS_LIMITS.devices`); view `{ id, platform, token, appVersion, locale, createdAt, lastSeenAt }`.
+- `listDevices({ sub })` — the same active rows as the presented view **without the token** (mirrors `EngagementService.listDevices`).
+- `devicesByIds({ ids })` — active rows for 1..20 distinct safe ids (notification bindings), newest first; token included; revoked/unknown ids omitted.
+- `deviceById({ id, sub })` — one active row by id AND subject, `{ id }` only, or `null`.
+- `revokeDevice({ id | token, idempotencyKey, issuedAt })` — keyed restrict-only command: exactly one of id/token (token 8..1024 printable non-space chars); CAS on `revokedAt null`, `{ revoked }`; no remote-enable ratchet; `commsOwnerKey.revokeDevice(nonce)` carries only the nonce.
+- `COMMS_LIMITS` gains `devices: 10`, `deviceIds: 20`, `deviceToken: 1024`; `PORT_DEFS['comms-owner']` lists the five ops (reads 3000 ms, revoke command 5000 ms); docs/COMMS_OWNER_PORT.md ops table + W1 slice 3 note; contract spec extended (LOCAL + REMOTE: subject scoping, bounds, token exposure, revoke by id/token, command freshness, ratchet not applied to revoke). `registerDevice`/`removeDevice` deliberately not ported (no Marketplace call sites).
+- No flag value, gate/MFA, schema or migration; LOCAL path unchanged.
+
 ## 0.96.0 (minor, additive; W1 comms owner-port slice 2: suppression admin and STOP write ops on `CommsOwnerPort`; no flag, no gate, no schema/migration)
 
 W1 slice 2 (Q-677 claim `20261229T1224Z` / addendum `1228Z`): the Marketplace super-admin suppression console and the inbound WhatsApp STOP path no longer read or write the comms-owned `CommunicationSuppression` table directly. Additive, same port and same fail-closed contract; `patient/consent/suppression.service.ts` stays owner-side.

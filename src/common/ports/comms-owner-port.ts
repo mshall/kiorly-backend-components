@@ -14,6 +14,9 @@
  *  - suppression admin ops (W1 slice 2) are the one deliberate exception to subject scoping: `listSuppressions` / `suppressionStatus` / `addSuppression` / `liftSuppression` serve the
  *    super-admin suppression console and the inbound STOP path. Reads never return an address or a full hash (the last six hash characters only), the list is bounded (take <= 200),
  *    `addSuppression` carries the keyed address hash only (never the raw address: the caller hashes with the shared platform key) and both writes are keyed commands.
+ *  - W1 slice 3 (DeviceToken registry gap ops): `activeDevices` / `listDevices` / `devicesByIds` / `deviceById` / `revokeDevice` serve the push-device registry the owner keeps. Reads are subject-scoped
+ *    (`devicesByIds` is the one explicit-id read: 1..20 distinct ids for notification bindings) and bounded (at most 10 active devices per subject); `listDevices` and `deviceById` never return the
+ *    push token, while `activeDevices` / `devicesByIds` carry the token a sender needs (never logged). `revokeDevice` is a keyed restrict-only command by id OR by token.
  *  - `source` is a CLAIM of the caller, not proof: over the wire the owner accepts `enabled: true` only when it has opted in (`SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE=true`, default off), and only a caller on its allow-list reaches it;
  *  - a command carries `issuedAt` and is refused when older than 15 minutes, so an old command cannot be replayed after the 24 h idempotency record expired.
  */
@@ -27,7 +30,7 @@ export type CommsPreferenceSource = (typeof COMMS_PREFERENCE_SOURCES)[number];
 /** Closed allow-list of the dedupe-key prefixes `requeueFailed` may touch. Adding a prefix is a reviewed change of this file. */
 export const COMMS_REQUEUE_PREFIXES: readonly string[] = ['LAB_RESULT_RELEASED:'];
 /** `requeuePerCall`: FAILED messages one requeue call may touch and deliver serially (small, so the call ends inside the 10 s port timeout). `sentSince`: rows one marketingSentSince answer carries. `commandMaxAgeMs` and `clockSkewMs`: a command's `issuedAt` must be this fresh (far below the 24 h idempotency record), so an old command can never be replayed after its record expired. */
-export const COMMS_LIMITS = { inbox: 100, windows: 4, templates: 50, statusPage: 20, requeuePerCall: 5, sentSince: 200, suppressions: 200, suppressionTake: 100, maxWindowMs: 31 * 86_400_000, commandMaxAgeMs: 15 * 60_000, clockSkewMs: 60_000 } as const;
+export const COMMS_LIMITS = { inbox: 100, windows: 4, templates: 50, statusPage: 20, requeuePerCall: 5, sentSince: 200, suppressions: 200, suppressionTake: 100, devices: 10, deviceIds: 20, deviceToken: 1024, maxWindowMs: 31 * 86_400_000, commandMaxAgeMs: 15 * 60_000, clockSkewMs: 60_000 } as const;
 
 export interface PreferenceView { channel: CommsChannel; enabled: boolean; quietStart: number | null; quietEnd: number | null; /** ROW: stored by the person or the system; DEFAULT: no row, the owner's default applies */ source: 'ROW' | 'DEFAULT' }
 export interface PreferencesAnswer { items: PreferenceView[]; asOf: string }
@@ -54,6 +57,15 @@ export interface SuppressionStatusAnswer { suppression: SuppressionStatusView | 
 export interface AddSuppressionAnswer { suppression: SuppressionView; asOf: string }
 export interface LiftSuppressionAnswer { lifted: boolean; asOf: string }
 
+/** W1 slice 3 (DeviceToken registry): one active push device as presented to a UI — the token is never part of this view. */
+export interface DeviceView { id: string; platform: string; appVersion: string | null; locale: string | null; createdAt: string; lastSeenAt: string }
+/** W1 slice 3: one active push device as a sender needs it (carries the push token; the caller never logs it). */
+export interface ActiveDeviceView extends DeviceView { token: string }
+export interface DeviceListAnswer { items: DeviceView[]; asOf: string }
+export interface ActiveDeviceListAnswer { items: ActiveDeviceView[]; asOf: string }
+export interface DeviceByIdAnswer { device: { id: string } | null; asOf: string }
+export interface RevokeDeviceAnswer { revoked: boolean; asOf: string }
+
 export interface PreferenceQuery { sub: string; channel?: CommsChannel }
 export interface InboxQuery { sub: string; limit?: number }
 export interface CountQuery { sub: string; windowsMs: number[]; templateIds: string[]; excludeChannel?: 'INAPP'; statuses: Array<'SENT' | 'SCHEDULED'> }
@@ -74,6 +86,14 @@ export interface SuppressionStatusQuery { id: string }
 export interface AddSuppressionCommand { market: string; channel: CommsSuppressionChannel; reason: CommsSuppressionReason; source: string; addressHash: string; idempotencyKey: string; issuedAt: string }
 /** compare-and-set: id + liftedAt null -> now; a second lift of the same row answers lifted: false */
 export interface LiftSuppressionCommand { id: string; idempotencyKey: string; issuedAt: string }
+/** W1 slice 3: active devices of one subject, newest `lastSeenAt` first; `take` 1..COMMS_LIMITS.devices (default COMMS_LIMITS.devices). */
+export interface DeviceListQuery { sub: string; take?: number }
+/** W1 slice 3: active device rows for explicit ids (notification bindings); 1..COMMS_LIMITS.deviceIds distinct safe ids. */
+export interface DevicesByIdsQuery { ids: string[] }
+/** W1 slice 3: one active device by id AND subject; another subject's device reads like a missing one. */
+export interface DeviceByIdQuery { id: string; sub: string }
+/** W1 slice 3: revoke ONE active device by row id or by push token (exactly one). Restrict-only, keyed command; `revoked` false when no active row matched. */
+export interface RevokeDeviceCommand { id?: string; token?: string; idempotencyKey: string; issuedAt: string }
 
 /** The one interface. LOCAL: in this process, on the database that owns the tables. REMOTE: a signed call to the comms owner service. */
 export interface CommsOwnerPort {
@@ -93,13 +113,23 @@ export interface CommsOwnerPort {
   addSuppression(c: AddSuppressionCommand): Promise<AddSuppressionAnswer>;
   /** W1 slice 2: lift one active suppression (CAS); answers whether a row was lifted. */
   liftSuppression(c: LiftSuppressionCommand): Promise<LiftSuppressionAnswer>;
+  /** W1 slice 3: active push devices of one subject, newest first, bounded (token included: the caller addresses a push, never logs it). */
+  activeDevices(q: DeviceListQuery): Promise<ActiveDeviceListAnswer>;
+  /** W1 slice 3: the presented device list (same active rows WITHOUT the push token; counts / device-list UI). */
+  listDevices(q: DeviceListQuery): Promise<DeviceListAnswer>;
+  /** W1 slice 3: active push devices for explicit ids (notification bindings), bounded; token included. */
+  devicesByIds(q: DevicesByIdsQuery): Promise<ActiveDeviceListAnswer>;
+  /** W1 slice 3: one active device by id + sub, `{ id }` only; null otherwise. */
+  deviceById(q: DeviceByIdQuery): Promise<DeviceByIdAnswer>;
+  /** W1 slice 3: revoke one active device by id or token (restrict-only, keyed command). */
+  revokeDevice(c: RevokeDeviceCommand): Promise<RevokeDeviceAnswer>;
   setPreference(c: SetPreferenceCommand): Promise<PreferenceView>;
   markRead(c: MarkReadCommand): Promise<{ ok: true }>;
   requeueFailed(c: RequeueFailedCommand): Promise<RequeueFailedView>;
 }
 
 /** Operations of the port: which are state-changing (an idempotency key is required on the wire). */
-export const COMMS_OWNER_OPS = { getPreferences: false, listInApp: false, countRecent: false, marketingSentSince: false, messageStatus: false, activeTemplate: false, listSuppressions: false, suppressionStatus: false, setPreference: true, markRead: true, requeueFailed: true, addSuppression: true, liftSuppression: true } as const;
+export const COMMS_OWNER_OPS = { getPreferences: false, listInApp: false, countRecent: false, marketingSentSince: false, messageStatus: false, activeTemplate: false, listSuppressions: false, suppressionStatus: false, activeDevices: false, listDevices: false, devicesByIds: false, deviceById: false, setPreference: true, markRead: true, requeueFailed: true, addSuppression: true, liftSuppression: true, revokeDevice: true } as const;
 export type CommsOwnerOp = keyof typeof COMMS_OWNER_OPS;
 
 export type CommsOwnerPortMode = 'LOCAL' | 'REMOTE';
@@ -205,6 +235,29 @@ export function assertCommsOwnerCall<T extends object>(op: CommsOwnerOp, input: 
       break;
     }
     case 'liftSuppression': safeId(c, 'id'); break;
+    case 'activeDevices': {
+      safeId(c, 'sub');
+      if (c.take !== undefined && (typeof c.take !== 'number' || !Number.isInteger(c.take) || c.take < 1 || c.take > COMMS_LIMITS.devices)) throw bad(`take must be an integer 1 to ${COMMS_LIMITS.devices}`);
+      break;
+    }
+    case 'listDevices': safeId(c, 'sub'); break;
+    case 'devicesByIds': {
+      const ids = c.ids;
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > COMMS_LIMITS.deviceIds || ids.some((x) => typeof x !== 'string' || !SAFE_ID.test(x))) throw bad(`ids must be 1 to ${COMMS_LIMITS.deviceIds} safe device ids`);
+      if (new Set(ids).size !== ids.length) throw bad('ids must be distinct');
+      break;
+    }
+    case 'deviceById': safeId(c, 'id'); safeId(c, 'sub'); break;
+    case 'revokeDevice': {
+      const hasId = c.id !== undefined; const hasToken = c.token !== undefined;
+      if (hasId === hasToken) throw bad('exactly one of id and token is required');
+      if (hasId) safeId(c, 'id');
+      if (hasToken) {
+        const t = c.token;
+        if (typeof t !== 'string' || t.length < 8 || t.length > COMMS_LIMITS.deviceToken || !/^[^\s\u0000-\u001f\u007f]+$/.test(t)) throw bad(`token must be 8 to ${COMMS_LIMITS.deviceToken} printable characters without spaces`);
+      }
+      break;
+    }
   }
   return input;
 }
@@ -237,4 +290,6 @@ export const commsOwnerKey = {
   requeueFailed: (sub: string, prefix: string, nonce: string) => `comms-requeue:${nonce}:${sub}:${prefix}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
   addSuppression: (market: string, channel: string, nonce: string) => `comms-supp:${nonce}:${market}:${channel}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
   liftSuppression: (id: string, nonce: string) => `comms-lift:${nonce}:${id}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
+  /** W1 slice 3: the key carries ONLY the random nonce (never a push token or a device id). */
+  revokeDevice: (nonce: string) => `comms-devrev:${nonce}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
 } as const;
