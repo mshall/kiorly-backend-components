@@ -18,5 +18,6 @@
   "product-key-owner-port": ["product-key-owner-port"],
   "pay-admin-owner-port": ["pay-admin-owner-port"],
   "canonical-json": ["canonical-json"],
+  "ai": ["ai"],
   "identity": ["patient", "passport", "passport-v2-g1", "relationships", "organization-registry", "address", "family-hub", "providers", "partners", "reliability", "empi", "qualification", "enterprise-ops"]
 }
