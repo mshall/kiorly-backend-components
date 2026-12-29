@@ -6,3 +6,5 @@ export { PreferenceCentreService, MARKETING_CHANNELS, FALLBACK_CONSENT_DEFAULTS,
 export { SuppressionService, SUPPRESSION_CHANNELS, SUPPRESSION_REASONS } from './consent/suppression.service';
 export { IdentityLinkEventsService, KIORLY_SHARING_PURPOSES as KIORLY_SHARING_PURPOSES } from './identity-link-events.service';
 export { identityDowngradedRead, identityDowngradedForSubject, assessWithRead, type EvidenceRow } from './identity-readiness-op';
+export { CONSENT_TRI_STATE_VALUES, CONSENT_TRISTATE_PORT, parseConsentTriStateAnswer, createConsentTriStateReadPort } from './consent/consent-tristate';
+export type { ConsentTriState, ConsentTriStateAnswer, ConsentTriStateReadPort } from './consent/consent-tristate';

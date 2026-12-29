@@ -67,6 +67,8 @@ export class SharedPortHandlers implements OnModuleInit {
     // Q-314 (C10 S3b): effectiveConsent owner read on patient-identity — delegates to PatientService.effectiveConsentRead (same
     // (createdAt, id) order helper family as hasConsent; narrow answer; fixed-code errors). Sibling read registration pattern.
     this.registry.register('patient-identity', 'effectiveConsent', async (i: unknown) => this.patients.effectiveConsentRead(i));
+    // Q-693 (Option B): additive consentState tri-state read on patient-identity — delegates to PatientService.consentStateRead (sibling read pattern).
+    this.registry.register('patient-identity', 'consentState', async (i: unknown) => this.patients.consentStateRead(i));
     // guardianCheck: the existing PatientService.assertGuardian (guardianSub match, soft-deleted excluded, age-of-majority expiry). Fail closed: anything
     // other than a live guardian relationship (including a missing/blank subject or dependantId) answers { allowed: false }; an unexpected failure propagates.
     this.registry.register('patient-identity', 'guardianCheck', async (i: { sub?: unknown; dependantId?: unknown } = {}) => {

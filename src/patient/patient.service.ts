@@ -18,6 +18,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProvidersService } from '../providers/providers-public';
 import { ALL_CONSENT_PURPOSES, ConsentService, CORE_CONSENT_PURPOSES, type SetConsentOpts } from './consent/consent.service';
 import { CONSENT_ERROR_CODES, ConsentPortError, createConsentReadPort, parseEffectiveConsentAnswer, type ConsentReadInput, type EffectiveConsentAnswer } from './consent/consent-port';
+import { createConsentTriStateReadPort, parseConsentTriStateAnswer, type ConsentTriStateAnswer } from './consent/consent-tristate';
 import { coerceLocale, invalidLocaleParams, isApiLocale } from '../common/locales';
 import { PROVIDER_OWNED_ACCESS, type ProviderOwnedAccess } from '../common/ports/owner-reads.port';
 import { SVC, type PatientDataHandle } from '../common/ports/service-handles';
@@ -421,6 +422,25 @@ export class PatientService implements OnModuleInit {
       listRows: (s, p) => this.prisma.consentRecord.findMany({ where: { sub: s, purpose: p }, select: { id: true, createdAt: true, granted: true, version: true } }),
     });
     return parseEffectiveConsentAnswer(await port.effectiveConsent({ sub, purpose } as ConsentReadInput));
+  }
+
+  /**
+   * Q-693 Option B additive `patient-identity.consentState` owner read. Same closed `{ sub, purpose }` input rule, Prisma delegates, narrow `select` and error
+   * mapping as `effectiveConsentRead` (which is unchanged). Tri-state answer `{ state, version, asOf }`: unknown subject -> `NO_GRANT` (fail closed, never
+   * `NO_ROW`); known subject with no row -> `NO_ROW`; latest `(createdAt desc, id desc)` row decides `GRANTED` / `NO_GRANT`.
+   */
+  async consentStateRead(input: unknown): Promise<ConsentTriStateAnswer> {
+    const bad = () => new ConsentPortError(CONSENT_ERROR_CODES.INPUT_INVALID);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw bad();
+    const o = input as Record<string, unknown>;
+    let keys: string[]; let sub: unknown; let purpose: unknown;
+    try { keys = Object.keys(o); sub = o.sub; purpose = o.purpose; } catch { throw bad(); }
+    if (keys.length !== 2 || !keys.includes('sub') || !keys.includes('purpose')) throw bad();
+    const port = createConsentTriStateReadPort({
+      subjectExists: async (s) => (await this.prisma.patientProfile.findUnique({ where: { sub: s }, select: { sub: true } })) !== null,
+      listRows: (s, p) => this.prisma.consentRecord.findMany({ where: { sub: s, purpose: p }, select: { id: true, createdAt: true, granted: true, version: true } }),
+    });
+    return parseConsentTriStateAnswer(await port.consentState({ sub, purpose } as ConsentReadInput));
   }
 
   // ── Kiorly record link rule (KXM-AC-07) ──

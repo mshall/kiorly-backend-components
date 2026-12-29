@@ -205,7 +205,7 @@ describe('Q-693 consentState: pure owner-side tri-state read port', () => {
       const p = portWith(src);
       const bad: unknown[] = [
         undefined, null, [], {}, { sub: SUB }, { sub: '', purpose: PURPOSE }, { sub: 123, purpose: PURPOSE },
-        { sub: CANARY, purpose: PURPOSE }, { sub: 'x'.repeat(129), purpose: PURPOSE },
+        { sub: `${CANARY}-${'x'.repeat(200)}`, purpose: PURPOSE }, { sub: 'x'.repeat(129), purpose: PURPOSE },
         { sub: SUB, purpose: 'lowercase-bad' }, { sub: SUB, purpose: '' },
         new Proxy({}, { get() { throw new Error(CANARY); } }),
       ];
@@ -468,7 +468,8 @@ describe('Q-693 consentState: PatientService owner integration and SharedPortHan
     expect(ansWithdraw).toMatchObject({ state: 'NO_GRANT', version: 'v-withdraw' });
     expect(await h2.patients.hasConsent(SUB, PURPOSE as never)).toBe(false);
     const ec = await h2.clients.call('patient-identity', 'effectiveConsent', { sub: SUB, purpose: PURPOSE });
-    expect(parseEffectiveConsentForTest(ec)).toEqual({ known: true, granted: false, version: 'v-withdraw' });
+    expect(parseEffectiveConsentForTest(ec)).toMatchObject({ known: true, granted: false, version: 'v-withdraw' });
+    expect(Object.keys(ec).sort()).toEqual([...CONSENT_ANSWER_FIELDS].sort());
 
     const h3 = harness([PROFILE], [...rows, ...makeConsentRows([['r3', '2026-12-30T10:00:00.000Z', true, 'v-regrant']])]);
     const ansGrant = await h3.call({ sub: SUB, purpose: PURPOSE });

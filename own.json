@@ -333,7 +333,9 @@
     "ai/model-router.unit.spec.ts",
     "ai/ai-review-q591.unit.spec.ts",
     "control-plane/ai-flags.unit.spec.ts",
-    "entry/ai.ts"
+    "entry/ai.ts",
+    "patient/consent/consent-tristate.ts",
+    "service-ports/patient-consent-tristate-op.unit.spec.ts"
   ],
   "skip": [
     "prisma/data-split/model-databases.generated.ts",
