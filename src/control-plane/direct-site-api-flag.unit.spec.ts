@@ -20,6 +20,8 @@ const WHEN_OFF = 'Every /direct/v1 route answers 403 FEATURE_DISABLED; /marketpl
 const GATE_TEXT = 'Security approval (W104, founder decision 5): the first DIRECT_SITE client, its per-client secret and its clinic allowlist are reviewed and recorded in the control plane before any organisation is enabled';
 
 /** The catalogues at kiorly-backend-components main 4a3a3a0, before G1: a later catalogue change updates these four values in the same PR. */
+/** Q-397 adds the two platform.ai_* flags (no gate): they are excluded from the digest and counted in the length. */
+const AI_KEYS = ['platform.ai_interface', 'platform.ai_external_providers'];
 const BASELINE = { flags: 378, flagDigest: '43e4a918af0247b05c8c09c89d22771883fa53524f194031e0c706a592459e28', gates: 46, gateDigest: '37d82235d58b1e6544c74e98b07c4cf3fa09c35da70c006650a6646e80a899de' };
 const canon = (v: unknown): unknown => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])])) : v);
 const digest = (rows: readonly object[]): string => createHash('sha256').update(JSON.stringify(canon(rows))).digest('hex');
@@ -75,9 +77,9 @@ describe('Q-440 G1: gate W104-DSITE in the launch-gate registry', () => {
 
 describe('Q-440 G1: additive only', () => {
   it('flag catalogue is the baseline plus one entry, gate registry the baseline plus one gate; no other entry changed', () => {
-    expect(FLAG_CATALOGUE.length).toBe(BASELINE.flags + 1);
+    expect(FLAG_CATALOGUE.length).toBe(BASELINE.flags + 1 + AI_KEYS.length);
     expect(GATE_CATALOGUE.length).toBe(BASELINE.gates + 1);
-    expect(digest(FLAG_CATALOGUE.filter((d) => d.key !== KEY))).toBe(BASELINE.flagDigest);
+    expect(digest(FLAG_CATALOGUE.filter((d) => d.key !== KEY && !AI_KEYS.includes(d.key)))).toBe(BASELINE.flagDigest);
     expect(digest(GATE_CATALOGUE.filter((g) => g.id !== GATE))).toBe(BASELINE.gateDigest);
   });
 });

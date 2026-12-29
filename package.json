@@ -1,6 +1,6 @@
 {
   "name": "@kiorly/platform",
-  "version": "0.92.0",
+  "version": "0.93.0",
   "description": "Kiorly shared platform layer for the Nest services (marketplace, provider, platform): common kernel, Prisma service, auth, control plane, outbox, markets, service ports, Pay, commissions, messaging, identity. Built and consumed by pinned commit; one copy per service.",
   "license": "UNLICENSED",
   "private": true,
@@ -50,6 +50,10 @@
     "./canonical-json": {
       "types": "./dist/entry/canonical-json.d.ts",
       "default": "./dist/entry/canonical-json.js"
+    },
+    "./ai": {
+      "types": "./dist/entry/ai.d.ts",
+      "default": "./dist/entry/ai.js"
     },
     "./pay-owner-port": {
       "types": "./dist/entry/pay-owner-port.d.ts",
