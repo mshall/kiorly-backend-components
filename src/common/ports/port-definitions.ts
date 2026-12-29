@@ -73,9 +73,13 @@ export const PORT_DEFS = {
       marketingSentSince: { mutating: false, timeoutMs: 3000 },
       messageStatus: { mutating: false, timeoutMs: 3000 },
       activeTemplate: { mutating: false, timeoutMs: 3000 },
+      listSuppressions: { mutating: false, timeoutMs: 4000 },
+      suppressionStatus: { mutating: false, timeoutMs: 3000 },
       setPreference: { mutating: true, timeoutMs: 8000 },
       markRead: { mutating: true, timeoutMs: 5000 },
       requeueFailed: { mutating: true, timeoutMs: 10000 },
+      addSuppression: { mutating: true, timeoutMs: 5000 },
+      liftSuppression: { mutating: true, timeoutMs: 5000 },
     },
   },
   // A0G-06 P1a (design AH_C2_G1_JIT_GRANT_PORT_DESIGN, ADMIN_A0G06): ONE read-only op, answered by the PLATFORM owner of the JIT grants as signed data. No write op exists or may be added here. INTERNAL until P1b: no handler is registered and the serve flag SEPARATION_PORT_JIT_GRANT_OWNER_SERVE is unset, so the port server answers 404 PORT_NOT_SERVED.

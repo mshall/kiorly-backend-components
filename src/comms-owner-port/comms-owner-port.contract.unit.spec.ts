@@ -9,7 +9,7 @@ import { PORT_DEFS } from '../common/ports/port-definitions';
 import {
   COMMS_LIMITS, COMMS_OWNER_OPS, COMMS_OWNER_PORT_NAME, COMMS_REQUEUE_PREFIXES, CommsOwnerPortError, assertCommsOwnerCall, commsOwnerKey, commsOwnerPortMode, countRecentFailClosed, readPreferenceFailClosed, type CommsOwnerPort,
 } from '../common/ports/comms-owner-port';
-import { LocalCommsOwnerPort, PrismaCommsOwnerStore, type CommsOwnerEngagement, type CommsOwnerPrisma, type MessageRow, type PreferenceRow } from './local-comms-owner-port';
+import { LocalCommsOwnerPort, PrismaCommsOwnerStore, type CommsOwnerEngagement, type CommsOwnerPrisma, type MessageRow, type PreferenceRow, type SuppressionRow } from './local-comms-owner-port';
 import { CommsOwnerPortHandlers } from './comms-owner-port-handlers';
 import { CommsOwnerPortModule, assertCommsOwnerPortConfig } from './comms-owner-port.module';
 import { RemoteCommsOwnerPort, commsOwnerHttpError } from './remote-comms-owner-port';
@@ -44,6 +44,7 @@ function matches(row: Record<string, unknown>, where: Record<string, unknown>): 
 class Owner {
   messages: Row[] = []; prefs: Array<PreferenceRow & { sub: string }> = []; delivered: string[] = []; calls: Record<string, number> = {};
   templates: Array<{ key: string; version: number; status: string; subjectEn: string | null; subjectAr: string | null; textEn: string; textAr: string }> = [];
+  suppressions: SuppressionRow[] = [];
   prisma: CommsOwnerPrisma = {
     commsTemplate: { findFirst: async ({ where, orderBy }) => { const rows = this.templates.filter((t) => t.key === where.key && t.status === where.status).sort((a, b) => (orderBy.version === 'desc' ? b.version - a.version : a.version - b.version)); return rows[0] ?? null; } },
     notificationPreference: { findMany: async ({ where }) => this.prefs.filter((p) => matches(p as never, where)) },
@@ -52,6 +53,18 @@ class Owner {
       findMany: async ({ where, take }) => this.messages.filter((m) => matches(m as never, where)).slice(0, take),
       findUnique: async ({ where }) => this.messages.find((m) => matches(m as never, where)) ?? null,
       updateMany: async ({ where, data }) => { const hit = this.messages.filter((m) => matches(m as never, where)); hit.forEach((m) => Object.assign(m, data)); return { count: hit.length }; },
+    },
+    communicationSuppression: {
+      findMany: async ({ where, take }) => this.suppressions.filter((r) => matches(r as never, where)).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, take),
+      findUnique: async ({ where }) => this.suppressions.find((r) => r.id === where.id) ?? null,
+      updateMany: async ({ where, data }) => { const hit = this.suppressions.filter((r) => matches(r as never, where)); hit.forEach((r) => Object.assign(r, data)); return { count: hit.length }; },
+      upsert: async ({ where, create, update }) => {
+        const k = where.market_channel_addressHash;
+        let r = this.suppressions.find((x) => x.market === k.market && x.channel === k.channel && x.addressHash === k.addressHash);
+        if (r) { Object.assign(r, update); return r; }
+        r = { id: `sup_${this.suppressions.length + 1}`, createdAt: new Date(T0), liftedAt: null, ...(create as object) } as SuppressionRow;
+        this.suppressions.push(r); return r;
+      },
     },
   };
   engagement: CommsOwnerEngagement = {
@@ -186,6 +199,39 @@ describe.each([['local', direct], ['remote', remote]] as const)('CommsOwnerPort 
     for (const bad of ['*', '*.', '*..otp', '.otp', 'bad key', '*otp', '', '*.*', 'a'.repeat(121)])
       await expect(r.port.activeTemplate({ key: bad })).rejects.toMatchObject({ status: 400 });
   });
+  it('W1 slice 2: listSuppressions is bounded, newest first, active-only by default; the view never carries the address or the full hash', async () => {
+    const hashA = 'A'.repeat(43);
+    r.owner.suppressions.push(
+      { id: 'sup1', market: 'EG', channel: 'WHATSAPP', reason: 'STOP', source: 'whatsapp-inbound', addressHash: hashA, createdAt: ago(2 * H), liftedAt: null },
+      { id: 'sup2', market: 'EG', channel: 'EMAIL', reason: 'MANUAL', source: 'ops:u1', addressHash: 'B'.repeat(43), createdAt: ago(H), liftedAt: ago(30 * 60_000) },
+      { id: 'sup3', market: 'SA', channel: 'ALL', reason: 'COMPLAINT', source: 'system', addressHash: 'C'.repeat(43), createdAt: ago(5 * H), liftedAt: null },
+    );
+    const active = await r.port.listSuppressions({});
+    expect(active.items.map((i) => i.id)).toEqual(['sup1', 'sup3']);
+    expect(active.items[0]).toMatchObject({ id: 'sup1', market: 'EG', channel: 'WHATSAPP', reason: 'STOP', source: 'whatsapp-inbound', liftedAt: null, hashTail: hashA.slice(-6) });
+    expect(JSON.stringify(active)).not.toContain(hashA);
+    const all = await r.port.listSuppressions({ includeLifted: true });
+    expect(all.items.map((i) => i.id)).toEqual(['sup2', 'sup1', 'sup3']);
+    expect(all.items[0]).toMatchObject({ id: 'sup2', liftedAt: ago(30 * 60_000).toISOString() });
+    expect((await r.port.listSuppressions({ take: 1 })).items.map((i) => i.id)).toEqual(['sup1']);
+  });
+  it('W1 slice 2: suppressionStatus answers id/liftedAt or null; addSuppression upserts by (market, channel, hash) and a repeat resets a lifted row; liftSuppression is a CAS', async () => {
+    const hash = 'D'.repeat(43);
+    const add = { market: 'EG', channel: 'WHATSAPP' as const, reason: 'STOP' as const, source: 'whatsapp-inbound', addressHash: hash, idempotencyKey: 'supp-key-0001', issuedAt: NOW() };
+    const created = await r.port.addSuppression(add);
+    expect(created.suppression).toMatchObject({ market: 'EG', channel: 'WHATSAPP', reason: 'STOP', source: 'whatsapp-inbound', liftedAt: null, hashTail: hash.slice(-6) });
+    expect(JSON.stringify(created)).not.toContain(hash);
+    const id = created.suppression.id;
+    expect(await r.port.suppressionStatus({ id })).toMatchObject({ suppression: { id, liftedAt: null } });
+    expect(await r.port.suppressionStatus({ id: 'missing' })).toMatchObject({ suppression: null });
+    expect((await r.port.liftSuppression({ id, idempotencyKey: 'lift-key-0001', issuedAt: NOW() })).lifted).toBe(true);
+    expect((await r.port.liftSuppression({ id, idempotencyKey: 'lift-key-0002', issuedAt: NOW() })).lifted).toBe(false);
+    expect((await r.port.suppressionStatus({ id })).suppression?.liftedAt).toEqual(expect.any(String));
+    const again = await r.port.addSuppression({ ...add, reason: 'MANUAL', source: 'ops:u1', idempotencyKey: 'supp-key-0002' });
+    expect(again.suppression.id).toBe(id);
+    expect(again.suppression).toMatchObject({ reason: 'MANUAL', source: 'ops:u1', liftedAt: null });
+    expect(r.owner.suppressions).toHaveLength(1);
+  });
   it('setPreference: PATIENT turns on and off; the row view comes back; a quiet-hours change alone is allowed', async () => {
     const k = (n: string) => commsOwnerKey.setPreference('s1', 'EMAIL', n);
     expect(await r.port.setPreference({ sub: 's1', channel: 'EMAIL', enabled: false, source: 'PATIENT', idempotencyKey: k('aaaaaaaa'), issuedAt: NOW() })).toMatchObject({ enabled: false, source: 'ROW' });
@@ -235,6 +281,11 @@ describe.each([['local', direct], ['remote', remote]] as const)('CommsOwnerPort 
       r.port.requeueFailed({ sub: 's1', dedupeKeyPrefix: '', idempotencyKey: 'requeue-key-0002', issuedAt: NOW() }), r.port.requeueFailed({ sub: 's1', dedupeKeyPrefix: 'LAB_RESULT_RELEASED:', idempotencyKey: 'short', issuedAt: NOW() }), r.port.requeueFailed({ dedupeKeyPrefix: 'LAB_RESULT_RELEASED:', idempotencyKey: 'requeue-key-0003', issuedAt: NOW() } as never),
       r.port.setPreference({ sub: 's1', channel: 'PUSH', source: 'PATIENT', idempotencyKey: 'pref-key-9999', issuedAt: NOW() }), r.port.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, quietStart: 25, source: 'PATIENT', idempotencyKey: 'pref-key-9998', issuedAt: NOW() }),
       r.port.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, source: 'ADMIN' as never, idempotencyKey: 'pref-key-9997', issuedAt: NOW() }),
+      r.port.listSuppressions({ take: 201 }), r.port.listSuppressions({ includeLifted: 'yes' as never }), r.port.suppressionStatus({ id: 'bad id' }),
+      r.port.addSuppression({ market: 'EG', channel: 'SMS', reason: 'MANUAL', source: 'ops:u1', addressHash: 'short', idempotencyKey: 'supp-key-9001', issuedAt: NOW() }),
+      r.port.addSuppression({ market: 'EG', channel: 'FAX' as never, reason: 'MANUAL', source: 'ops:u1', addressHash: 'A'.repeat(43), idempotencyKey: 'supp-key-9002', issuedAt: NOW() }),
+      r.port.addSuppression({ market: 'EG', channel: 'SMS', reason: 'NOPE' as never, source: 'ops:u1', addressHash: 'A'.repeat(43), idempotencyKey: 'supp-key-9003', issuedAt: NOW() }),
+      r.port.liftSuppression({ id: 'bad id', idempotencyKey: 'lift-key-9001', issuedAt: NOW() }),
     ];
     for (const p of bad) expect(await code(p)).toBe('400 COMMS_OWNER_BAD_INPUT');
     expect(r.owner.calls.setPreference ?? 0).toBe(0);
@@ -248,6 +299,9 @@ describe('REMOTE fail closed', () => {
     countRecent: () => p.countRecent({ sub: 's1', windowsMs: [1000], templateIds: ['t'], statuses: ['SENT'] }), marketingSentSince: () => p.marketingSentSince({ sub: 's1', since: new Date().toISOString() }),
     messageStatus: () => p.messageStatus({ sub: 's1', id: 'm1' }), activeTemplate: () => p.activeTemplate({ key: 'kiorly.otp' }), setPreference: () => p.setPreference({ sub: 's1', channel: 'PUSH', enabled: false, source: 'PATIENT', idempotencyKey: 'pref-key-0001', issuedAt: NOW() }),
     markRead: () => p.markRead({ sub: 's1', id: 'm1', idempotencyKey: 'read-key-0001', issuedAt: NOW() }), requeueFailed: () => p.requeueFailed({ sub: 's1', dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0]!, idempotencyKey: 'requeue-key-0001', issuedAt: NOW() }),
+    listSuppressions: () => p.listSuppressions({}), suppressionStatus: () => p.suppressionStatus({ id: 'sup1' }),
+    addSuppression: () => p.addSuppression({ market: 'EG', channel: 'SMS', reason: 'MANUAL', source: 'ops:u1', addressHash: 'A'.repeat(43), idempotencyKey: 'supp-key-0001', issuedAt: NOW() }),
+    liftSuppression: () => p.liftSuppression({ id: 'sup1', idempotencyKey: 'lift-key-0001', issuedAt: NOW() }),
   });
   it('the operations table of the port equals PORT_DEFS (every op exists once, mutating flags agree)', () => {
     const def = PORT_DEFS[COMMS_OWNER_PORT_NAME]; expect(def.callee).toBe('SHARED');
@@ -324,7 +378,7 @@ describe('caller allow-list and handler guards', () => {
 describe('contract rules', () => {
   it('every state-changing op demands a key of 8 to 120 safe characters; reads do not', () => {
     for (const [op, mutating] of Object.entries(COMMS_OWNER_OPS)) {
-      const base = ({ getPreferences: { sub: 's' }, listInApp: { sub: 's' }, countRecent: { sub: 's', windowsMs: [1], templateIds: ['t'], statuses: ['SENT'] }, marketingSentSince: { sub: 's', since: new Date().toISOString() }, messageStatus: { sub: 's', id: 'i' }, activeTemplate: { key: 'kiorly.otp' }, setPreference: { sub: 's', channel: 'PUSH', enabled: false, source: 'PATIENT', issuedAt: NOW() }, markRead: { sub: 's', id: 'i', issuedAt: NOW() }, requeueFailed: { sub: 's', dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0], issuedAt: NOW() } } as Record<string, object>)[op]!;
+      const base = ({ getPreferences: { sub: 's' }, listInApp: { sub: 's' }, countRecent: { sub: 's', windowsMs: [1], templateIds: ['t'], statuses: ['SENT'] }, marketingSentSince: { sub: 's', since: new Date().toISOString() }, messageStatus: { sub: 's', id: 'i' }, activeTemplate: { key: 'kiorly.otp' }, listSuppressions: {}, suppressionStatus: { id: 'i' }, addSuppression: { market: 'EG', channel: 'SMS', reason: 'MANUAL', source: 'ops:u1', addressHash: 'A'.repeat(43), issuedAt: NOW() }, liftSuppression: { id: 'i', issuedAt: NOW() }, setPreference: { sub: 's', channel: 'PUSH', enabled: false, source: 'PATIENT', issuedAt: NOW() }, markRead: { sub: 's', id: 'i', issuedAt: NOW() }, requeueFailed: { sub: 's', dedupeKeyPrefix: COMMS_REQUEUE_PREFIXES[0], issuedAt: NOW() } } as Record<string, object>)[op]!;
       if (mutating) { expect(() => assertCommsOwnerCall(op as never, base)).toThrow(/idempotencyKey/); expect(() => assertCommsOwnerCall(op as never, { ...base, idempotencyKey: 'a b c d e f g h' })).toThrow(/idempotencyKey/); expect(() => assertCommsOwnerCall(op as never, { ...base, idempotencyKey: 'abcdefgh', issuedAt: NOW() })).not.toThrow(); }
       else expect(() => assertCommsOwnerCall(op as never, base)).not.toThrow();
     }
@@ -335,6 +389,8 @@ describe('contract rules', () => {
     expect(commsOwnerKey.setPreference(long, 'EMAIL', 'nonce-1')).toContain('nonce-1');
     expect(commsOwnerKey.setPreference('s1', 'EMAIL', 'n1')).not.toBe(commsOwnerKey.setPreference('s1', 'EMAIL', 'n2'));
     expect(commsOwnerKey.requeueFailed('s1', 'LAB_RESULT_RELEASED:', 'n1')).not.toBe(commsOwnerKey.requeueFailed('s2', 'LAB_RESULT_RELEASED:', 'n1'));
+    expect(commsOwnerKey.addSuppression(long, 'SMS', 'nonce-1').length).toBeLessThanOrEqual(120); expect(commsOwnerKey.addSuppression('EG', 'SMS', 'n1')).not.toBe(commsOwnerKey.addSuppression('EG', 'SMS', 'n2'));
+    expect(commsOwnerKey.liftSuppression(long, 'nonce-1').length).toBeLessThanOrEqual(120); expect(commsOwnerKey.liftSuppression('s1', 'n1')).not.toBe(commsOwnerKey.liftSuppression('s1', 'n2'));
   });
   it('commsOwnerPortMode: unset and false are LOCAL, true is REMOTE, anything else is a boot error', () => {
     expect(commsOwnerPortMode({})).toBe('LOCAL'); expect(commsOwnerPortMode({ COMMS_OWNER_PORT_REMOTE: 'false' })).toBe('LOCAL'); expect(commsOwnerPortMode({ COMMS_OWNER_PORT_REMOTE: 'TRUE' })).toBe('REMOTE');
@@ -373,7 +429,7 @@ describe('W836 findings batch (F1 to F4, M1, M2)', () => {
   });
   it('F1 (mutant B of W789): the LOCAL port drops a row of another subject or without a subject even when the store returns one', async () => {
     const o = new Owner(); const mk = (id: string, sub?: string): MessageRow => ({ id, sub, status: 'SENT', channel: 'PUSH', templateId: 'TPL_X', createdAt: new Date(), sentAt: null });
-    const port = new LocalCommsOwnerPort(o.engagement, { preferences: async () => [], count: async () => 0, messages: async () => [mk('x', 's2'), mk('y'), mk('z', 's1')], requeueFailed: async () => [], templateSource: async () => null });
+    const port = new LocalCommsOwnerPort(o.engagement, { preferences: async () => [], count: async () => 0, messages: async () => [mk('x', 's2'), mk('y'), mk('z', 's1')], requeueFailed: async () => [], templateSource: async () => null, listSuppressions: async () => [], suppressionStatus: async () => null, addSuppression: async () => { throw new Error('unused'); }, liftSuppression: async () => false });
     expect((await port.messageStatus({ sub: 's1', id: 'z' })).items.map((i) => i.id)).toEqual(['z']);
   });
   it('F2: requeueFailed is subject scoped and capped per call; another subject keeps its FAILED rows', async () => {

@@ -1,6 +1,6 @@
 import {
   COMMS_CHANNELS, COMMS_LIMITS, COMMS_OWNER_ERROR, CommsOwnerPortError, assertCommsOwnerCall,
-  type CommsChannel, type CommsOwnerPort, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type TemplateSourceAnswer, type TemplateSourceQuery, type MessageStatusView,
+  type AddSuppressionAnswer, type AddSuppressionCommand, type CommsChannel, type CommsOwnerPort, type LiftSuppressionAnswer, type LiftSuppressionCommand, type SuppressionListAnswer, type SuppressionListQuery, type SuppressionStatusAnswer, type SuppressionStatusQuery, type SuppressionView, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type TemplateSourceAnswer, type TemplateSourceQuery, type MessageStatusView,
   type PreferenceQuery, type PreferenceView, type PreferencesAnswer, type RequeueFailedCommand, type RequeueFailedView, type SentSinceAnswer, type SentSinceQuery, type SetPreferenceCommand,
 } from '../common/ports/comms-owner-port';
 
@@ -17,6 +17,8 @@ export interface PreferenceRow { channel: string; enabled: boolean; quietStart: 
 /** One ACTIVE comms template row as the source layer needs it (no bodies of other kinds, no variables/purposes). */
 export interface TemplateSourceRow { key: string; version: number; subjectEn: string | null; subjectAr: string | null; textEn: string; textAr: string }
 export interface MessageRow { id: string; sub?: string; status: string; channel: string; templateId: string; createdAt: Date; sentAt: Date | null; params?: unknown }
+/** W1 slice 2: one CommunicationSuppression row (the owner keeps it; only `hashTail` leaves through the port). */
+export interface SuppressionRow { id: string; market: string; channel: string; reason: string; source: string; addressHash: string; createdAt: Date; liftedAt: Date | null }
 /** The owner-side reads and the one bulk write that EngagementService has no method for (they moved here from the Marketplace call sites; see PrismaCommsOwnerStore). */
 export interface CommsOwnerStore {
   preferences(sub: string, channel?: string): Promise<PreferenceRow[]>;
@@ -26,6 +28,13 @@ export interface CommsOwnerStore {
   requeueFailed(sub: string, prefix: string, now: Date, limit: number): Promise<string[]>;
   /** W1: the ACTIVE template row for one key, newest version; null when there is none. Read-only. */
   templateSource(key: string): Promise<TemplateSourceRow | null>;
+  /** W1 slice 2: super-admin suppression rows, newest first; includeLifted false = active only; take bounded by the caller. */
+  listSuppressions(q: { includeLifted: boolean; take: number }): Promise<SuppressionRow[]>;
+  suppressionStatus(id: string): Promise<{ id: string; liftedAt: Date | null } | null>;
+  /** upsert by (market, channel, addressHash); a repeat suppresses again (liftedAt null, reason/source updated), as SuppressionService.add. */
+  addSuppression(i: { market: string; channel: string; reason: string; source: string; addressHash: string }): Promise<SuppressionRow>;
+  /** CAS: id + liftedAt null -> now; true when a row was lifted. */
+  liftSuppression(id: string): Promise<boolean>;
 }
 
 const NOTICE_KEYS = ['kind', 'ref', 'refType'] as const;
@@ -37,6 +46,8 @@ const noticeParams = (params: unknown): MessageStatusView['noticeParams'] | unde
 };
 const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
 const asOf = () => new Date().toISOString();
+/** W1 slice 2: the suppression admin view carries only the last six hash characters (never the address or the full hash). */
+const suppressionView = (r: SuppressionRow): SuppressionView => ({ id: r.id, market: r.market, channel: r.channel, reason: r.reason, source: r.source, createdAt: iso(r.createdAt)!, liftedAt: iso(r.liftedAt), hashTail: r.addressHash.slice(-6) });
 
 /** The preference view the owner answers today (`EngagementService.preferences`): all four channels, the row where there is one, else the default (enabled, no quiet hours) marked DEFAULT. */
 export function preferenceViews(rows: PreferenceRow[], channel?: CommsChannel): PreferenceView[] {
@@ -109,6 +120,25 @@ export class LocalCommsOwnerPort implements CommsOwnerPort {
     for (const id of ids) if ((await this.engagement.deliver(id)) === 'SENT') delivered++;
     return { retried: ids.length, delivered };
   }
+  async listSuppressions(q: SuppressionListQuery): Promise<SuppressionListAnswer> {
+    assertCommsOwnerCall('listSuppressions', q);
+    const rows = await this.store.listSuppressions({ includeLifted: q.includeLifted === true, take: q.take ?? COMMS_LIMITS.suppressionTake });
+    return { items: rows.map(suppressionView), asOf: asOf() };
+  }
+  async suppressionStatus(q: SuppressionStatusQuery): Promise<SuppressionStatusAnswer> {
+    assertCommsOwnerCall('suppressionStatus', q);
+    const r = await this.store.suppressionStatus(q.id);
+    return { suppression: r ? { id: r.id, liftedAt: iso(r.liftedAt) } : null, asOf: asOf() };
+  }
+  async addSuppression(c: AddSuppressionCommand): Promise<AddSuppressionAnswer> {
+    assertCommsOwnerCall('addSuppression', c);
+    const row = await this.store.addSuppression({ market: c.market, channel: c.channel, reason: c.reason, source: c.source, addressHash: c.addressHash });
+    return { suppression: suppressionView(row), asOf: asOf() };
+  }
+  async liftSuppression(c: LiftSuppressionCommand): Promise<LiftSuppressionAnswer> {
+    assertCommsOwnerCall('liftSuppression', c);
+    return { lifted: await this.store.liftSuppression(c.id), asOf: asOf() };
+  }
 }
 export { COMMS_OWNER_ERROR, CommsOwnerPortError };
 
@@ -122,6 +152,13 @@ export interface CommsOwnerPrisma {
     findMany(a: { where: Record<string, unknown>; take?: number; orderBy?: Record<string, string> }): Promise<MessageRow[]>;
     findUnique(a: { where: Record<string, unknown> }): Promise<MessageRow | null>;
     updateMany(a: { where: Record<string, unknown>; data: Record<string, unknown> }): Promise<{ count: number }>;
+  };
+  /** W1 slice 2: the suppression table the comms owner keeps (only the calls the store makes). */
+  communicationSuppression: {
+    findMany(a: { where: Record<string, unknown>; orderBy: { createdAt: 'desc' }; take: number }): Promise<SuppressionRow[]>;
+    findUnique(a: { where: { id: string } }): Promise<SuppressionRow | null>;
+    updateMany(a: { where: Record<string, unknown>; data: Record<string, unknown> }): Promise<{ count: number }>;
+    upsert(a: { where: { market_channel_addressHash: { market: string; channel: string; addressHash: string } }; create: Record<string, unknown>; update: Record<string, unknown> }): Promise<SuppressionRow>;
   };
 }
 /** The three Prisma queries that used to sit in the Marketplace (patient-notice counts, handoff lookups and replay), written once on the owner. Semantics are copied verbatim from those call sites and pinned by tests. */
@@ -144,5 +181,23 @@ export class PrismaCommsOwnerStore implements CommsOwnerStore {
     const ids: string[] = [];
     for (const m of failed) { const r = await this.prisma.message.updateMany({ where: { id: m.id, sub, status: 'FAILED' }, data: { status: 'SCHEDULED', scheduledFor: now, reason: null } }); if (r.count) ids.push(m.id); }
     return ids;
+  }
+  listSuppressions(q: { includeLifted: boolean; take: number }): Promise<SuppressionRow[]> {
+    return this.prisma.communicationSuppression.findMany({ where: q.includeLifted ? {} : { liftedAt: null }, orderBy: { createdAt: 'desc' }, take: Math.min(q.take, COMMS_LIMITS.suppressions) });
+  }
+  async suppressionStatus(id: string) {
+    const r = await this.prisma.communicationSuppression.findUnique({ where: { id } });
+    return r ? { id: r.id, liftedAt: r.liftedAt } : null;
+  }
+  addSuppression(i: { market: string; channel: string; reason: string; source: string; addressHash: string }): Promise<SuppressionRow> {
+    return this.prisma.communicationSuppression.upsert({
+      where: { market_channel_addressHash: { market: i.market, channel: i.channel, addressHash: i.addressHash } },
+      create: { market: i.market, channel: i.channel, addressHash: i.addressHash, reason: i.reason, source: i.source },
+      update: { liftedAt: null, reason: i.reason, source: i.source },
+    });
+  }
+  async liftSuppression(id: string): Promise<boolean> {
+    const r = await this.prisma.communicationSuppression.updateMany({ where: { id, liftedAt: null }, data: { liftedAt: new Date() } });
+    return r.count > 0;
   }
 }

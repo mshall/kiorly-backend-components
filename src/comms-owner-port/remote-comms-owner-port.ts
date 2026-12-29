@@ -2,7 +2,7 @@ import { HttpPortTransport, PortError, PortUnavailableError } from '../service-p
 import { PORT_DEFS } from '../common/ports/port-definitions';
 import {
   COMMS_OWNER_ERROR, COMMS_OWNER_PORT_NAME, CommsOwnerPortError, assertCommsOwnerCall,
-  type CommsOwnerOp, type CommsOwnerPort, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type PreferenceQuery, type TemplateSourceAnswer, type TemplateSourceQuery, type PreferenceView,
+  type AddSuppressionAnswer, type AddSuppressionCommand, type CommsOwnerOp, type CommsOwnerPort, type LiftSuppressionAnswer, type LiftSuppressionCommand, type SuppressionListAnswer, type SuppressionListQuery, type SuppressionStatusAnswer, type SuppressionStatusQuery, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type PreferenceQuery, type TemplateSourceAnswer, type TemplateSourceQuery, type PreferenceView,
   type PreferencesAnswer, type RequeueFailedCommand, type RequeueFailedView, type SentSinceAnswer, type SentSinceQuery, type SetPreferenceCommand,
 } from '../common/ports/comms-owner-port';
 
@@ -34,6 +34,10 @@ export class RemoteCommsOwnerPort implements CommsOwnerPort {
   marketingSentSince(q: SentSinceQuery) { return this.call<SentSinceAnswer>('marketingSentSince', q); }
   messageStatus(q: MessageStatusQuery) { return this.call<MessageStatusAnswer>('messageStatus', q); }
   activeTemplate(q: TemplateSourceQuery) { return this.call<TemplateSourceAnswer>('activeTemplate', q); }
+  listSuppressions(q: SuppressionListQuery) { return this.call<SuppressionListAnswer>('listSuppressions', q); }
+  suppressionStatus(q: SuppressionStatusQuery) { return this.call<SuppressionStatusAnswer>('suppressionStatus', q); }
+  addSuppression(c: AddSuppressionCommand) { return this.call<AddSuppressionAnswer>('addSuppression', c); }
+  liftSuppression(c: LiftSuppressionCommand) { return this.call<LiftSuppressionAnswer>('liftSuppression', c); }
   setPreference(c: SetPreferenceCommand) { return this.call<PreferenceView>('setPreference', c); }
   markRead(c: MarkReadCommand) { return this.call<{ ok: true }>('markRead', c); }
   requeueFailed(c: RequeueFailedCommand) { return this.call<RequeueFailedView>('requeueFailed', c); }
