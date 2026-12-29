@@ -1,11 +1,12 @@
 /**
- * Tri-state consent read contract (Q-693 Option B). Leaf module: no Prisma, no Nest module, no clock or network read at import.
+ * Tri-state consent read contract (Q-693 Option A parity; `NO_ROW` parity follow-up to 0.98.0). Leaf module: no Prisma, no Nest module, no clock or network read at import.
  *
  * Sibling of `consent-port.ts` (`effectiveConsent`), reusing its input/row types, row ordering (`latestConsentRow`), `ConsentRowSource` and
  * `ConsentPortError` / `CONSENT_ERROR_CODES` — nothing forked. Answers `{ state, version, asOf }` with `state` in `NO_ROW | NO_GRANT | GRANTED`:
- * unknown subject -> `NO_GRANT` (fail closed, never `NO_ROW` for a non-existent subject); known subject with zero rows for the purpose -> `NO_ROW`;
- * otherwise the latest row by `(createdAt desc, id desc)` decides `GRANTED` (`granted === true`) or `NO_GRANT` (`granted === false`).
- * Errors carry a fixed code and message only: never subject, purpose, row or cause.
+ * `NO_ROW` = zero `ConsentRecord` rows for `(sub, purpose)` — NOT gated on `PatientProfile` (a subject without a profile and with zero rows is `NO_ROW`,
+ * and orphan rows for a `sub` without `PatientProfile` follow the latest row's `granted`, matching pre-PR direct `ConsentRecord` lookup).
+ * Otherwise the latest row by `(createdAt desc, id desc)` decides `GRANTED` (`granted === true`) or `NO_GRANT` (`granted === false`, explicit withdrawal only).
+ * Failures, timeouts, malformed answers and invalid input NEVER produce `NO_ROW`. Errors carry a fixed code and message only: never subject, purpose, row or cause.
  */
 import {
   CONSENT_ERROR_CODES, ConsentPortError, isValidConsentInput, latestConsentRow,
@@ -18,7 +19,7 @@ export const CONSENT_TRISTATE_PORT = { port: 'patient-identity', op: 'consentSta
 export const CONSENT_TRI_STATE_VALUES = ['NO_ROW', 'NO_GRANT', 'GRANTED'] as const;
 export type ConsentTriState = (typeof CONSENT_TRI_STATE_VALUES)[number];
 
-/** `NO_ROW` (known subject, zero rows for the purpose) always carries `version: null`; `NO_GRANT` covers explicit withdrawal and unknown subject (version null). */
+/** `NO_ROW` (zero rows for `(sub, purpose)` for any subject, `PatientProfile` or not) always carries `version: null`; `NO_GRANT` is ONLY explicit withdrawal (latest row `granted: false`, `version: row.version ?? null`). */
 export interface ConsentTriStateAnswer { state: ConsentTriState; version: string | null; asOf: string }
 export interface ConsentTriStateReadPort { consentState(input: ConsentReadInput): Promise<ConsentTriStateAnswer> }
 
@@ -62,31 +63,32 @@ function checkTriRows(rows: readonly ConsentRowInput[]): void {
 }
 
 /**
- * Owner-side tri-state read port over the same row source as `createConsentReadPort`. Invalid input -> `INPUT_INVALID` (400) before any source call; source throw ->
- * `SOURCE_UNAVAILABLE` (503, cause dropped); non-array or malformed rows -> `ROW_MALFORMED` (502). Unknown subject -> `NO_GRANT` (version null) without calling
- * `listRows` (orphan rows never grant and a non-existent subject never answers `NO_ROW`). Known subject with zero rows -> `NO_ROW`; otherwise `latestConsentRow`
- * (`createdAt desc, id desc`) decides `GRANTED` or `NO_GRANT` with `row.version ?? null`. Timeout is owned by the transport (`timeoutMs` 3000) / consumer race, matching
- * `createConsentReadPort`. Consumers validate remote answers with `parseConsentTriStateAnswer` and treat only `GRANTED` as an allow.
+ * Owner-side tri-state read port over a `listRows` row source (`Pick<ConsentRowSource, 'listRows'>` — a caller with only `listRows` satisfies it, and a full
+ * `ConsentRowSource` remains structurally compatible). `subjectExists` is NEVER called and `PatientProfile` is never consulted: `listRows(sub, purpose)` is called ONCE.
+ * Invalid input -> `INPUT_INVALID` (400) before any source call; `listRows` untyped throw/reject -> `SOURCE_UNAVAILABLE` (503, cause dropped; existing `ConsentPortError` passes
+ * through); non-array or malformed rows -> `ROW_MALFORMED` (502). Zero rows -> `NO_ROW` (version null) for ANY subject. Non-empty rows -> `latestConsentRow`
+ * (`createdAt desc, id desc`) decides `GRANTED` (`granted === true`) or `NO_GRANT` (explicit withdrawal, `granted === false`) with `row.version ?? null` — orphan rows for a
+ * `sub` without `PatientProfile` follow this exact rule, matching pre-PR direct `ConsentRecord` `findFirst` lookup. Failures, timeouts, malformed answers and invalid input never
+ * return `NO_ROW`. Timeout is owned by the transport (`timeoutMs` 3000) / consumer race, matching `createConsentReadPort`. Consumers validate remote answers with
+ * `parseConsentTriStateAnswer` and treat only `GRANTED` as an allow.
  */
-export function createConsentTriStateReadPort(source: ConsentRowSource, opts: { now?: () => Date } = {}): ConsentTriStateReadPort {
+export function createConsentTriStateReadPort(source: Pick<ConsentRowSource, 'listRows'>, opts: { now?: () => Date } = {}): ConsentTriStateReadPort {
   const now = opts.now ?? (() => new Date());
   return {
     async consentState(input: ConsentReadInput): Promise<ConsentTriStateAnswer> {
       if (!isValidConsentInput(input)) throw new ConsentPortError(CONSENT_ERROR_CODES.INPUT_INVALID);
       let sub: string, purpose: string;
       try { sub = input.sub; purpose = input.purpose; } catch { throw new ConsentPortError(CONSENT_ERROR_CODES.INPUT_INVALID); }
-      let exists: boolean;
       let rows: readonly ConsentRowInput[];
       try {
-        exists = await source.subjectExists(sub);
-        rows = exists ? await source.listRows(sub, purpose) : [];
+        rows = await source.listRows(sub, purpose);
       } catch (e) {
         if (e instanceof ConsentPortError) throw e;
         throw new ConsentPortError(CONSENT_ERROR_CODES.SOURCE_UNAVAILABLE);
       }
       const asOf = now().toISOString();
-      if (exists !== true) return { state: 'NO_GRANT', version: null, asOf };
       checkTriRows(rows);
+      if (rows.length === 0) return { state: 'NO_ROW', version: null, asOf };
       const last = latestConsentRow(rows);
       if (!last) return { state: 'NO_ROW', version: null, asOf };
       return { state: last.granted === true ? 'GRANTED' : 'NO_GRANT', version: last.version ?? null, asOf };

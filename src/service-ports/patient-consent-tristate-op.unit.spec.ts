@@ -1,5 +1,6 @@
 /**
- * Q-693 Option B: additive `patient-identity.consentState` tri-state read op. Pure leaf contract (`createConsentTriStateReadPort`,
+ * Q-693 Option A (follow-up after 0.98.0 Option B merged before ruling was read): `patient-identity.consentState` tri-state read op where
+ * `NO_ROW` = zero ConsentRecord rows for `(sub, purpose)` with NO `PatientProfile` gate. Pure leaf contract (`createConsentTriStateReadPort`,
  * `parseConsentTriStateAnswer`, `CONSENT_TRI_STATE_VALUES`, `CONSENT_TRISTATE_PORT`), owner `PatientService.consentStateRead` over mock
  * Prisma delegates, `SharedPortHandlers` LOCAL dispatch and signed HTTP REMOTE roundtrip over `PortServerController`. Synthetic rows only;
  * no DB, no real network, no flag value change, no schema/migration change. `effectiveConsent` and `CONSENT_ANSWER_FIELDS` stay untouched.
@@ -135,7 +136,7 @@ describe('Q-693 consentState: leaf registration and public barrel', () => {
 });
 
 describe('Q-693 consentState: pure owner-side tri-state read port', () => {
-  const portWith = (source: ConsentRowSource) => createConsentTriStateReadPort(source, { now: () => new Date(NOW.getTime()) });
+  const portWith = (source: Pick<ConsentRowSource, 'listRows'>) => createConsentTriStateReadPort(source, { now: () => new Date(NOW.getTime()) });
 
   it('known subject with no row for the purpose answers NO_ROW with version null and exact 3 keys', async () => {
     const s = sourceOf({ exists: true, rows: [] });
@@ -153,21 +154,25 @@ describe('Q-693 consentState: pure owner-side tri-state read port', () => {
     expect(await portWith(s2).consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'GRANTED', version: null, asOf: NOW_ISO });
   });
 
-  it('unknown subject fails closed as NO_GRANT with version null WITHOUT reading rows even when orphan grant rows exist', async () => {
-    const s = sourceOf({ exists: false, rows: [row('orphan', '2026-12-30T10:00:00.000Z', true)] });
+  it('subject without PatientProfile and zero rows answers NO_ROW with version null and never calls subjectExists (Option A ruling)', async () => {
+    // Ruling Option A explicitly updates the old unknown-subject = NO_GRANT expectation: NO_ROW is zero rows for (sub, purpose), never gated on PatientProfile.
+    const s = sourceOf({ exists: false, rows: [] });
     const ans = await portWith(s).consentState({ sub: SUB, purpose: PURPOSE });
-    expect(ans).toEqual({ state: 'NO_GRANT', version: null, asOf: NOW_ISO });
-    expect(ans.state).not.toBe('NO_ROW');
-    expect(s.listRows).not.toHaveBeenCalled();
+    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO });
+    expect(ans.state).toBe('NO_ROW');
+    expect(s.subjectExists).not.toHaveBeenCalled();
+    expect(s.listRows).toHaveBeenCalledTimes(1);
+    expect(s.listRows).toHaveBeenCalledWith(SUB, PURPOSE);
   });
 
-  it('non-true subjectExists answers NO_GRANT (never grants on a non-boolean existence answer)', async () => {
+  it('subjectExists non-boolean returns are never consulted; non-granted latest row answers NO_GRANT with version null', async () => {
     for (const val of [undefined, null, 0, 1, 'false']) {
-      const s = sourceOf({ rows: [row('r1', ISO, true)] });
+      const s = sourceOf({ rows: [row('r1', ISO, false, null)] });
       s.subjectExists.mockResolvedValueOnce(val as never);
       const ans = await portWith(s).consentState({ sub: SUB, purpose: PURPOSE });
       expect(ans.state).toBe('NO_GRANT');
       expect(ans.version).toBeNull();
+      expect(s.subjectExists).not.toHaveBeenCalled();
     }
   });
 
@@ -254,10 +259,12 @@ describe('Q-693 consentState: pure owner-side tri-state read port', () => {
       }
     });
 
-    it('3) CONSENT_SOURCE_UNAVAILABLE 503 on throwing/rejecting subjectExists or listRows, dropping the cause (never echoing CANARY/subject)', async () => {
+    it('3) CONSENT_SOURCE_UNAVAILABLE 503 on listRows async/sync source failure, dropping the cause (never echoing CANARY/subject)', async () => {
       const canaryErr = new Error(`${CANARY} sub=${SUB} purpose=${PURPOSE}`);
-      const sSubjReject = sourceOf({ onSubject: async () => { throw canaryErr; } });
-      const r1 = await refusal(() => portWith(sSubjReject).consentState({ sub: SUB, purpose: PURPOSE }));
+      // Fixture-only adjustment for Option A: port no longer calls subjectExists, so all source-failure fixtures reject/throw on listRows. Status/code assertions unchanged.
+      const sListReject = sourceOf({ rows: [] });
+      sListReject.listRows.mockRejectedValueOnce(canaryErr);
+      const r1 = await refusal(() => portWith(sListReject).consentState({ sub: SUB, purpose: PURPOSE }));
       expect(r1.e).toBeInstanceOf(ConsentPortError);
       expect(r1.status).toBe(503);
       expect(r1.code).toBe(CONSENT_ERROR_CODES.SOURCE_UNAVAILABLE);
@@ -265,7 +272,7 @@ describe('Q-693 consentState: pure owner-side tri-state read port', () => {
       expect(r1.msg).not.toContain(SUB);
 
       const sSyncThrow = sourceOf({});
-      sSyncThrow.subjectExists.mockImplementationOnce(() => { throw canaryErr; });
+      sSyncThrow.listRows.mockImplementationOnce(() => { throw canaryErr; });
       const r2 = await refusal(() => portWith(sSyncThrow).consentState({ sub: SUB, purpose: PURPOSE }));
       expect(r2.status).toBe(503);
       expect(r2.code).toBe(CONSENT_ERROR_CODES.SOURCE_UNAVAILABLE);
@@ -280,7 +287,7 @@ describe('Q-693 consentState: pure owner-side tri-state read port', () => {
 
       // typed ConsentPortError from source passes through unchanged (mirrors createConsentReadPort)
       const typed = sourceOf({});
-      typed.subjectExists.mockRejectedValueOnce(new ConsentPortError(CONSENT_ERROR_CODES.TIMEOUT));
+      typed.listRows.mockRejectedValueOnce(new ConsentPortError(CONSENT_ERROR_CODES.TIMEOUT));
       const r4 = await refusal(() => portWith(typed).consentState({ sub: SUB, purpose: PURPOSE }));
       expect(r4.code).toBe(CONSENT_ERROR_CODES.TIMEOUT);
       expect(r4.status).toBe(504);
@@ -477,15 +484,26 @@ describe('Q-693 consentState: PatientService owner integration and SharedPortHan
     expect(await h3.patients.hasConsent(SUB, PURPOSE as never)).toBe(true);
   });
 
-  it('unknown subject answers NO_GRANT version null WITHOUT listRows even with orphan rows, and never NO_ROW', async () => {
+  it('subject without PatientProfile answers NO_ROW on zero rows, and orphan rows follow latest granted (never reads PatientProfile)', async () => {
+    // Option A: owner no longer queries PatientProfile for consentState; an absent profile with zero rows answers NO_ROW, orphan rows follow the latest row.
+    const hEmpty = harness([], []);
+    const emptyAns = await hEmpty.call({ sub: SUB, purpose: PURPOSE });
+    expect(emptyAns).toMatchObject({ state: 'NO_ROW', version: null });
+    expect(hEmpty.db.profileFind).not.toHaveBeenCalled();
+    expect(hEmpty.db.cmFindMany).toHaveBeenCalledTimes(1);
+
     const orphan = makeConsentRows([['r-orphan', '2026-12-28T10:00:00.000Z', true, 'v-orphan']])[0];
     const h = harness([], [orphan]);
     const ans = await h.call({ sub: SUB, purpose: PURPOSE });
-    expect(ans).toMatchObject({ state: 'NO_GRANT', version: null });
+    expect(ans).toMatchObject({ state: 'GRANTED', version: 'v-orphan' });
     expect(ans.state).not.toBe('NO_ROW');
-    expect(h.db.cmFindMany).not.toHaveBeenCalled();
+    expect(h.db.profileFind).not.toHaveBeenCalled();
+    expect(h.db.cmFindMany).toHaveBeenCalledTimes(1);
     const direct = await h.patients.consentStateRead({ sub: SUB, purpose: PURPOSE });
-    expect(parseConsentTriStateAnswer(direct)).toEqual(ans);
+    // owner calls use wall clock, so two sequential calls may cross a millisecond: compare state/version strictly and parse asOf via contract parser
+    expect(parseConsentTriStateAnswer(direct)).toMatchObject({ state: ans.state, version: ans.version });
+    expect(Number.isFinite(Date.parse(direct.asOf))).toBe(true);
+    expect(h.db.profileFind).not.toHaveBeenCalled();
   });
 
   it('closed owner input refuses extra keys, missing keys and hostile Proxies with 400 INPUT_INVALID and zero DB reads', async () => {
@@ -527,7 +545,8 @@ describe('Q-693 consentState: PatientService owner integration and SharedPortHan
     expect(r1.msg).not.toContain(CANARY);
 
     const h2 = harness([PROFILE], makeConsentRows([['r1', ISO, true]]));
-    h2.db.profileFind.mockRejectedValueOnce(new Error(`${CANARY} profile down`));
+    // Fixture-only adjustment for Option A: consentState never queries profileFind, so DB source failure is injected on cmFindMany. 503 expectation unchanged.
+    h2.db.cmFindMany.mockRejectedValueOnce(new Error(`${CANARY} db source down`));
     const r2 = await refusal(() => h2.call({ sub: SUB, purpose: PURPOSE }));
     expect(r2.status).toBe(503);
     expect(r2.code).toBe(CONSENT_ERROR_CODES.SOURCE_UNAVAILABLE);
@@ -616,8 +635,12 @@ describe('Q-693 consentState: signed HTTP REMOTE roundtrip over PortServerContro
     const rEmpty = remoteRig([PROFILE], []);
     expect(parseConsentTriStateAnswer(await rEmpty.clients.call('patient-identity', OP, { sub: SUB, purpose: PURPOSE }))).toMatchObject({ state: 'NO_ROW', version: null });
     const rUnknown = remoteRig([], makeConsentRows([['orphan1', ISO, true]]));
-    expect(parseConsentTriStateAnswer(await rUnknown.clients.call('patient-identity', OP, { sub: SUB, purpose: PURPOSE }))).toMatchObject({ state: 'NO_GRANT', version: null });
-    expect(rUnknown.db.cmFindMany).not.toHaveBeenCalled();
+    expect(parseConsentTriStateAnswer(await rUnknown.clients.call('patient-identity', OP, { sub: SUB, purpose: PURPOSE }))).toMatchObject({ state: 'GRANTED', version: 'v1' });
+    expect(rUnknown.db.cmFindMany).toHaveBeenCalledTimes(1);
+    expect(rUnknown.db.profileFind).not.toHaveBeenCalled();
+    const rNoProfileNoRows = remoteRig([], []);
+    expect(parseConsentTriStateAnswer(await rNoProfileNoRows.clients.call('patient-identity', OP, { sub: SUB, purpose: PURPOSE }))).toMatchObject({ state: 'NO_ROW', version: null });
+    expect(rNoProfileNoRows.db.profileFind).not.toHaveBeenCalled();
 
     expect(r.fetchSpy.seenPaths).toEqual(['patient-identity.consentState']);
     expect(r.fetchSpy.deadlines).toEqual(['3000']);
@@ -633,5 +656,123 @@ describe('Q-693 consentState: signed HTTP REMOTE roundtrip over PortServerContro
     const unserved = await refusal(() => call({ sub: SUB, purpose: PURPOSE }));
     expect(unserved.status).toBe(404);
     expect(unserved.code).toBe('PORT_NOT_SERVED');
+  });
+});
+
+describe('Q-693 Option A parity: NO_ROW = zero rows for (sub, purpose), never gated on PatientProfile', () => {
+  const throwingSubjectExists = () => jest.fn(() => { throw new Error(`${CANARY} subjectExists must never be called`); });
+
+  it('listRows-only source (no subjectExists property at all) with zero rows resolves NO_ROW version null and calls listRows once', async () => {
+    const listRows = jest.fn(async () => [] as ConsentRowInput[]);
+    const port = createConsentTriStateReadPort({ listRows }, { now: () => new Date(NOW.getTime()) });
+    const ans = await port.consentState({ sub: SUB, purpose: PURPOSE });
+    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO });
+    expect(parseConsentTriStateAnswer(ans)).toEqual(ans);
+    expect(listRows).toHaveBeenCalledTimes(1);
+    expect(listRows).toHaveBeenCalledWith(SUB, PURPOSE);
+  });
+
+  it('throwing subjectExists spy is never invoked; zero rows -> NO_ROW; non-array rows still CONSENT_ROW_MALFORMED 502 (never NO_ROW)', async () => {
+    const subjectExists = throwingSubjectExists();
+    const listRows = jest.fn(async () => [] as ConsentRowInput[]);
+    const port = createConsentTriStateReadPort({ subjectExists, listRows } as never, { now: () => new Date(NOW.getTime()) });
+    const ans = await port.consentState({ sub: SUB, purpose: PURPOSE });
+    expect(ans).toEqual({ state: 'NO_ROW', version: null, asOf: NOW_ISO });
+    expect(subjectExists).not.toHaveBeenCalled();
+    expect(listRows).toHaveBeenCalledTimes(1);
+
+    const listNonArray = jest.fn(async () => null);
+    const badPort = createConsentTriStateReadPort({ subjectExists, listRows: listNonArray } as never);
+    const r = await refusal(() => badPort.consentState({ sub: SUB, purpose: PURPOSE }));
+    expect(r.code).toBe(CONSENT_ERROR_CODES.ROW_MALFORMED);
+    expect(r.status).toBe(502);
+    expect(subjectExists).not.toHaveBeenCalled();
+  });
+
+  it('orphan rows for sub without PatientProfile follow latest row (NO_GRANT then GRANTED) on pure port and owner without reading PatientProfile', async () => {
+    // Pure port: two orders of (older grant, newer withdraw) vs (older withdraw, newer grant)
+    const subjectExists = throwingSubjectExists();
+    const olderGrantNewerDeny = [row('o1', '2026-12-28T10:00:00.000Z', true, 'old-grant'), row('o2', '2026-12-29T10:00:00.000Z', false, 'new-deny')];
+    const olderDenyNewerGrant = [row('o1', '2026-12-28T10:00:00.000Z', false, 'old-deny'), row('o2', '2026-12-29T10:00:00.000Z', true, 'new-grant')];
+    const p1 = createConsentTriStateReadPort({ subjectExists, listRows: async () => olderGrantNewerDeny } as never, { now: () => new Date(NOW.getTime()) });
+    expect(await p1.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'NO_GRANT', version: 'new-deny', asOf: NOW_ISO });
+    const p2 = createConsentTriStateReadPort({ subjectExists, listRows: async () => olderDenyNewerGrant } as never, { now: () => new Date(NOW.getTime()) });
+    expect(await p2.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'GRANTED', version: 'new-grant', asOf: NOW_ISO });
+    expect(subjectExists).not.toHaveBeenCalled();
+
+    // Owner PatientService over mock Prisma with NO PatientProfile at all
+    const dbRows = makeConsentRows([['o1', '2026-12-28T10:00:00.000Z', true, 'old-grant'], ['o2', '2026-12-29T10:00:00.000Z', false, 'new-deny']]);
+    const h1 = harness([], dbRows);
+    expect(await h1.call({ sub: SUB, purpose: PURPOSE })).toMatchObject({ state: 'NO_GRANT', version: 'new-deny' });
+    expect(h1.db.profileFind).not.toHaveBeenCalled();
+
+    const h2 = harness([], makeConsentRows([['o1', '2026-12-28T10:00:00.000Z', false, 'old-deny'], ['o2', '2026-12-29T10:00:00.000Z', true, 'new-grant']]));
+    expect(await h2.call({ sub: SUB, purpose: PURPOSE })).toMatchObject({ state: 'GRANTED', version: 'new-grant' });
+    expect(h2.db.profileFind).not.toHaveBeenCalled();
+  });
+
+  it('equal-createdAt tie-break under Option A without profile: higher id wins both directions and subjectExists/PatientProfile never read', async () => {
+    const subjectExists = throwingSubjectExists();
+    const denyHigh = row('tie-z', ISO, false, 'v-deny-z'), grantLow = row('tie-a', ISO, true, 'v-grant-a');
+    for (const rows of [[denyHigh, grantLow], [grantLow, denyHigh]]) {
+      const p = createConsentTriStateReadPort({ subjectExists, listRows: async () => rows } as never, { now: () => new Date(NOW.getTime()) });
+      expect(await p.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'NO_GRANT', version: 'v-deny-z', asOf: NOW_ISO });
+    }
+    const grantHigh = row('tie-z', ISO, true, 'v-grant-z'), denyLow = row('tie-a', ISO, false, 'v-deny-a');
+    for (const rows of [[grantHigh, denyLow], [denyLow, grantHigh]]) {
+      const p = createConsentTriStateReadPort({ subjectExists, listRows: async () => rows } as never, { now: () => new Date(NOW.getTime()) });
+      expect(await p.consentState({ sub: SUB, purpose: PURPOSE })).toEqual({ state: 'GRANTED', version: 'v-grant-z', asOf: NOW_ISO });
+    }
+    expect(subjectExists).not.toHaveBeenCalled();
+
+    const h = harness([], makeConsentRows([['tie-a', ISO, true, 'v-a'], ['tie-z', ISO, false, 'v-z']]));
+    expect(await h.call({ sub: SUB, purpose: PURPOSE })).toMatchObject({ state: 'NO_GRANT', version: 'v-z' });
+    expect(h.db.profileFind).not.toHaveBeenCalled();
+  });
+
+  it('four failure reasons and timeout under Option A NEVER produce NO_ROW (and listRows is never called for invalid input)', async () => {
+    const subjectExists = throwingSubjectExists();
+    // 1. invalid input 400 before listRows
+    const srcInvalid = { subjectExists, listRows: jest.fn(async () => []) };
+    const pInv = createConsentTriStateReadPort(srcInvalid);
+    for (const bad of [null, {}, { sub: '', purpose: PURPOSE }, { sub: SUB, purpose: 'bad' }]) {
+      const r = await refusal(() => pInv.consentState(bad as never));
+      expect(r.status).toBe(400);
+      expect(r.code).toBe(CONSENT_ERROR_CODES.INPUT_INVALID);
+      expect((r.e as Row)?.state).not.toBe('NO_ROW');
+    }
+    expect(srcInvalid.listRows).not.toHaveBeenCalled();
+
+    // 2. malformed single-element row 502 ROW_MALFORMED
+    const pBadRow = createConsentTriStateReadPort({ listRows: async () => [{ id: '', createdAt: 'garbage', granted: true }] }, { now: () => new Date(NOW.getTime()) });
+    const rRow = await refusal(() => pBadRow.consentState({ sub: SUB, purpose: PURPOSE }));
+    expect(rRow.status).toBe(502);
+    expect(rRow.code).toBe(CONSENT_ERROR_CODES.ROW_MALFORMED);
+
+    // 3. source failure 503 SOURCE_UNAVAILABLE (cause dropped, never NO_ROW)
+    const pSrc = createConsentTriStateReadPort({ subjectExists, listRows: async () => { throw new Error(CANARY); } } as never);
+    const rSrc = await refusal(() => pSrc.consentState({ sub: SUB, purpose: PURPOSE }));
+    expect(rSrc.status).toBe(503);
+    expect(rSrc.code).toBe(CONSENT_ERROR_CODES.SOURCE_UNAVAILABLE);
+    expect(rSrc.msg).not.toContain(CANARY);
+    expect(subjectExists).not.toHaveBeenCalled();
+
+    // 4. consumer parse malformed answer 502 ANSWER_MALFORMED (NO_ROW + non-null version never parses as NO_ROW)
+    for (const badAns of [{ state: 'NO_ROW', version: 'v1', asOf: NOW_ISO }, { state: 'NO_ROW', version: null, asOf: 'bad' }, { state: 'GRANTED', version: null, asOf: NOW_ISO, extra: 1 }]) {
+      const rAns = await refusal(() => parseConsentTriStateAnswer(badAns));
+      expect(rAns.status).toBe(502);
+      expect(rAns.code).toBe(CONSENT_ERROR_CODES.ANSWER_MALFORMED);
+      expect((rAns.e as Row)?.state).not.toBe('NO_ROW');
+    }
+
+    // 5. timeout on hanging listRows: transport/consumer race rejects/times out and never returns a NO_ROW answer
+    const hanging = createConsentTriStateReadPort({ listRows: () => new Promise<readonly ConsentRowInput[]>(() => {}) });
+    const TIMEOUT_SENTINEL = Symbol('timeout');
+    const raced = await Promise.race([
+      hanging.consentState({ sub: SUB, purpose: PURPOSE }),
+      new Promise<typeof TIMEOUT_SENTINEL>((res) => setTimeout(() => res(TIMEOUT_SENTINEL), 25)),
+    ]);
+    expect(raced).toBe(TIMEOUT_SENTINEL);
+    expect((raced as unknown as ConsentTriStateAnswer)?.state).not.toBe('NO_ROW');
   });
 });

@@ -425,9 +425,10 @@ export class PatientService implements OnModuleInit {
   }
 
   /**
-   * Q-693 Option B additive `patient-identity.consentState` owner read. Same closed `{ sub, purpose }` input rule, Prisma delegates, narrow `select` and error
-   * mapping as `effectiveConsentRead` (which is unchanged). Tri-state answer `{ state, version, asOf }`: unknown subject -> `NO_GRANT` (fail closed, never
-   * `NO_ROW`); known subject with no row -> `NO_ROW`; latest `(createdAt desc, id desc)` row decides `GRANTED` / `NO_GRANT`.
+   * Q-693 Option A `patient-identity.consentState` owner read (`NO_ROW` zero-row parity follow-up). Same closed `{ sub, purpose }` input rule, narrow `select` and
+   * error mapping family as `effectiveConsentRead` (which is unchanged and still checks `PatientProfile`), but `consentState` NEVER reads `PatientProfile` and calls
+   * only `ConsentRecord.findMany` once: zero rows for `(sub, purpose)` -> `NO_ROW` (`version: null`, even without `PatientProfile`); orphan rows follow the latest
+   * `(createdAt desc, id desc)` row — `GRANTED` when `granted` is true, `NO_GRANT` (explicit withdrawal only) when false. Failures/invalid input never return `NO_ROW`.
    */
   async consentStateRead(input: unknown): Promise<ConsentTriStateAnswer> {
     const bad = () => new ConsentPortError(CONSENT_ERROR_CODES.INPUT_INVALID);
@@ -437,7 +438,6 @@ export class PatientService implements OnModuleInit {
     try { keys = Object.keys(o); sub = o.sub; purpose = o.purpose; } catch { throw bad(); }
     if (keys.length !== 2 || !keys.includes('sub') || !keys.includes('purpose')) throw bad();
     const port = createConsentTriStateReadPort({
-      subjectExists: async (s) => (await this.prisma.patientProfile.findUnique({ where: { sub: s }, select: { sub: true } })) !== null,
       listRows: (s, p) => this.prisma.consentRecord.findMany({ where: { sub: s, purpose: p }, select: { id: true, createdAt: true, granted: true, version: true } }),
     });
     return parseConsentTriStateAnswer(await port.consentState({ sub, purpose } as ConsentReadInput));
