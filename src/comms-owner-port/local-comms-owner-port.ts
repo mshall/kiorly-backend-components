@@ -16,7 +16,7 @@ export interface CommsOwnerEngagement {
 export interface PreferenceRow { channel: string; enabled: boolean; quietStart: number | null; quietEnd: number | null }
 /** One ACTIVE comms template row as the source layer needs it (no bodies of other kinds, no variables/purposes). */
 export interface TemplateSourceRow { key: string; version: number; subjectEn: string | null; subjectAr: string | null; textEn: string; textAr: string }
-export interface MessageRow { id: string; sub?: string; status: string; channel: string; createdAt: Date; sentAt: Date | null; params?: unknown }
+export interface MessageRow { id: string; sub?: string; status: string; channel: string; templateId: string; createdAt: Date; sentAt: Date | null; params?: unknown }
 /** The owner-side reads and the one bulk write that EngagementService has no method for (they moved here from the Marketplace call sites; see PrismaCommsOwnerStore). */
 export interface CommsOwnerStore {
   preferences(sub: string, channel?: string): Promise<PreferenceRow[]>;
@@ -86,7 +86,7 @@ export class LocalCommsOwnerPort implements CommsOwnerPort {
     const rows = await this.store.messages(q as { sub: string; id?: string; dedupeKey?: string; dedupeKeyPrefix?: string; limit?: number });
     // a message of another subject (or without a subject) answers exactly like a missing one, whatever the store returned
     const mine = rows.filter((r) => r.sub === q.sub);
-    return { items: mine.map((r) => ({ id: r.id, status: r.status, channel: r.channel, createdAt: iso(r.createdAt)!, sentAt: iso(r.sentAt), ...(noticeParams(r.params) ? { noticeParams: noticeParams(r.params) } : {}) })), asOf: asOf() };
+    return { items: mine.map((r) => ({ id: r.id, status: r.status, channel: r.channel, createdAt: iso(r.createdAt)!, sentAt: iso(r.sentAt), templateId: r.templateId, ...(noticeParams(r.params) ? { noticeParams: noticeParams(r.params) } : {}) })), asOf: asOf() };
   }
   async setPreference(c: SetPreferenceCommand): Promise<PreferenceView> {
     assertCommsOwnerCall('setPreference', c);

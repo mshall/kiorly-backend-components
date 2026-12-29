@@ -155,6 +155,14 @@ describe.each([['local', direct], ['remote', remote]] as const)('CommsOwnerPort 
     expect((await r.port.messageStatus({ sub: 's1', dedupeKey: 'pn:K:s1:e1:INAPP' })).items).toHaveLength(1);
     expect((await r.port.messageStatus({ sub: 's1', dedupeKeyPrefix: 'LAB_RESULT_RELEASED:rec1:1:' })).items.map((i) => i.id)).toEqual(['x1']);
   });
+  it('messageStatus carries templateId (patient-notice.resolve keeps its TEMPLATE_IDS check on the owner view)', async () => {
+    // W1 slice 3 (P12-02-2): patient-notice.resolve must reject a message whose template is not in its notice set. The port view already
+    // carries the allow-listed noticeParams; templateId is the identifier the caller checks (never a body or an address).
+    r.owner.msg({ id: 'n1', sub: 's1', templateId: 'TPL_NOTICE', dedupeKey: 'pn:K:s1:e1:INAPP', params: { kind: 'K', ref: 'r1', refType: 'RESULT' } });
+    expect((await r.port.messageStatus({ sub: 's1', id: 'n1' })).items[0]).toMatchObject({ id: 'n1', templateId: 'TPL_NOTICE' });
+    expect((await r.port.messageStatus({ sub: 's1', dedupeKey: 'pn:K:s1:e1:INAPP' })).items[0]).toMatchObject({ templateId: 'TPL_NOTICE' });
+    expect((await r.port.messageStatus({ sub: 's2', id: 'n1' })).items).toEqual([]);
+  });
   it('activeTemplate: the ACTIVE newest row for one key as its source texts only; other statuses, keys and older versions never win; no row -> null', async () => {
     r.owner.templates.push(
       { key: 'kiorly.otp', version: 1, status: 'ACTIVE', subjectEn: 'old subject', subjectAr: 'قديم', textEn: 'old body', textAr: 'قديم' },
@@ -355,7 +363,7 @@ describe('W836 findings batch (F1 to F4, M1, M2)', () => {
     for (const q of [{ dedupeKey: 'LAB_RESULT_RELEASED:r:1:A' }, { dedupeKeyPrefix: 'LAB_RESULT_RELEASED:r:1:' }, { id: 'a1' }]) await expect(o.local.messageStatus(q as never)).rejects.toMatchObject({ status: 400 });
   });
   it('F1 (mutant B of W789): the LOCAL port drops a row of another subject or without a subject even when the store returns one', async () => {
-    const o = new Owner(); const mk = (id: string, sub?: string): MessageRow => ({ id, sub, status: 'SENT', channel: 'PUSH', createdAt: new Date(), sentAt: null });
+    const o = new Owner(); const mk = (id: string, sub?: string): MessageRow => ({ id, sub, status: 'SENT', channel: 'PUSH', templateId: 'TPL_X', createdAt: new Date(), sentAt: null });
     const port = new LocalCommsOwnerPort(o.engagement, { preferences: async () => [], count: async () => 0, messages: async () => [mk('x', 's2'), mk('y'), mk('z', 's1')], requeueFailed: async () => [], templateSource: async () => null });
     expect((await port.messageStatus({ sub: 's1', id: 'z' })).items.map((i) => i.id)).toEqual(['z']);
   });

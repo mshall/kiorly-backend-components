@@ -31,7 +31,7 @@ export interface InboxAnswer { items: Array<Record<string, unknown>>; asOf: stri
 export interface CountAnswer { counts: number[]; asOf: string }
 /** newest first, at most COMMS_LIMITS.sentSince rows; `truncated` is true when there were more */
 export interface SentSinceAnswer { sentAt: string[]; truncated: boolean; asOf: string }
-export interface MessageStatusView { id: string; status: string; channel: string; createdAt: string; sentAt: string | null; /** only the keys `kind`, `ref`, `refType` of the message params, never a body or an address */ noticeParams?: { kind?: string; ref?: string; refType?: string } }
+export interface MessageStatusView { id: string; status: string; channel: string; createdAt: string; sentAt: string | null; /** the template identifier of the row (an id, never a body or an address): patient-notice.resolve checks it against its notice set */ templateId: string; /** only the keys `kind`, `ref`, `refType` of the message params, never a body or an address */ noticeParams?: { kind?: string; ref?: string; refType?: string } }
 export interface MessageStatusAnswer { items: MessageStatusView[]; asOf: string }
 
 /** W1 comms owner-port addition (CommsTemplate source read): one ACTIVE template by key, newest version; no list-all. */

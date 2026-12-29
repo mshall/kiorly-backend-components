@@ -2,6 +2,15 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.95.0 (minor, additive; W1 comms owner-port slice 3: `messageStatus` view carries `templateId`; no flag, no gate, no schema/migration)
+
+W1 comms owner-port follow-up (Q-677; claim REQUEST `20261229T1250Z`). The Marketplace's remaining direct `Message` reads (11 sites in `patient-notice`, `handoff` and `send-gate`) will move to the existing comms-owner ops; `patient-notice.resolve` checks that a notice's template is in its notice set, which needs the message's template identifier on the owner view.
+
+- **Additive field `templateId: string` on `MessageStatusView`** (`src/common/ports/comms-owner-port.ts`): an identifier only (never a body or an address), returned by `messageStatus` for every form (by id, by dedupeKey, by allow-listed prefix).
+- **Owner implementation** (`src/comms-owner-port/local-comms-owner-port.ts`): `MessageRow` gains `templateId`; the owner maps it verbatim into each view. No new query, no new op, no schema/migration, no change to subject scoping or to the allow-listed `noticeParams`.
+- **Tests (red first):** `src/comms-owner-port/comms-owner-port.contract.unit.spec.ts` new contract test `messageStatus carries templateId` (failed in both LOCAL and REMOTE before the change; contract suite **53/53** after, LOCAL + REMOTE). `src/pay/pay-admin-owner-seam.unit.spec.ts` T-23 pin bumped to 0.95.0.
+- **No flag value, no gate/MFA change, no deploy; LOCAL and REMOTE answers stay identical.**
+
 ## 0.94.0 (minor, additive; W1 comms owner-port: `CommsTemplate` source read op `activeTemplate` and its `content-i18n` caller; no flag, no gate, no schema/migration)
 
 1100Z ORDER item 3 (comms W1: `ChannelDeadLetter`, `CommsTemplate`, `Communication`), claim-first REQUEST `20261229T1045Z` and scoping finding `20261229T1050Z`. On today's main the only cross-owner read among the three tables was `content-i18n.service.ts` `sourceOf('COMMS_TEMPLATE')` reading the comms-owned `CommsTemplate` row directly; `ChannelDeadLetter` and `Communication` are touched only inside owner-zone modules and Marketplace has 0 direct reads of the three. This is the first bounded slice; full W1 (19 models / 35 gap sites) remains a separate, larger claim.

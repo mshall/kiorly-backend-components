@@ -12,13 +12,15 @@ This release adds the port only. LOCAL is the default, nothing is routed, no con
 | `listInApp` | read | `EngagementService.inbox` (INAPP, SENT, newest first, at most 100) | none |
 | `countRecent` | read | 1 to 4 windows (at most 31 days), 1 to 50 template ids, channel not INAPP, status SENT and or SCHEDULED | none |
 | `marketingSentSince` | read | `EngagementService.marketingSentSince` | none |
-| `messageStatus` | read | by id and sub, by dedupeKey, or by allow-listed prefix; answers status and three notice params (`kind`, `ref`, `refType`) only | none |
+| `messageStatus` | read | by id and sub, by dedupeKey, or by allow-listed prefix; answers status, `templateId` and three notice params (`kind`, `ref`, `refType`) only | none |
 | `activeTemplate` | read | **W1 addition (2026-12-29):** the ACTIVE `CommsTemplate` row for one key (newest version) as `{ key, version, subjectEn, subjectAr, textEn, textAr }` or `null`; no list-all, no other column | none |
 | `setPreference` | command | `EngagementService.setPreference`; one-way ratchet | `commsOwnerKey.setPreference` (one per logical call) |
 | `markRead` | command | `EngagementService.markRead` | `commsOwnerKey.markRead` |
 | `requeueFailed` | command | FAILED to SCHEDULED under an allow-listed prefix (`LAB_RESULT_RELEASED:`), then `EngagementService.deliver` | `commsOwnerKey.requeueFailed` |
 
 Rules (`assertCommsOwnerCall`, both sides of the wire): `sub` required on every call except `requeueFailed`; closed channel, source and prefix lists; bounded windows, template sets and pages; a state change needs an idempotency key of 8 to 120 safe characters, one per logical call (never a digest of the values: ON, OFF, ON are three effects); only `source: 'PATIENT'` may send `enabled: true` (`403 COMMS_OWNER_RATCHET` otherwise; `STOP_KEYWORD` and `SYSTEM` only disable or change quiet hours). No address, no message body and no other `params` key ever leaves the owner.
+
+**W1 slice 3 addition (2026-12-29, 0.95.0) — `templateId` on `messageStatus`.** `MessageStatusView` now also carries `templateId` (the row's template identifier, never a body or an address) so `patient-notice.resolve` can keep its `TEMPLATE_IDS` check while reading through the port. Additive field only: same ops, same queries, same subject scoping, same 3-param allow-list on `noticeParams`.
 
 **W1 addition (2026-12-29, 0.94.0) — `CommsTemplate` source read.** `activeTemplate` is the one read that is not subject-scoped: it takes a template key (`<product>.<name>`, e.g. `kiorly.otp`) and returns source texts only; a key is not personal data. It routes the last cross-owner `CommsTemplate` read in the kernel (`content-i18n.service.ts` `sourceOf('COMMS_TEMPLATE')`) through the owner port: LOCAL (default; the owner store reads the ACTIVE row) or REMOTE (`COMMS_OWNER_PORT_REMOTE=true`, signed call). No port wired or no ACTIVE row falls back to the in-code generic source only (`*.otp`), never to a local table read. Additive: no schema, no migration, no flag, no behaviour change in LOCAL for an existing ACTIVE row.
 
