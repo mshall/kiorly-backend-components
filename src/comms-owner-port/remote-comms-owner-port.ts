@@ -2,7 +2,7 @@ import { HttpPortTransport, PortError, PortUnavailableError } from '../service-p
 import { PORT_DEFS } from '../common/ports/port-definitions';
 import {
   COMMS_OWNER_ERROR, COMMS_OWNER_PORT_NAME, CommsOwnerPortError, assertCommsOwnerCall,
-  type CommsOwnerOp, type CommsOwnerPort, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type PreferenceQuery, type PreferenceView,
+  type CommsOwnerOp, type CommsOwnerPort, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type PreferenceQuery, type TemplateSourceAnswer, type TemplateSourceQuery, type PreferenceView,
   type PreferencesAnswer, type RequeueFailedCommand, type RequeueFailedView, type SentSinceAnswer, type SentSinceQuery, type SetPreferenceCommand,
 } from '../common/ports/comms-owner-port';
 
@@ -33,6 +33,7 @@ export class RemoteCommsOwnerPort implements CommsOwnerPort {
   countRecent(q: CountQuery) { return this.call<CountAnswer>('countRecent', q); }
   marketingSentSince(q: SentSinceQuery) { return this.call<SentSinceAnswer>('marketingSentSince', q); }
   messageStatus(q: MessageStatusQuery) { return this.call<MessageStatusAnswer>('messageStatus', q); }
+  activeTemplate(q: TemplateSourceQuery) { return this.call<TemplateSourceAnswer>('activeTemplate', q); }
   setPreference(c: SetPreferenceCommand) { return this.call<PreferenceView>('setPreference', c); }
   markRead(c: MarkReadCommand) { return this.call<{ ok: true }>('markRead', c); }
   requeueFailed(c: RequeueFailedCommand) { return this.call<RequeueFailedView>('requeueFailed', c); }

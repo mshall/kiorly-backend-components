@@ -72,6 +72,7 @@ export const PORT_DEFS = {
       countRecent: { mutating: false, timeoutMs: 3000 },
       marketingSentSince: { mutating: false, timeoutMs: 3000 },
       messageStatus: { mutating: false, timeoutMs: 3000 },
+      activeTemplate: { mutating: false, timeoutMs: 3000 },
       setPreference: { mutating: true, timeoutMs: 8000 },
       markRead: { mutating: true, timeoutMs: 5000 },
       requeueFailed: { mutating: true, timeoutMs: 10000 },
