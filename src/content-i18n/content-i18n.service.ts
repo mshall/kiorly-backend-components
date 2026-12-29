@@ -4,7 +4,7 @@ import { smsSegments } from '@kiorly/contracts/notify';
 import type { AuthUser } from '../common/auth';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../common/errors';
 import { FlagsService } from '../control-plane/flags-service-public';
-import { COMMS_OWNER_PORT, type CommsOwnerPort } from '../common/ports/comms-owner-port';
+import { COMMS_OWNER_PORT, isCommsTemplateKey, type CommsOwnerPort } from '../common/ports/comms-owner-port';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import {
@@ -75,7 +75,8 @@ export class ContentI18nService {
       const generic = staticSource(entity, commsKeyCandidates(entityKey).at(-1)!, field) ?? staticSource(entity, entityKey, field);
       // W1 comms owner-port slice: the ACTIVE hub template (an ops-edited comms-owned row) is read through the comms owner port (LOCAL or REMOTE),
       // never through a local Prisma delegate on the comms-owned table. No port wired or no ACTIVE row -> the in-code generic source only.
-      const active = this.comms ? (await this.comms.activeTemplate({ key: entityKey })).template : null;
+      // Generic in-code sources are keyed `*.<name>`; an odd editor key is not sent to the port (it would answer 400) and falls through to 404.
+      const active = this.comms && isCommsTemplateKey(entityKey) ? (await this.comms.activeTemplate({ key: entityKey })).template : null;
       if (active && generic) {
         const en = field === 'subject' ? active.subjectEn ?? generic.en : active.textEn;
         const ar = field === 'subject' ? active.subjectAr ?? generic.ar : active.textAr;
