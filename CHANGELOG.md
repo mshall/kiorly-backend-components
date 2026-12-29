@@ -2,6 +2,20 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.96.0 (minor, additive; W1 comms owner-port slice 2: suppression admin and STOP write ops on `CommsOwnerPort`; no flag, no gate, no schema/migration)
+
+W1 slice 2 (Q-677 claim `20261229T1224Z` / addendum `1228Z`): the Marketplace super-admin suppression console and the inbound WhatsApp STOP path no longer read or write the comms-owned `CommunicationSuppression` table directly. Additive, same port and same fail-closed contract; `patient/consent/suppression.service.ts` stays owner-side.
+
+- **`listSuppressions` (read):** super-admin list, newest first, bounded (`take` 1..200, default 100), active-only unless `includeLifted: true`; view `{ id, market, channel, reason, source, createdAt, liftedAt, hashTail }` — only the last six characters of the address hash; never the address or the full hash.
+- **`suppressionStatus` (read):** `{ id, liftedAt }` or `null` for the lift-request guard; no address or hash.
+- **`addSuppression` (command):** accepts the keyed `addressHash` (the caller hashes with the shared platform `addressHash()`; the raw address never crosses the port), `market`, `channel` (WHATSAPP|SMS|EMAIL|PUSH|ALL) and `reason` (STOP|BOUNCE|COMPLAINT|WITHDRAWAL|MANUAL); upsert by `(market, channel, addressHash)` with the same semantics as `SuppressionService.add` (a repeat suppresses again; `liftedAt` reset to null; reason/source updated).
+- **`liftSuppression` (command):** compare-and-set `id + liftedAt null -> now`; answers `{ lifted }` (`false` when already lifted or missing).
+- **Owner implementation:** `PrismaCommsOwnerStore` gains the four `communicationSuppression` queries (no new table, no schema/migration); `CommsOwnerStore`/`CommsOwnerPrisma` carry them; LOCAL maps the view, REMOTE passes the signed answer through; the handler registers every op from `COMMS_OWNER_OPS`.
+- **Rules:** the four ops are the one deliberate exception to the subject-scoped rule (admin list is cross-subject by design and bounded; no subject parameter). `PORT_DEFS`: listSuppressions 4000 ms, suppressionStatus 3000 ms, addSuppression 5000 ms, liftSuppression 5000 ms.
+- **Keys:** `commsOwnerKey.addSuppression(market, channel, nonce)` and `commsOwnerKey.liftSuppression(id, nonce)` below 120 characters with the nonce first.
+- **Tests:** contract suite extended for all four ops on LOCAL and REMOTE (list ordering/active filter/take, hash tail only, status found/missing, upsert + repeat-after-lift reset, lift CAS, input bounds: take 201, unknown channel/reason, bad hash, bad ids). Contract 53 -> 59; with T-23 and content-i18n 88/88.
+- **No flag value, no gate/MFA change, no schema/migration, no deploy; LOCAL behaviour identical.**
+
 ## 0.95.0 (minor, additive; W1 comms owner-port slice 3: `messageStatus` view carries `templateId`; no flag, no gate, no schema/migration)
 
 W1 comms owner-port follow-up (Q-677; claim REQUEST `20261229T1250Z`). The Marketplace's remaining direct `Message` reads (11 sites in `patient-notice`, `handoff` and `send-gate`) will move to the existing comms-owner ops; `patient-notice.resolve` checks that a notice's template is in its notice set, which needs the message's template identifier on the owner view.

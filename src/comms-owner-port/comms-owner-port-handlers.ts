@@ -19,7 +19,11 @@ export class CommsOwnerPortHandlers implements OnModuleInit {
       try {
         assertCommsOwnerCall(op, input as object);
         // `source` is only a claim of the caller. Over the wire the owner lifts a switch only when it has opted in (default off): a caller that is allowed but compromised cannot re-enable a channel by writing `source: PATIENT`.
-        if (op === 'setPreference' && ctx?.remote && (input as { enabled?: boolean }).enabled === true && process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE !== 'true') throw new CommsOwnerPortError(403, COMMS_OWNER_ERROR.RATCHET, 'this owner does not accept a remote request to turn a channel on');
+        // W1 slice 2: lifting a suppression also turns messaging back on, so it sits behind the SAME owner opt-in (one-way consent ratchet; LOCAL unaffected, `addSuppression` is restricted-by-write only).
+        const ratchet = op === 'setPreference' ? (input as { enabled?: boolean }).enabled === true : op === 'liftSuppression';
+        if (ctx?.remote && ratchet && process.env.SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE !== 'true') {
+          throw new CommsOwnerPortError(403, COMMS_OWNER_ERROR.RATCHET, op === 'liftSuppression' ? 'this owner does not accept a remote request to lift a suppression' : 'this owner does not accept a remote request to turn a channel on');
+        }
         if (COMMS_OWNER_OPS[op] && ctx?.idempotencyKey !== (input as { idempotencyKey?: string }).idempotencyKey) throw new CommsOwnerPortError(400, COMMS_OWNER_ERROR.BAD_INPUT, 'the idempotency header must equal the command key');
         return await (this.owner[op] as (c: unknown) => Promise<unknown>)(input);
       } catch (e) { throw asPortError(e); }

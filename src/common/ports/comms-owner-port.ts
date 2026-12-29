@@ -9,7 +9,11 @@
  *    `readPreferenceFailClosed` turns that failure into "not enabled, not known", so a send that needs the switch is not sent;
  *  - one-way consent ratchet: only `source: 'PATIENT'` may send `enabled: true`; `STOP_KEYWORD` and `SYSTEM` may only disable or change quiet hours (no read-before-write, so no race);
  *  - a state change needs an idempotency key, one per LOGICAL call (never a digest of the values: ON, OFF, ON must be three effects);
+ *  - a remote `liftSuppression` (like a remote `setPreference enabled: true`) is refused with `403 COMMS_OWNER_RATCHET` unless the owner opted in with `SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE=true` (default off); LOCAL is unaffected;
  *  - bounded: windows, template sets, page sizes, the `since` lower bound, the answer rows and the requeue prefix allow-list are closed; nothing else is accepted (the owner reads only the known fields);
+ *  - suppression admin ops (W1 slice 2) are the one deliberate exception to subject scoping: `listSuppressions` / `suppressionStatus` / `addSuppression` / `liftSuppression` serve the
+ *    super-admin suppression console and the inbound STOP path. Reads never return an address or a full hash (the last six hash characters only), the list is bounded (take <= 200),
+ *    `addSuppression` carries the keyed address hash only (never the raw address: the caller hashes with the shared platform key) and both writes are keyed commands.
  *  - `source` is a CLAIM of the caller, not proof: over the wire the owner accepts `enabled: true` only when it has opted in (`SEPARATION_PORT_COMMS_OWNER_ALLOW_REMOTE_ENABLE=true`, default off), and only a caller on its allow-list reaches it;
  *  - a command carries `issuedAt` and is refused when older than 15 minutes, so an old command cannot be replayed after the 24 h idempotency record expired.
  */
@@ -23,7 +27,7 @@ export type CommsPreferenceSource = (typeof COMMS_PREFERENCE_SOURCES)[number];
 /** Closed allow-list of the dedupe-key prefixes `requeueFailed` may touch. Adding a prefix is a reviewed change of this file. */
 export const COMMS_REQUEUE_PREFIXES: readonly string[] = ['LAB_RESULT_RELEASED:'];
 /** `requeuePerCall`: FAILED messages one requeue call may touch and deliver serially (small, so the call ends inside the 10 s port timeout). `sentSince`: rows one marketingSentSince answer carries. `commandMaxAgeMs` and `clockSkewMs`: a command's `issuedAt` must be this fresh (far below the 24 h idempotency record), so an old command can never be replayed after its record expired. */
-export const COMMS_LIMITS = { inbox: 100, windows: 4, templates: 50, statusPage: 20, requeuePerCall: 5, sentSince: 200, maxWindowMs: 31 * 86_400_000, commandMaxAgeMs: 15 * 60_000, clockSkewMs: 60_000 } as const;
+export const COMMS_LIMITS = { inbox: 100, windows: 4, templates: 50, statusPage: 20, requeuePerCall: 5, sentSince: 200, suppressions: 200, suppressionTake: 100, maxWindowMs: 31 * 86_400_000, commandMaxAgeMs: 15 * 60_000, clockSkewMs: 60_000 } as const;
 
 export interface PreferenceView { channel: CommsChannel; enabled: boolean; quietStart: number | null; quietEnd: number | null; /** ROW: stored by the person or the system; DEFAULT: no row, the owner's default applies */ source: 'ROW' | 'DEFAULT' }
 export interface PreferencesAnswer { items: PreferenceView[]; asOf: string }
@@ -38,6 +42,18 @@ export interface MessageStatusAnswer { items: MessageStatusView[]; asOf: string 
 export interface TemplateSourceView { key: string; version: number; subjectEn: string | null; subjectAr: string | null; textEn: string; textAr: string }
 export interface TemplateSourceAnswer { template: TemplateSourceView | null; asOf: string }
 
+/** W1 slice 2 (CommunicationSuppression): the super-admin list and STOP/inbound write. `addressHash` never leaves the owner — only its last 6 characters (`hashTail`). */
+export const COMMS_SUPPRESSION_CHANNELS = ['WHATSAPP', 'SMS', 'EMAIL', 'PUSH', 'ALL'] as const;
+export type CommsSuppressionChannel = (typeof COMMS_SUPPRESSION_CHANNELS)[number];
+export const COMMS_SUPPRESSION_REASONS = ['STOP', 'BOUNCE', 'COMPLAINT', 'WITHDRAWAL', 'MANUAL'] as const;
+export type CommsSuppressionReason = (typeof COMMS_SUPPRESSION_REASONS)[number];
+export interface SuppressionView { id: string; market: string; channel: string; reason: string; source: string; createdAt: string; liftedAt: string | null; hashTail: string }
+export interface SuppressionListAnswer { items: SuppressionView[]; asOf: string }
+export interface SuppressionStatusView { id: string; liftedAt: string | null }
+export interface SuppressionStatusAnswer { suppression: SuppressionStatusView | null; asOf: string }
+export interface AddSuppressionAnswer { suppression: SuppressionView; asOf: string }
+export interface LiftSuppressionAnswer { lifted: boolean; asOf: string }
+
 export interface PreferenceQuery { sub: string; channel?: CommsChannel }
 export interface InboxQuery { sub: string; limit?: number }
 export interface CountQuery { sub: string; windowsMs: number[]; templateIds: string[]; excludeChannel?: 'INAPP'; statuses: Array<'SENT' | 'SCHEDULED'> }
@@ -51,6 +67,13 @@ export interface MarkReadCommand { sub: string; id: string; idempotencyKey: stri
 /** subject scoped: only the FAILED messages of `sub` under the allow-listed prefix, at most COMMS_LIMITS.requeuePerCall per call */
 export interface RequeueFailedCommand { sub: string; dedupeKeyPrefix: string; idempotencyKey: string; issuedAt: string }
 export interface RequeueFailedView { retried: number; delivered: number }
+/** W1 slice 2: super-admin list; `includeLifted` absent/false = active rows only; `take` 1..COMMS_LIMITS.suppressions (default suppressionTake). */
+export interface SuppressionListQuery { includeLifted?: boolean; take?: number }
+export interface SuppressionStatusQuery { id: string }
+/** `addressHash` is the keyed hash (`addressHash(address)` with the shared platform key), never the raw address; upsert semantics of SuppressionService.add. */
+export interface AddSuppressionCommand { market: string; channel: CommsSuppressionChannel; reason: CommsSuppressionReason; source: string; addressHash: string; idempotencyKey: string; issuedAt: string }
+/** compare-and-set: id + liftedAt null -> now; a second lift of the same row answers lifted: false */
+export interface LiftSuppressionCommand { id: string; idempotencyKey: string; issuedAt: string }
 
 /** The one interface. LOCAL: in this process, on the database that owns the tables. REMOTE: a signed call to the comms owner service. */
 export interface CommsOwnerPort {
@@ -62,13 +85,21 @@ export interface CommsOwnerPort {
   messageStatus(q: MessageStatusQuery): Promise<MessageStatusAnswer>;
   /** W1: the ACTIVE `CommsTemplate` row for a key (newest version) as its source texts, or null; read-only, bounded, never a local read. */
   activeTemplate(q: TemplateSourceQuery): Promise<TemplateSourceAnswer>;
+  /** W1 slice 2: super-admin suppression list, newest first, bounded; cross-subject by design (no address, hash tail only). */
+  listSuppressions(q: SuppressionListQuery): Promise<SuppressionListAnswer>;
+  /** W1 slice 2: one row's id/liftedAt for the lift-request guard, or null; no address or hash. */
+  suppressionStatus(q: SuppressionStatusQuery): Promise<SuppressionStatusAnswer>;
+  /** W1 slice 2: add or refresh a suppression by keyed address hash (manual admin add / inbound STOP). */
+  addSuppression(c: AddSuppressionCommand): Promise<AddSuppressionAnswer>;
+  /** W1 slice 2: lift one active suppression (CAS); answers whether a row was lifted. */
+  liftSuppression(c: LiftSuppressionCommand): Promise<LiftSuppressionAnswer>;
   setPreference(c: SetPreferenceCommand): Promise<PreferenceView>;
   markRead(c: MarkReadCommand): Promise<{ ok: true }>;
   requeueFailed(c: RequeueFailedCommand): Promise<RequeueFailedView>;
 }
 
 /** Operations of the port: which are state-changing (an idempotency key is required on the wire). */
-export const COMMS_OWNER_OPS = { getPreferences: false, listInApp: false, countRecent: false, marketingSentSince: false, messageStatus: false, activeTemplate: false, setPreference: true, markRead: true, requeueFailed: true } as const;
+export const COMMS_OWNER_OPS = { getPreferences: false, listInApp: false, countRecent: false, marketingSentSince: false, messageStatus: false, activeTemplate: false, listSuppressions: false, suppressionStatus: false, setPreference: true, markRead: true, requeueFailed: true, addSuppression: true, liftSuppression: true } as const;
 export type CommsOwnerOp = keyof typeof COMMS_OWNER_OPS;
 
 export type CommsOwnerPortMode = 'LOCAL' | 'REMOTE';
@@ -162,6 +193,18 @@ export function assertCommsOwnerCall<T extends object>(op: CommsOwnerOp, input: 
       if (typeof p !== 'string' || p.length > 190 || !COMMS_REQUEUE_PREFIXES.some((x) => p.startsWith(x))) throw bad('dedupeKeyPrefix is not on the allow-list');
       break;
     }
+    case 'listSuppressions': {
+      if (c.includeLifted !== undefined && typeof c.includeLifted !== 'boolean') throw bad('includeLifted must be a boolean');
+      if (c.take !== undefined && (typeof c.take !== 'number' || !Number.isInteger(c.take) || c.take < 1 || c.take > COMMS_LIMITS.suppressions)) throw bad(`take must be an integer 1 to ${COMMS_LIMITS.suppressions}`);
+      break;
+    }
+    case 'suppressionStatus': safeId(c, 'id'); break;
+    case 'addSuppression': {
+      safeId(c, 'market'); safeId(c, 'source'); oneOf(c, 'channel', COMMS_SUPPRESSION_CHANNELS); oneOf(c, 'reason', COMMS_SUPPRESSION_REASONS);
+      if (typeof c.addressHash !== 'string' || !/^[A-Za-z0-9_-]{32,64}$/.test(c.addressHash)) throw bad('addressHash must be the keyed hash of an address (32 to 64 url-safe characters)');
+      break;
+    }
+    case 'liftSuppression': safeId(c, 'id'); break;
   }
   return input;
 }
@@ -192,4 +235,6 @@ export const commsOwnerKey = {
   setPreference: (sub: string, channel: string, nonce: string) => `comms-pref:${nonce}:${sub}:${channel}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
   markRead: (sub: string, id: string, nonce: string) => `comms-read:${nonce}:${sub}:${id}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
   requeueFailed: (sub: string, prefix: string, nonce: string) => `comms-requeue:${nonce}:${sub}:${prefix}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
+  addSuppression: (market: string, channel: string, nonce: string) => `comms-supp:${nonce}:${market}:${channel}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
+  liftSuppression: (id: string, nonce: string) => `comms-lift:${nonce}:${id}`.replace(/[^A-Za-z0-9:_.\-@]/g, '_').slice(0, 120),
 } as const;
