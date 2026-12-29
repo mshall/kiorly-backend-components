@@ -39,12 +39,12 @@ export interface CommsOwnerStore {
   liftSuppression(id: string): Promise<boolean>;
   /** W1 slice 3: active push devices of one subject, newest lastSeenAt first, bounded (take already capped). */
   activeDevices(sub: string, take: number): Promise<DeviceTokenRow[]>;
-  /** W1 slice 3: active push devices for explicit ids (caller-bounded), newest first. */
-  devicesByIds(ids: string[]): Promise<DeviceTokenRow[]>;
+  /** W1 slice 3: active push devices of ONE subject for explicit ids (caller-bounded), newest first. */
+  devicesByIds(sub: string, ids: string[]): Promise<DeviceTokenRow[]>;
   /** W1 slice 3: one active device by id AND subject; `{ id }` only (never the token), or null. */
   deviceById(id: string, sub: string): Promise<{ id: string } | null>;
-  /** W1 slice 3: revoke ONE active row by id or token (CAS on revokedAt null); true when a row was active and is now revoked. */
-  revokeDevice(i: { id?: string; token?: string }, now: Date): Promise<boolean>;
+  /** W1 slice 3: revoke ONE active row by id+sub or by token (CAS on revokedAt null); true when a row was active and is now revoked. */
+  revokeDevice(i: { id: string; sub: string } | { token: string }, now: Date): Promise<boolean>;
 }
 
 const NOTICE_KEYS = ['kind', 'ref', 'refType'] as const;
@@ -164,7 +164,7 @@ export class LocalCommsOwnerPort implements CommsOwnerPort {
   }
   async devicesByIds(q: DevicesByIdsQuery): Promise<ActiveDeviceListAnswer> {
     assertCommsOwnerCall('devicesByIds', q);
-    const rows = await this.store.devicesByIds(q.ids);
+    const rows = await this.store.devicesByIds(q.sub, q.ids);
     return { items: rows.map(activeDeviceView), asOf: asOf() };
   }
   async deviceById(q: DeviceByIdQuery): Promise<DeviceByIdAnswer> {
@@ -174,7 +174,7 @@ export class LocalCommsOwnerPort implements CommsOwnerPort {
   }
   async revokeDevice(c: RevokeDeviceCommand): Promise<RevokeDeviceAnswer> {
     assertCommsOwnerCall('revokeDevice', c);
-    return { revoked: await this.store.revokeDevice(c.id !== undefined ? { id: c.id } : { token: c.token }, new Date()), asOf: asOf() };
+    return { revoked: await this.store.revokeDevice(c.id !== undefined ? { id: c.id, sub: c.sub! } : { token: c.token! }, new Date()), asOf: asOf() };
   }
 }
 export { COMMS_OWNER_ERROR, CommsOwnerPortError };
@@ -246,15 +246,15 @@ export class PrismaCommsOwnerStore implements CommsOwnerStore {
   activeDevices(sub: string, take: number): Promise<DeviceTokenRow[]> {
     return this.prisma.deviceToken.findMany({ where: { sub, revokedAt: null }, orderBy: { lastSeenAt: 'desc' }, take: Math.min(take, COMMS_LIMITS.devices) });
   }
-  devicesByIds(ids: string[]): Promise<DeviceTokenRow[]> {
-    return this.prisma.deviceToken.findMany({ where: { id: { in: ids }, revokedAt: null }, orderBy: { lastSeenAt: 'desc' } });
+  devicesByIds(sub: string, ids: string[]): Promise<DeviceTokenRow[]> {
+    return this.prisma.deviceToken.findMany({ where: { sub, id: { in: ids }, revokedAt: null }, orderBy: { lastSeenAt: 'desc' } });
   }
   deviceById(id: string, sub: string): Promise<{ id: string } | null> {
     return this.prisma.deviceToken.findFirst({ where: { id, sub, revokedAt: null }, select: { id: true } });
   }
-  async revokeDevice(i: { id?: string; token?: string }, now: Date): Promise<boolean> {
-    if (i.id === undefined && i.token === undefined) return false;
-    const r = await this.prisma.deviceToken.updateMany({ where: i.id !== undefined ? { id: i.id, revokedAt: null } : { token: i.token, revokedAt: null }, data: { revokedAt: now } });
+  async revokeDevice(i: { id: string; sub: string } | { token: string }, now: Date): Promise<boolean> {
+    const where = 'id' in i ? { id: i.id, sub: i.sub, revokedAt: null } : { token: i.token, revokedAt: null };
+    const r = await this.prisma.deviceToken.updateMany({ where, data: { revokedAt: now } });
     return r.count > 0;
   }
 }
