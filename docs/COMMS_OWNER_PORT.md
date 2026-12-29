@@ -22,6 +22,8 @@ Rules (`assertCommsOwnerCall`, both sides of the wire): `sub` required on every 
 
 **W1 slice 3 addition (2026-12-29, 0.95.0) — `templateId` on `messageStatus`.** `MessageStatusView` now also carries `templateId` (the row's template identifier, never a body or an address) so `patient-notice.resolve` can keep its `TEMPLATE_IDS` check while reading through the port. Additive field only: same ops, same queries, same subject scoping, same 3-param allow-list on `noticeParams`.
 
+**W1 addition (2026-12-29, 0.94.0) — `CommsTemplate` source read.** A template key is `<product>.<name>` or the generic seed key `*.<name>` (the entityKey of every in-code generic source, e.g. `*.otp`); other shapes are `400 COMMS_OWNER_BAD_INPUT`. An odd editor entityKey is never sent to the port: `content-i18n.sourceOf` keeps its 404 `SOURCE_NOT_FOUND` for it.
+
 **W1 addition (2026-12-29, 0.94.0) — `CommsTemplate` source read.** `activeTemplate` is the one read that is not subject-scoped: it takes a template key (`<product>.<name>`, e.g. `kiorly.otp`) and returns source texts only; a key is not personal data. It routes the last cross-owner `CommsTemplate` read in the kernel (`content-i18n.service.ts` `sourceOf('COMMS_TEMPLATE')`) through the owner port: LOCAL (default; the owner store reads the ACTIVE row) or REMOTE (`COMMS_OWNER_PORT_REMOTE=true`, signed call). No port wired or no ACTIVE row falls back to the in-code generic source only (`*.otp`), never to a local table read. Additive: no schema, no migration, no flag, no behaviour change in LOCAL for an existing ACTIVE row.
 
 ## Fail closed

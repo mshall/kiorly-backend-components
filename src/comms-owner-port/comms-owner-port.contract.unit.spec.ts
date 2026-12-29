@@ -177,6 +177,15 @@ describe.each([['local', direct], ['remote', remote]] as const)('CommsOwnerPort 
     expect((await r.port.activeTemplate({ key: 'kiorly.missing' })).template).toBeNull();
     expect((await r.port.activeTemplate({ key: 'kiorly.other' })).template).toMatchObject({ version: 5, subjectEn: null, subjectAr: null });
   });
+  it('IR 1300Z: activeTemplate accepts the generic seed key *.<name> (in-code COMMS_TEMPLATE sources) and still refuses malformed keys', async () => {
+    r.owner.templates.push({ key: '*.otp', version: 2, status: 'ACTIVE', subjectEn: 'generic subject', subjectAr: 'عام', textEn: 'generic body', textAr: 'نص', secret: 'must-not-leave' } as never);
+    const g = await r.port.activeTemplate({ key: '*.otp' });
+    expect(g.template).toMatchObject({ key: '*.otp', version: 2, subjectEn: 'generic subject', textEn: 'generic body' });
+    expect(JSON.stringify(g)).not.toContain('must-not-leave');
+    expect((await r.port.activeTemplate({ key: '*.missing' })).template).toBeNull();
+    for (const bad of ['*', '*.', '*..otp', '.otp', 'bad key', '*otp', '', '*.*', 'a'.repeat(121)])
+      await expect(r.port.activeTemplate({ key: bad })).rejects.toMatchObject({ status: 400 });
+  });
   it('setPreference: PATIENT turns on and off; the row view comes back; a quiet-hours change alone is allowed', async () => {
     const k = (n: string) => commsOwnerKey.setPreference('s1', 'EMAIL', n);
     expect(await r.port.setPreference({ sub: 's1', channel: 'EMAIL', enabled: false, source: 'PATIENT', idempotencyKey: k('aaaaaaaa'), issuedAt: NOW() })).toMatchObject({ enabled: false, source: 'ROW' });

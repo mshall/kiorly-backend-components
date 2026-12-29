@@ -87,6 +87,9 @@ export class CommsOwnerPortError extends Error {
 export const COMMS_OWNER_ERROR = { BAD_INPUT: 'COMMS_OWNER_BAD_INPUT', UNAVAILABLE: 'COMMS_OWNER_UNAVAILABLE', RATCHET: 'COMMS_OWNER_RATCHET', NOT_LOCAL: 'COMMS_OWNER_NOT_LOCAL', STALE: 'COMMS_OWNER_STALE_COMMAND' } as const;
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9:_.\-@]{0,119}$/;
+/** A comms template source key: `<product>.<name>` or the generic seed key `*.<name>` that in-code COMMS_TEMPLATE sources are keyed by (e.g. `*.otp`). */
+const COMMS_TEMPLATE_KEY = /^(?:\*\.)?[A-Za-z0-9][A-Za-z0-9:_.\-@]*$/;
+export function isCommsTemplateKey(key: unknown): key is string { return typeof key === 'string' && key.length >= 1 && key.length <= 120 && COMMS_TEMPLATE_KEY.test(key); }
 const bad = (m: string) => new CommsOwnerPortError(400, COMMS_OWNER_ERROR.BAD_INPUT, m);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const safeId = (c: Record<string, unknown>, f: string, optional = false): string | undefined => {
@@ -113,7 +116,7 @@ export function assertCommsOwnerCall<T extends object>(op: CommsOwnerOp, input: 
     if (at < now - COMMS_LIMITS.commandMaxAgeMs || at > now + COMMS_LIMITS.clockSkewMs) throw new CommsOwnerPortError(400, COMMS_OWNER_ERROR.STALE, 'the command is too old or from the future; build a new command with a new key');
   }
   switch (op) {
-    case 'activeTemplate': safeId(c, 'key'); break;
+    case 'activeTemplate': if (!isCommsTemplateKey(c.key)) throw bad('key must be <product>.<name> or *.<name>'); break;
     case 'getPreferences': safeId(c, 'sub'); oneOf(c, 'channel', COMMS_CHANNELS, true); break;
     case 'listInApp': {
       safeId(c, 'sub');
