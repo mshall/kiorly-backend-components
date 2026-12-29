@@ -1,6 +1,6 @@
 # W1 comms owner-port slice — scoping on `origin/main` (2026-12-29)
 
-**Claim:** DeepSeek, claim-first REQUEST `20261229T1045Z` (1100Z ORDER item 3). **Status:** READ-ONLY SCOPING; no code change proposed until the coordinator confirms the slice.
+**Claim:** DeepSeek, claim-first REQUEST `20261229T1045Z` (1100Z ORDER item 3). **Status:** scoping done 10:50Z; the bounded slice (option a below) is now implemented in `kiorly-backend-components` PR 256 (`activeTemplate` read op + `content-i18n` caller), DRAFT pending coordinator scope confirmation and review. Full W1 remains a separate, larger claim.
 
 Pins (MEASURED 2026-12-29T10:50Z):
 - `kiorly-backend-components` `origin/main` = `f036d57` (Q-440 G1 flag in control-plane catalogue #248).
