@@ -2,6 +2,19 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## 0.97.0 (minor, additive; W1 comms owner-port slice 3: DeviceToken registry gap ops on `CommsOwnerPort`; no flag, no gate, no schema/migration)
+
+W1 slice 3 (Q-702 claim `20261229T1835Z`; coordinator QUEUE `20261229T1828Z` item 1, option B): the Marketplace's remaining direct `DeviceToken` queries move to the comms owner port. Additive five ops; LOCAL behaviour identical, no flag value, no gate/MFA, no route unmount.
+
+- `activeDevices({ sub, take? })` — active push devices of one subject, newest `lastSeenAt` first, `take` 1..10 (default 10; `COMMS_LIMITS.devices`); view `{ id, platform, token, appVersion, locale, createdAt, lastSeenAt }`.
+- `listDevices({ sub })` — the same active rows as the presented view **without the token** (mirrors `EngagementService.listDevices`).
+- `devicesByIds({ sub, ids })` — active rows **of that subject** for 1..20 distinct safe ids (notification bindings), newest first; token included; revoked, unknown and another subject's ids omitted.
+- `deviceById({ id, sub })` — one active row by id AND subject, `{ id }` only, or `null`.
+- `revokeDevice({ id, sub } | { token }, idempotencyKey, issuedAt)` — keyed restrict-only command: exactly one of id/token; revoke by `id` requires `sub` (wrong subject = `revoked: false`, nothing changed), revoke by `token` is standalone; token bounds mirror registration (`DeviceBody`: 16..4096 characters, no character rule) so any stored token can be revoked; CAS on `revokedAt null`, `{ revoked }`; no remote-enable ratchet; `commsOwnerKey.revokeDevice(nonce)` carries only the nonce.
+- `COMMS_LIMITS` gains `devices: 10`, `deviceIds: 20`, `deviceTokenMin: 16`, `deviceToken: 4096`; `PORT_DEFS['comms-owner']` lists the five ops (reads 3000 ms, revoke command 5000 ms) and its description now notes that push tokens cross the sender reads (`activeDevices`/`devicesByIds`) only; docs/COMMS_OWNER_PORT.md ops table + W1 slice 3 note carry the deploy order (owner before caller; an older owner answers 404 to the new ops); contract spec extended (LOCAL + REMOTE: subject scoping incl. cross-subject negatives, bounds, token exposure, revoke by id+sub/token, long and space-containing token parity with registration, command freshness, ratchet not applied to revoke). `registerDevice`/`removeDevice` deliberately not ported (no Marketplace call sites).
+- **Review fix (IR + kimi CHANGES_REQUESTED at `9e77d76868`, resolved here):** F1 — revoke by token now accepts every token registration can store (16..4096 characters, no character rule; was 8..1024 non-space); F2 — `devicesByIds` and revoke by `id` are subject-scoped (`sub` required and filtered in the store), with cross-subject negative tests in LOCAL and REMOTE; kimi note 2 — `listDevices` validates `take` 1..10 exactly as `activeDevices` (was unvalidated). Red-first: the three F1/F2 cases failed (6 failures) and the `listDevices` `take` case failed (2 failures) before each fix. Contract suite 76/76. Answer validation on the wire stays in the caller wrapper: the owner omits the token and `CommsDeviceRegistry.listDevices` rejects a token-carrying answer as malformed (503 BAD_RESPONSE).
+- No flag value, gate/MFA, schema or migration; LOCAL path unchanged.
+
 ## 0.96.0 (minor, additive; W1 comms owner-port slice 2: suppression admin and STOP write ops on `CommsOwnerPort`; no flag, no gate, no schema/migration)
 
 W1 slice 2 (Q-677 claim `20261229T1224Z` / addendum `1228Z`): the Marketplace super-admin suppression console and the inbound WhatsApp STOP path no longer read or write the comms-owned `CommunicationSuppression` table directly. Additive, same port and same fail-closed contract; `patient/consent/suppression.service.ts` stays owner-side.

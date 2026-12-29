@@ -1,6 +1,6 @@
 import {
   COMMS_CHANNELS, COMMS_LIMITS, COMMS_OWNER_ERROR, CommsOwnerPortError, assertCommsOwnerCall,
-  type AddSuppressionAnswer, type AddSuppressionCommand, type CommsChannel, type CommsOwnerPort, type LiftSuppressionAnswer, type LiftSuppressionCommand, type SuppressionListAnswer, type SuppressionListQuery, type SuppressionStatusAnswer, type SuppressionStatusQuery, type SuppressionView, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type TemplateSourceAnswer, type TemplateSourceQuery, type MessageStatusView,
+  type ActiveDeviceListAnswer, type ActiveDeviceView, type AddSuppressionAnswer, type AddSuppressionCommand, type CommsChannel, type CommsOwnerPort, type DeviceByIdAnswer, type DeviceByIdQuery, type DeviceListAnswer, type DeviceListQuery, type DevicesByIdsQuery, type DeviceView, type LiftSuppressionAnswer, type LiftSuppressionCommand, type RevokeDeviceAnswer, type RevokeDeviceCommand, type SuppressionListAnswer, type SuppressionListQuery, type SuppressionStatusAnswer, type SuppressionStatusQuery, type SuppressionView, type CountAnswer, type CountQuery, type InboxAnswer, type InboxQuery, type MarkReadCommand, type MessageStatusAnswer, type MessageStatusQuery, type TemplateSourceAnswer, type TemplateSourceQuery, type MessageStatusView,
   type PreferenceQuery, type PreferenceView, type PreferencesAnswer, type RequeueFailedCommand, type RequeueFailedView, type SentSinceAnswer, type SentSinceQuery, type SetPreferenceCommand,
 } from '../common/ports/comms-owner-port';
 
@@ -19,6 +19,8 @@ export interface TemplateSourceRow { key: string; version: number; subjectEn: st
 export interface MessageRow { id: string; sub?: string; status: string; channel: string; templateId: string; createdAt: Date; sentAt: Date | null; params?: unknown }
 /** W1 slice 2: one CommunicationSuppression row (the owner keeps it; only `hashTail` leaves through the port). */
 export interface SuppressionRow { id: string; market: string; channel: string; reason: string; source: string; addressHash: string; createdAt: Date; liftedAt: Date | null }
+/** W1 slice 3: one DeviceToken row (the owner keeps it; `token` leaves through `activeDevices`/`devicesByIds` only). */
+export interface DeviceTokenRow { id: string; sub?: string; platform: string; token: string; appVersion: string | null; locale: string | null; createdAt: Date; lastSeenAt: Date; revokedAt: Date | null }
 /** The owner-side reads and the one bulk write that EngagementService has no method for (they moved here from the Marketplace call sites; see PrismaCommsOwnerStore). */
 export interface CommsOwnerStore {
   preferences(sub: string, channel?: string): Promise<PreferenceRow[]>;
@@ -35,6 +37,14 @@ export interface CommsOwnerStore {
   addSuppression(i: { market: string; channel: string; reason: string; source: string; addressHash: string }): Promise<SuppressionRow>;
   /** CAS: id + liftedAt null -> now; true when a row was lifted. */
   liftSuppression(id: string): Promise<boolean>;
+  /** W1 slice 3: active push devices of one subject, newest lastSeenAt first, bounded (take already capped). */
+  activeDevices(sub: string, take: number): Promise<DeviceTokenRow[]>;
+  /** W1 slice 3: active push devices of ONE subject for explicit ids (caller-bounded), newest first. */
+  devicesByIds(sub: string, ids: string[]): Promise<DeviceTokenRow[]>;
+  /** W1 slice 3: one active device by id AND subject; `{ id }` only (never the token), or null. */
+  deviceById(id: string, sub: string): Promise<{ id: string } | null>;
+  /** W1 slice 3: revoke ONE active row by id+sub or by token (CAS on revokedAt null); true when a row was active and is now revoked. */
+  revokeDevice(i: { id: string; sub: string } | { token: string }, now: Date): Promise<boolean>;
 }
 
 const NOTICE_KEYS = ['kind', 'ref', 'refType'] as const;
@@ -48,6 +58,9 @@ const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOStrin
 const asOf = () => new Date().toISOString();
 /** W1 slice 2: the suppression admin view carries only the last six hash characters (never the address or the full hash). */
 const suppressionView = (r: SuppressionRow): SuppressionView => ({ id: r.id, market: r.market, channel: r.channel, reason: r.reason, source: r.source, createdAt: iso(r.createdAt)!, liftedAt: iso(r.liftedAt), hashTail: r.addressHash.slice(-6) });
+/** W1 slice 3: sender view carries the push token; presented view (listDevices, deviceById) never does. */
+const activeDeviceView = (r: DeviceTokenRow): ActiveDeviceView => ({ id: r.id, platform: r.platform, token: r.token, appVersion: r.appVersion ?? null, locale: r.locale ?? null, createdAt: iso(r.createdAt)!, lastSeenAt: iso(r.lastSeenAt)! });
+const deviceView = (r: DeviceTokenRow): DeviceView => ({ id: r.id, platform: r.platform, appVersion: r.appVersion ?? null, locale: r.locale ?? null, createdAt: iso(r.createdAt)!, lastSeenAt: iso(r.lastSeenAt)! });
 
 /** The preference view the owner answers today (`EngagementService.preferences`): all four channels, the row where there is one, else the default (enabled, no quiet hours) marked DEFAULT. */
 export function preferenceViews(rows: PreferenceRow[], channel?: CommsChannel): PreferenceView[] {
@@ -139,6 +152,30 @@ export class LocalCommsOwnerPort implements CommsOwnerPort {
     assertCommsOwnerCall('liftSuppression', c);
     return { lifted: await this.store.liftSuppression(c.id), asOf: asOf() };
   }
+  async activeDevices(q: DeviceListQuery): Promise<ActiveDeviceListAnswer> {
+    assertCommsOwnerCall('activeDevices', q);
+    const rows = await this.store.activeDevices(q.sub, q.take ?? COMMS_LIMITS.devices);
+    return { items: rows.map(activeDeviceView), asOf: asOf() };
+  }
+  async listDevices(q: DeviceListQuery): Promise<DeviceListAnswer> {
+    assertCommsOwnerCall('listDevices', q);
+    const rows = await this.store.activeDevices(q.sub, q.take ?? COMMS_LIMITS.devices);
+    return { items: rows.map(deviceView), asOf: asOf() };
+  }
+  async devicesByIds(q: DevicesByIdsQuery): Promise<ActiveDeviceListAnswer> {
+    assertCommsOwnerCall('devicesByIds', q);
+    const rows = await this.store.devicesByIds(q.sub, q.ids);
+    return { items: rows.map(activeDeviceView), asOf: asOf() };
+  }
+  async deviceById(q: DeviceByIdQuery): Promise<DeviceByIdAnswer> {
+    assertCommsOwnerCall('deviceById', q);
+    const r = await this.store.deviceById(q.id, q.sub);
+    return { device: r ? { id: r.id } : null, asOf: asOf() };
+  }
+  async revokeDevice(c: RevokeDeviceCommand): Promise<RevokeDeviceAnswer> {
+    assertCommsOwnerCall('revokeDevice', c);
+    return { revoked: await this.store.revokeDevice(c.id !== undefined ? { id: c.id, sub: c.sub! } : { token: c.token! }, new Date()), asOf: asOf() };
+  }
 }
 export { COMMS_OWNER_ERROR, CommsOwnerPortError };
 
@@ -151,6 +188,12 @@ export interface CommsOwnerPrisma {
     count(a: { where: Record<string, unknown> }): Promise<number>;
     findMany(a: { where: Record<string, unknown>; take?: number; orderBy?: Record<string, string> }): Promise<MessageRow[]>;
     findUnique(a: { where: Record<string, unknown> }): Promise<MessageRow | null>;
+    updateMany(a: { where: Record<string, unknown>; data: Record<string, unknown> }): Promise<{ count: number }>;
+  };
+  /** W1 slice 3: the push device registry the comms owner keeps (only the calls the store makes). */
+  deviceToken: {
+    findMany(a: { where: Record<string, unknown>; orderBy?: { lastSeenAt: 'desc' }; take?: number }): Promise<DeviceTokenRow[]>;
+    findFirst(a: { where: Record<string, unknown>; select: { id: true } }): Promise<{ id: string } | null>;
     updateMany(a: { where: Record<string, unknown>; data: Record<string, unknown> }): Promise<{ count: number }>;
   };
   /** W1 slice 2: the suppression table the comms owner keeps (only the calls the store makes). */
@@ -198,6 +241,20 @@ export class PrismaCommsOwnerStore implements CommsOwnerStore {
   }
   async liftSuppression(id: string): Promise<boolean> {
     const r = await this.prisma.communicationSuppression.updateMany({ where: { id, liftedAt: null }, data: { liftedAt: new Date() } });
+    return r.count > 0;
+  }
+  activeDevices(sub: string, take: number): Promise<DeviceTokenRow[]> {
+    return this.prisma.deviceToken.findMany({ where: { sub, revokedAt: null }, orderBy: { lastSeenAt: 'desc' }, take: Math.min(take, COMMS_LIMITS.devices) });
+  }
+  devicesByIds(sub: string, ids: string[]): Promise<DeviceTokenRow[]> {
+    return this.prisma.deviceToken.findMany({ where: { sub, id: { in: ids }, revokedAt: null }, orderBy: { lastSeenAt: 'desc' } });
+  }
+  deviceById(id: string, sub: string): Promise<{ id: string } | null> {
+    return this.prisma.deviceToken.findFirst({ where: { id, sub, revokedAt: null }, select: { id: true } });
+  }
+  async revokeDevice(i: { id: string; sub: string } | { token: string }, now: Date): Promise<boolean> {
+    const where = 'id' in i ? { id: i.id, sub: i.sub, revokedAt: null } : { token: i.token, revokedAt: null };
+    const r = await this.prisma.deviceToken.updateMany({ where, data: { revokedAt: now } });
     return r.count > 0;
   }
 }

@@ -65,7 +65,7 @@ export const PORT_DEFS = {
   },
   // AH-C2 Phase B W1 G2 (W771, CommsOwnerPort): a service whose database does not hold Message and NotificationPreference reads the inbox, switches, counts and delivery status, and changes a switch, through the comms owner. Callee SHARED. Reads fail closed (typed 503, never a default); commands need one key per logical call.
   'comms-owner': {
-    name: 'comms-owner', callee: 'SHARED', description: 'CommsOwnerPort: inbox, channel switches, frequency counts, delivery status and switch changes of the comms owner; subject scoped, fail closed, one-way consent ratchet, never an address or a body',
+    name: 'comms-owner', callee: 'SHARED', description: 'CommsOwnerPort: inbox, channel switches, frequency counts, delivery status, switch changes and the push-device registry of the comms owner; subject scoped, fail closed, one-way consent ratchet, never an address or a message body (push tokens cross only the sender reads activeDevices/devicesByIds, never logged)',
     ops: {
       getPreferences: { mutating: false, timeoutMs: 3000 },
       listInApp: { mutating: false, timeoutMs: 4000 },
@@ -73,6 +73,10 @@ export const PORT_DEFS = {
       marketingSentSince: { mutating: false, timeoutMs: 3000 },
       messageStatus: { mutating: false, timeoutMs: 3000 },
       activeTemplate: { mutating: false, timeoutMs: 3000 },
+      activeDevices: { mutating: false, timeoutMs: 3000 },
+      listDevices: { mutating: false, timeoutMs: 3000 },
+      devicesByIds: { mutating: false, timeoutMs: 3000 },
+      deviceById: { mutating: false, timeoutMs: 3000 },
       listSuppressions: { mutating: false, timeoutMs: 4000 },
       suppressionStatus: { mutating: false, timeoutMs: 3000 },
       setPreference: { mutating: true, timeoutMs: 8000 },
@@ -80,6 +84,7 @@ export const PORT_DEFS = {
       requeueFailed: { mutating: true, timeoutMs: 10000 },
       addSuppression: { mutating: true, timeoutMs: 5000 },
       liftSuppression: { mutating: true, timeoutMs: 5000 },
+      revokeDevice: { mutating: true, timeoutMs: 5000 },
     },
   },
   // A0G-06 P1a (design AH_C2_G1_JIT_GRANT_PORT_DESIGN, ADMIN_A0G06): ONE read-only op, answered by the PLATFORM owner of the JIT grants as signed data. No write op exists or may be added here. INTERNAL until P1b: no handler is registered and the serve flag SEPARATION_PORT_JIT_GRANT_OWNER_SERVE is unset, so the port server answers 404 PORT_NOT_SERVED.
