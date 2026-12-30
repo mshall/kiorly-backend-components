@@ -6,7 +6,7 @@ Small, additive process so concurrent PRs do not collide on versions or on `CHAN
 
 Before bumping `package.json`, add ONE row to the table below in your PR (the only shared-file edit a PR makes). One row per package and version. Format: `| package | version | holder (PR number and branch) | status |`, status `RESERVED` (open PR) or `RELEASED` (merged; the coordinator or release script flips it at release time).
 
-`npm run check:releases` fails when the same package+version is held by different holders in this file. `node tools/release-reservations.mjs --open-prs` also compares against every open PR head (needs `gh`); run it before pushing a bump. A reservation never needs founder approval; the coordinator may re-assign a slot, record that in the PR.
+`npm run check:releases` fails when the same package+version is held by different holders in this file. `node tools/release-reservations.mjs --open-prs` also compares against the reservation table of every open PR head (needs `gh`; a bump without a table row is not seen, and any `gh` error other than a missing file fails the check); run it before pushing a bump. A reservation never needs founder approval; the coordinator may re-assign a slot, record that in the PR.
 
 <!-- reservations:start -->
 | package | version | holder | status |

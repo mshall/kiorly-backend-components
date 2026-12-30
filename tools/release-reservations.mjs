@@ -4,8 +4,9 @@
 //   node tools/release-reservations.mjs                 check docs/RELEASES.md alone
 //   node tools/release-reservations.mjs --open-prs      also compare against every open PR head (needs gh)
 //   node tools/release-reservations.mjs --sources a.md b.md   compare explicit files (offline)
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const START = '<!-- reservations:start -->';
 const END = '<!-- reservations:end -->';
@@ -15,7 +16,8 @@ const BUMPS = new Set(['patch', 'minor', 'major']);
 export function parseReservations(text) {
   const s = text.indexOf(START);
   const e = text.indexOf(END);
-  if (s < 0 || e < s) return [];
+  // A typo in a marker must not turn into an empty (passing) table.
+  if (s < 0 || e < s) throw new Error('reservation markers missing or out of order');
   const rows = [];
   for (const line of text.slice(s + START.length, e).split('\n')) {
     const cells = line.split('|').map((c) => c.trim());
@@ -55,7 +57,7 @@ export function parseFragment(text) {
 }
 
 function gh(args) {
-  return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 function openPrSources() {
@@ -65,7 +67,12 @@ function openPrSources() {
     try {
       const text = gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/{owner}/{repo}/contents/docs/RELEASES.md?ref=${pr.headRefOid}`]);
       out.push({ source: `PR ${pr.number}`, text });
-    } catch { /* PR without docs/RELEASES.md reserves nothing */ }
+    } catch (err) {
+      // Only a PR head without docs/RELEASES.md reserves nothing; auth, rate limit and network errors fail the check.
+      if (!String(err.stderr ?? '').includes('(HTTP 404)')) {
+        throw new Error(`cannot read docs/RELEASES.md of PR ${pr.number}: ${String(err.stderr || err.message).trim()}`);
+      }
+    }
   }
   return out;
 }
@@ -73,8 +80,11 @@ function openPrSources() {
 function main(argv) {
   const sources = [];
   const i = argv.indexOf('--sources');
-  if (i >= 0) for (const f of argv.slice(i + 1)) sources.push({ source: f, text: readFileSync(f, 'utf8') });
-  else sources.push({ source: 'docs/RELEASES.md', text: readFileSync('docs/RELEASES.md', 'utf8') });
+  if (i >= 0) {
+    const files = argv.slice(i + 1).filter((a) => !a.startsWith('--'));
+    if (!files.length) throw new Error('--sources needs at least one file');
+    for (const f of files) sources.push({ source: f, text: readFileSync(f, 'utf8') });
+  } else sources.push({ source: 'docs/RELEASES.md', text: readFileSync('docs/RELEASES.md', 'utf8') });
   if (argv.includes('--open-prs')) sources.push(...openPrSources());
   const dups = findDuplicateReservations(sources);
   for (const d of dups) console.error(`DUPLICATE ${d.pkg}@${d.version}: ${d.holders.join(' vs ')} (${d.sources.join(', ')})`);
@@ -82,4 +92,7 @@ function main(argv) {
   console.log(`release reservations OK (${sources.length} source(s))`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main(process.argv.slice(2));
+// Compare real paths so a symlinked invocation still runs the check.
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
+  main(process.argv.slice(2));
+}
