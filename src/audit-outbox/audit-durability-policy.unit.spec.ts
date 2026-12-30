@@ -293,4 +293,15 @@ describe('Q-715 separateAuditRecord: authoritative audit record vs temporary del
       expect(r.msg).not.toContain(CANARY);
     }
   });
+
+  it('IR non-blocking: data follows the stored JSON row semantics; non-JSON payloads fail with a fixed message, never a raw error', () => {
+    // JSON round-trip is the authoritative record storage semantics: undefined members are dropped and NaN normalises to null.
+    expect(separateAuditRecord({ ...record, data: { a: NaN, b: undefined } }).authoritative.data).toEqual({ a: null });
+    const cyclic: Row = { v: 1 }; cyclic.self = cyclic;
+    for (const data of [{ big: BigInt(1) }, cyclic]) {
+      const r = throws(() => separateAuditRecord({ ...record, data }));
+      expect(r.msg).toBe('separateAuditRecord: data must be JSON-serialisable');
+      expect(r.msg).not.toContain(CANARY);
+    }
+  });
 });
