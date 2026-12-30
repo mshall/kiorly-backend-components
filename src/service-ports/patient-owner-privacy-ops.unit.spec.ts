@@ -114,7 +114,7 @@ function makeDsarDeps(over: Row = {}) {
   };
   const deps = {
     findSession: async (sid: string) => { state.calls.push({ kind: 'session', sid }); return state.sessions.get(sid) ?? null; },
-    upsertExport: async (args: Row) => {
+    upsertExport: async (args: Row): Promise<{ id: string; result?: unknown }> => {
       state.calls.push({ kind: 'upsert', args });
       const prev = state.rows.get(args.id);
       if (prev) return prev;
@@ -177,7 +177,7 @@ describe('Q-716 F1 passportRedeemComplete: owner complete redeem, auth binding a
     expect(redeemInput.requestedFields ?? []).not.toContain('nationalIdFull');
     expect(r.http).toBe(200);
     expect(r.body.status).toBe('GRANTED');
-    expect(Object.keys(r.body.fields).sort()).toEqual(['name', 'phone']);
+    expect(Object.keys(r.body.fields as Row).sort()).toEqual(['name', 'phone']);
     expect(r.body.grantedFields).toEqual(['name', 'phone']);
     expect(r.body.withheldFields).toContain('nationalIdFull');
     expect(r.body.kiorlyPatientRef).toBe('kxpr_abcdefghijklmnopqrstuvwxyz012345');
@@ -298,7 +298,7 @@ describe('Q-716 F2 bookingIdentityOwner: opaque refs, minimum attributes, guardi
 
   it('refusal codes and statuses preserved: PROFILE_NOT_FOUND (also market mismatch uniform 404), NOT_GUARDIAN, GUARDIAN_ACCESS_EXPIRED, PROFILE_INCOMPLETE', async () => {
     const { runOwnerBookingIdentity } = await loadPrivacy();
-    const expectCode = async (input: Row, deps: Row, status: number, code: string) => {
+    const expectCode = async (input: Row, deps: any, status: number, code: string) => {
       let err: any = null;
       try { await runOwnerBookingIdentity(deps, input, { nowMs: NOW }); } catch (e) { err = e; }
       expect(err).not.toBeNull();
@@ -417,7 +417,7 @@ describe('Q-716 F3 DSAR export: session requester verification, national-id scru
     const { deps, state } = makeDsarDeps();
     const g = await requestOwnerDsarExport(deps, dsarGenInput(), { nowMs: NOW, ticketKey: KEY });
     const out = await deliverOwnerDsarExport(deps, { sub: SUB, sessionSid: SESSION, requestId: g.requestId, deliveryRef: g.deliveryRef }, { nowMs: NOW + 1000, ticketKey: KEY });
-    expect(out.profile.nameEn).toBe('Sami Alpha Beta');
+    expect((out.profile as Row).nameEn).toBe('Sami Alpha Beta');
     expect(JSON.stringify(out)).not.toContain(NID);
     expect(state.audits.some((a) => a.action === 'dsar.export_delivered')).toBe(true);
 

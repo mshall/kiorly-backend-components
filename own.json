@@ -337,7 +337,11 @@
     "patient/consent/consent-tristate.ts",
     "service-ports/patient-consent-tristate-op.unit.spec.ts",
     "patient/consent/consent-change-feed.ts",
-    "service-ports/patient-consent-change-feed-op.unit.spec.ts"
+    "service-ports/patient-consent-change-feed-op.unit.spec.ts",
+    "patient/owner-privacy-ops.ts",
+    "passport/passport-owner-redeem.ts",
+    "service-ports/owner-privacy-port-wiring.ts",
+    "service-ports/patient-owner-privacy-ops.unit.spec.ts"
   ],
   "skip": [
     "prisma/data-split/model-databases.generated.ts",
