@@ -2,6 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { AuthUser, isFreshStepUp } from '../common/auth';
 import { ApiError, badRequest, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
+import { OUTBOX_DEAD_STATUSES } from '../outbox/outbox-public';
 import { ZoneReads } from '../prisma/zone-reads';
 import {
   AuthSessionService,
@@ -204,7 +205,7 @@ export class InternalDashboardsService {
       for (const r of rows) pending.push(planProposalItem(r, now));
     } catch { /* source unavailable */ }
     try {
-      const n = await this.prisma.outboxEvent.count({ where: { status: 'DEAD' } });
+      const n = await this.prisma.outboxEvent.count({ where: { status: { in: [...OUTBOX_DEAD_STATUSES] } } }); // Q-715 slice 2: dead includes QUARANTINED
       push('outbox-dead', 'Outbox dead letters', '/outbox', n, 'global');
     } catch { /* source unavailable */ }
     try {
@@ -328,7 +329,7 @@ export class InternalDashboardsService {
     ]);
     const [outPending, outFailed, outDead, outStale, commFailed] = await Promise.all([
       this.prisma.outboxEvent.count({ where: { status: 'PENDING' } }), this.prisma.outboxEvent.count({ where: { status: 'FAILED' } }),
-      this.prisma.outboxEvent.count({ where: { status: 'DEAD' } }), this.prisma.outboxEvent.count({ where: { status: { in: ['PENDING', 'FAILED'] }, createdAt: { lt: new Date(Date.now() - 3_600_000) } } }),
+      this.prisma.outboxEvent.count({ where: { status: { in: [...OUTBOX_DEAD_STATUSES] } } }), this.prisma.outboxEvent.count({ where: { status: { in: ['PENDING', 'FAILED'] }, createdAt: { lt: new Date(Date.now() - 3_600_000) } } }),
       b === 'kiorly'
         ? this.dashboardReads.run({ kind: 'communicationFailedCount', productStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: ago(1) })
         : this.dashboardReads.run({ kind: 'communicationFailedCount', productNotStartsWith: 'kiorly', states: ['FAILED', 'EXPIRED'], createdAtAfter: ago(1) }),

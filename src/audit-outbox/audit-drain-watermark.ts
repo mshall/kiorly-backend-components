@@ -14,7 +14,7 @@ import { AUDIT_RECORDED_EVENT } from './audit-event.contract';
 export interface AuditDrainState {
   /** Events of type xdb.audit.recorded.v1 not yet SENT with createdAt up to the cut-off (or unreadable). 0 means the day may be sealed. */
   pending: number;
-  /** The subset of `pending` whose status is DEAD (operator action needed; blocks the seal until replayed). */
+  /** The subset of `pending` whose status is DEAD or QUARANTINED (operator action needed; blocks the seal until replayed). */
   dead: number;
   /** Earliest audit createdAt among the pending events (ISO), null when none. */
   oldest: string | null;
@@ -26,7 +26,7 @@ export interface AuditDrainClient { $queryRawUnsafe<T = unknown>(query: string, 
 const SQL = `
 SELECT
   COUNT(*)::int AS "pending",
-  COUNT(*) FILTER (WHERE "status" = 'DEAD')::int AS "dead",
+  COUNT(*) FILTER (WHERE "status" IN ('DEAD', 'QUARANTINED'))::int AS "dead",
   MIN(CASE WHEN ("payload" #>> '{data,row,createdAt}') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$' THEN ("payload" #>> '{data,row,createdAt}') END) AS "oldest"
 FROM "OutboxEvent"
 WHERE "type" = $1

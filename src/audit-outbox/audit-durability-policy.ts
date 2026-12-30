@@ -18,73 +18,25 @@
  *    (no default, no invented statutory period);
  *  - `separateAuditRecord`: authoritative `{ id, type, createdAt, data }` vs temporary delivery `{ target, attempts, leasedUntil, lastError }`.
  */
-import { NonRetryableOutboxError, OutboxCancelledError, retryDelayMs } from '../outbox/outbox-public';
+import { AUDIT_DELIVERY_DEFAULTS } from '../outbox/outbox-public';
 
-export const AUDIT_DURABILITY_DEFAULTS = { attemptCap: 8, backoffCapMs: 300_000, ageWarnMs: 900_000, ageCriticalMs: 3_600_000 } as const;
+// Q-715 slice 2: the pure classification/delivery functions now live in the outbox kernel leaf (`outbox/outbox-audit-delivery.ts`) so every
+// outbox writer can share them without a cycle; the public API of this module is unchanged (same functions, same defaults).
+export { classifyAuditFailure, nextAuditDelivery } from '../outbox/outbox-public';
+export type { AuditDeliveryAction, AuditDeliveryInput, AuditFailureClass, AuditFailureClassification } from '../outbox/outbox-public';
+
+export const AUDIT_DURABILITY_DEFAULTS = { ...AUDIT_DELIVERY_DEFAULTS, ageWarnMs: 900_000, ageCriticalMs: 3_600_000 } as const;
 export type AuditDurabilityPolicy = typeof AUDIT_DURABILITY_DEFAULTS;
 
-const REASON = /^[A-Z0-9_]{1,64}$/;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const hasText = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 const nonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 const posInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1;
-const safeReason = (v: unknown, fallback: string): string => (typeof v === 'string' && REASON.test(v) ? v : fallback);
 function canonicalIso(v: unknown): v is string {
   if (typeof v !== 'string' || !ISO_UTC.test(v)) return false;
   const t = Date.parse(v);
   return Number.isFinite(t) && new Date(t).toISOString() === v;
-}
-
-// ── failure classification ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-export type AuditFailureClass = 'RETRYABLE' | 'NON_RETRYABLE' | 'CANCELLED';
-export interface AuditFailureClassification { class: AuditFailureClass; reason: string }
-
-/** Fixed classification: a reason code only, never an error message, payload or subject value. */
-export function classifyAuditFailure(err: unknown): AuditFailureClassification {
-  try {
-    if (err instanceof NonRetryableOutboxError) return { class: 'NON_RETRYABLE', reason: safeReason(err.reason, 'NON_RETRYABLE') };
-    if (err instanceof OutboxCancelledError) return { class: 'CANCELLED', reason: safeReason(err.reason, 'CANCELLED') };
-    if (err && typeof err === 'object') {
-      const e = err as Record<string, unknown>;
-      let code: unknown; let status: unknown;
-      try { code = e.code; status = e.status ?? e.statusCode; } catch { return { class: 'RETRYABLE', reason: 'UNKNOWN_ERROR' }; }
-      if (typeof status === 'number' && Number.isInteger(status)) {
-        if (status === 429) return { class: 'RETRYABLE', reason: 'HTTP_429' };
-        if (status >= 400 && status <= 499) return { class: 'NON_RETRYABLE', reason: `HTTP_${status}` };
-        if (status >= 500 && status <= 599) return { class: 'RETRYABLE', reason: `HTTP_${status}` };
-      }
-      if (typeof code === 'string' && /^PORT_[A-Z0-9_]{1,48}$/.test(code)) return { class: 'RETRYABLE', reason: code };
-    }
-  } catch { return { class: 'RETRYABLE', reason: 'UNKNOWN_ERROR' }; }
-  return { class: 'RETRYABLE', reason: 'UNKNOWN_ERROR' };
-}
-
-// ── delivery decision (audit events never become DEAD) ─────────────────────────────────────────────────────────────────────────────
-export interface AuditDeliveryInput { attempts: number; failure?: unknown; now: Date; attemptCap?: number; backoffCapMs?: number; rng?: () => number }
-export type AuditDeliveryAction =
-  | { action: 'RETRY'; attempts: number; reason: 'RETRYABLE'; delayMs: number; nextAttemptAt: string }
-  | { action: 'QUARANTINE'; attempts: number; reason: string };
-
-/**
- * After a failed audit delivery attempt (`attempts` = attempts already made, >= 1): retry with the outbox's capped exponential backoff and equal
- * jitter, or QUARANTINE (outstanding, operator-visible) at the attempt cap / on a non-retryable or cancelled failure. There is no DEAD action.
- */
-export function nextAuditDelivery(input: AuditDeliveryInput): AuditDeliveryAction {
-  if (!isPlain(input)) throw new Error('nextAuditDelivery: input is required');
-  const attempts = input.attempts;
-  const cap = input.attemptCap ?? AUDIT_DURABILITY_DEFAULTS.attemptCap;
-  const backoffCap = input.backoffCapMs ?? AUDIT_DURABILITY_DEFAULTS.backoffCapMs;
-  const now = input.now;
-  if (!posInt(attempts)) throw new Error('nextAuditDelivery: attempts must be a positive integer');
-  if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new Error('nextAuditDelivery: now must be a valid Date');
-  if (!posInt(cap)) throw new Error('nextAuditDelivery: attemptCap must be a positive integer');
-  if (!posInt(backoffCap)) throw new Error('nextAuditDelivery: backoffCapMs must be a positive integer');
-  const c = classifyAuditFailure(input.failure);
-  if (c.class !== 'RETRYABLE') return { action: 'QUARANTINE', attempts, reason: c.reason };
-  if (attempts >= cap) return { action: 'QUARANTINE', attempts, reason: 'ATTEMPTS_EXHAUSTED' };
-  const delayMs = retryDelayMs({ attemptCap: cap, backoffCapMs: backoffCap }, attempts, true, input.rng ?? Math.random);
-  return { action: 'RETRY', attempts, reason: 'RETRYABLE', delayMs, nextAttemptAt: new Date(now.getTime() + delayMs).toISOString() };
 }
 
 // ── day seal ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -1,5 +1,7 @@
 export { OutboxService, OUTBOX_MAX_ATTEMPTS, backoffMs, backoffJitteredMs, OUTBOX_LEASE_COLUMNS, outboxRelayConfig } from './outbox.service';
 export { NonRetryableOutboxError, OutboxCancelledError, registerOutboxRetryPolicy, retryPolicyFor, retryDelayMs, outboxAttemptCaps } from './outbox-retry-policy';
+export { AUDIT_DELIVERY_DEFAULTS, AUDIT_OUTBOX_TYPE, OUTBOX_DEAD_STATUSES, classifyAuditFailure, decideOutboxFailure, isAuditOutboxType, nextAuditDelivery } from './outbox-audit-delivery';
+export type { AuditDeliveryAction, AuditDeliveryInput, AuditFailureClass, AuditFailureClassification, OutboxFailureDecision, OutboxFailureInput, OutboxFailureStatus } from './outbox-audit-delivery';
 export type { OutboxRetryPolicy } from './outbox-retry-policy';
 export type { OutboxHandler, EnqueueInput, OutboxClaimMode, OutboxRelayConfig, OutboxRelayStats, OutboxTargetFilter } from './outbox.service';
 export { claimBatch, completeClaimSent, completeClaimFailed, extendOutboxLease, expireExhaustedOutboxLeases, probeOutboxLeaseColumns, newOutboxOwnerId, outboxLeaseSchemaError, isSplitDataMode } from './outbox-claim';

@@ -13,6 +13,7 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import { resolveDataSplit } from '../prisma/data-split/data-split-config';
+import { AUDIT_OUTBOX_TYPE } from './outbox-audit-delivery';
 
 export type OutboxClaimMode = 'off' | 'lease' | 'auto';
 export type OutboxTargetFilter = 'all' | 'exclude-xdb' | 'only-xdb';
@@ -231,8 +232,10 @@ export async function claimBatch(client: Pick<OutboxClaimClient, '$queryRawUnsaf
 }
 
 /**
- * Rows already at the attempt cap whose lease is gone (expired, or never leased after a crash at the cap) become DEAD. Without this a poison row that
- * kills the process on every claim would be picked again forever; attempts already rose at each claim.
+ * Rows already at the attempt cap whose lease is gone (expired, or never leased after a crash at the cap) become DEAD — except the audit event type
+ * (`xdb.audit.recorded.v1`, Q-715 slice 2), which becomes QUARANTINED: an audit event is never silently DEAD, stays outstanding/visible and blocks the
+ * day seal; it is not re-claimed automatically. Without this a poison row that kills the process on every claim would be picked again forever;
+ * attempts already rose at each claim.
  */
 export async function expireExhaustedOutboxLeases(client: Pick<OutboxClaimClient, '$queryRawUnsafe'>, caps: OutboxAttemptCaps | number, target: OutboxTargetFilter = 'all', types?: readonly string[], excludeTypes?: readonly string[]): Promise<Array<{ id: string; type: string; attempts: number }>> {
   const params: unknown[] = [];
@@ -242,7 +245,7 @@ export async function expireExhaustedOutboxLeases(client: Pick<OutboxClaimClient
   const targetClause = (target === 'exclude-xdb' ? ` AND target NOT LIKE 'DB:%'` : target === 'only-xdb' ? ` AND target LIKE 'DB:%'` : '') + typesClause;
   const rows = await client.$queryRawUnsafe<Array<{ id: string; type: string; attempts: number }>>(
     `UPDATE "OutboxEvent"
-     SET status = 'DEAD', "claimedBy" = NULL, "claimToken" = NULL, "leaseExpiresAt" = NULL, "lastError" = COALESCE("lastError", 'outbox lease expired at the attempt cap')
+     SET status = CASE WHEN type = '${AUDIT_OUTBOX_TYPE}' THEN 'QUARANTINED' ELSE 'DEAD' END, "claimedBy" = NULL, "claimToken" = NULL, "leaseExpiresAt" = NULL, "lastError" = COALESCE("lastError", 'outbox lease expired at the attempt cap')
      WHERE status IN ('PENDING','FAILED') AND attempts >= ${capOf('type')} AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" < now())${targetClause}
      RETURNING id, type, attempts`,
     ...params,
@@ -262,14 +265,18 @@ export async function completeClaimSent(client: Pick<OutboxClaimClient, '$queryR
   return rows.length === 1;
 }
 
-/** Fenced failure: only the holder of the current claimToken may mark the row FAILED/DEAD and schedule its backoff. Returns false when the lease was lost. */
-export async function completeClaimFailed(client: Pick<OutboxClaimClient, '$queryRawUnsafe'>, p: { id: string; token: string; dead: boolean; error: string; backoffMs: number }): Promise<boolean> {
+/**
+ * Fenced failure: only the holder of the current claimToken may mark the row FAILED/DEAD/QUARANTINED and schedule its backoff. Returns false when the
+ * lease was lost. `status` (Q-715 slice 2) is the audit-aware status from `decideOutboxFailure`; when absent the existing `dead ? DEAD : FAILED` rule
+ * applies unchanged (every pre-slice-2 caller omits it).
+ */
+export async function completeClaimFailed(client: Pick<OutboxClaimClient, '$queryRawUnsafe'>, p: { id: string; token: string; dead: boolean; error: string; backoffMs: number; status?: 'FAILED' | 'DEAD' | 'QUARANTINED' }): Promise<boolean> {
   const rows = await client.$queryRawUnsafe<Array<{ id: string }>>(
     `UPDATE "OutboxEvent"
      SET status = $3, "lastError" = $4, "nextAttemptAt" = now() + ($5 * interval '1 millisecond'), "claimedBy" = NULL, "claimToken" = NULL, "leaseExpiresAt" = NULL
      WHERE id = $1 AND "claimToken" = $2
      RETURNING id`,
-    p.id, p.token, p.dead ? 'DEAD' : 'FAILED', p.error, p.backoffMs,
+    p.id, p.token, p.status ?? (p.dead ? 'DEAD' : 'FAILED'), p.error, p.backoffMs,
   );
   return rows.length === 1;
 }
@@ -285,7 +292,7 @@ export async function extendOutboxLease(client: Pick<OutboxClaimClient, '$queryR
   return rows.length;
 }
 
-/** Ops replay reset in lease mode: status PENDING, attempts 0, due now, and the old lease cleared so the same primitive can re-claim the row. */
+/** Ops replay reset in lease mode: any row (including QUARANTINED and DEAD) goes back to PENDING, attempts 0, due now, old lease cleared so the same primitive can re-claim it. */
 export async function resetOutboxRowForReplay(client: OutboxClaimClient, id: string): Promise<void> {
   const sql = `UPDATE "OutboxEvent" SET status = 'PENDING', attempts = 0, "nextAttemptAt" = now(), "claimedBy" = NULL, "claimToken" = NULL, "leaseExpiresAt" = NULL WHERE id = $1`;
   if (typeof client.$executeRawUnsafe === 'function') await client.$executeRawUnsafe(sql, id);

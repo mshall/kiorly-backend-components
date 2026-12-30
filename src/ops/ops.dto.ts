@@ -88,7 +88,7 @@ export class OutboxEventDto {
   aggregateType!: string;
   aggregateId!: string;
   target!: string;
-  @ApiProperty({ enum: ['PENDING', 'SENT', 'FAILED', 'DEAD'] }) status!: string;
+  @ApiProperty({ enum: ['PENDING', 'SENT', 'FAILED', 'DEAD', 'QUARANTINED'] }) status!: string; // Q-715 slice 2: QUARANTINED audit rows are listed/counted beside DEAD
   attempts!: number;
   @ApiProperty({ nullable: true, type: String }) lastError!: string | null;
   @ApiProperty({ format: 'date-time' }) nextAttemptAt!: string;
