@@ -15,7 +15,8 @@
  *  - retention/archival policy contract: configurable archival (encrypted, owner-only access, auditable), minimisation (delivery payload kept
  *    separate from the authoritative audit record) and an explicit approval gate; purge is disabled for ARCHIVE_ONLY, for an absent/invalid
  *    policy and under legal hold, and PURGE_APPROVED requires approver + authority reference + approval instant + explicit retentionDays
- *    (no default, no invented statutory period);
+ *    (no default, no invented statutory period) + explicit `legalHold: false`, and is refused while `approvedAt` is in the future of the
+ *    owner clock passed into `auditPurgeAllowed` (fail closed: no usable clock means POLICY_INVALID);
  *  - `separateAuditRecord`: authoritative `{ id, type, createdAt, data }` vs temporary delivery `{ target, attempts, leasedUntil, lastError }`.
  */
 import { AUDIT_DELIVERY_DEFAULTS } from '../outbox/outbox-public';
@@ -169,6 +170,7 @@ export function validateAuditRetentionPolicy(x: unknown): AuditRetentionValidati
       if (x.approvedAt === undefined) errors.push('approvedAt is required for purge');
       if (x.authorityRef === undefined) errors.push('authorityRef is required for purge');
       if (x.retentionDays === undefined) errors.push('retentionDays is required for purge');
+      if (x.legalHold === undefined) errors.push('legalHold: false is required for purge');
     }
     if (errors.length) return { ok: false, errors };
     const policy: AuditRetentionPolicy = {
@@ -187,14 +189,21 @@ export function validateAuditRetentionPolicy(x: unknown): AuditRetentionValidati
   } catch { return { ok: false, errors: ['policy is not readable'] }; }
 }
 
-export interface AuditPurgeDecision { allowed: boolean; reason: 'PURGE_APPROVED' | 'ARCHIVE_ONLY' | 'LEGAL_HOLD' | 'POLICY_INVALID' }
+export interface AuditPurgeDecision { allowed: boolean; reason: 'PURGE_APPROVED' | 'ARCHIVE_ONLY' | 'LEGAL_HOLD' | 'NOT_YET_APPROVED' | 'POLICY_INVALID' }
 
-/** Purge is disabled unless an explicit PURGE_APPROVED policy with approver, authority reference, approval instant and retentionDays exists. */
-export function auditPurgeAllowed(policy: unknown): AuditPurgeDecision {
+/**
+ * Purge is disabled unless an explicit PURGE_APPROVED policy with approver, authority reference, approval instant, retentionDays and
+ * `legalHold: false` exists AND the approval instant is not in the future of the owner clock `now`. A missing/invalid clock fails closed.
+ */
+export function auditPurgeAllowed(policy: unknown, now: Date): AuditPurgeDecision {
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) return { allowed: false, reason: 'POLICY_INVALID' };
   const v = validateAuditRetentionPolicy(policy);
   if (!v.ok) return { allowed: false, reason: 'POLICY_INVALID' };
   if (v.policy.mode !== 'PURGE_APPROVED') return { allowed: false, reason: 'ARCHIVE_ONLY' };
   if (v.policy.legalHold === true) return { allowed: false, reason: 'LEGAL_HOLD' };
+  const approvedMs = typeof v.policy.approvedAt === 'string' ? Date.parse(v.policy.approvedAt) : Number.NaN;
+  if (!Number.isFinite(approvedMs)) return { allowed: false, reason: 'POLICY_INVALID' };
+  if (approvedMs > now.getTime()) return { allowed: false, reason: 'NOT_YET_APPROVED' };
   return { allowed: true, reason: 'PURGE_APPROVED' };
 }
 
