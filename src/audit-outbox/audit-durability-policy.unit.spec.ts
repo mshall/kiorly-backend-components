@@ -186,19 +186,19 @@ describe('Q-715 retention and archival policy: no purge until an explicitly appr
 
   it('archive-only policy is valid and purge stays disabled by default (absent policy also refused)', () => {
     expect(validateAuditRetentionPolicy(archive)).toEqual({ ok: true, policy: archive });
-    expect(auditPurgeAllowed(archive)).toEqual({ allowed: false, reason: 'ARCHIVE_ONLY' });
-    expect(auditPurgeAllowed(undefined)).toEqual({ allowed: false, reason: 'POLICY_INVALID' });
-    expect(auditPurgeAllowed({})).toEqual({ allowed: false, reason: 'POLICY_INVALID' });
-    expect(auditPurgeAllowed(purge)).toEqual({ allowed: true, reason: 'PURGE_APPROVED' });
-    expect(auditPurgeAllowed({ ...purge, legalHold: true })).toEqual({ allowed: false, reason: 'LEGAL_HOLD' });
+    expect(auditPurgeAllowed(archive, NOW)).toEqual({ allowed: false, reason: 'ARCHIVE_ONLY' });
+    expect(auditPurgeAllowed(undefined, NOW)).toEqual({ allowed: false, reason: 'POLICY_INVALID' });
+    expect(auditPurgeAllowed({}, NOW)).toEqual({ allowed: false, reason: 'POLICY_INVALID' });
+    expect(auditPurgeAllowed(purge, NOW)).toEqual({ allowed: true, reason: 'PURGE_APPROVED' });
+    expect(auditPurgeAllowed({ ...purge, legalHold: true }, NOW)).toEqual({ allowed: false, reason: 'LEGAL_HOLD' });
   });
 
   it('purge requires all approval fields and an explicit positive retentionDays (no default invented)', () => {
-    for (const missing of ['approvedBy', 'approvedAt', 'authorityRef', 'retentionDays']) {
+    for (const missing of ['approvedBy', 'approvedAt', 'authorityRef', 'retentionDays', 'legalHold']) {
       const p: Row = { ...purge }; delete p[missing];
       const v = validateAuditRetentionPolicy(p);
       expect(v.ok).toBe(false);
-      expect(auditPurgeAllowed(p)).toEqual({ allowed: false, reason: 'POLICY_INVALID' });
+      expect(auditPurgeAllowed(p, NOW)).toEqual({ allowed: false, reason: 'POLICY_INVALID' });
     }
     for (const bad of [{ retentionDays: 0 }, { retentionDays: -1 }, { retentionDays: 1.5 }, { retentionDays: '30' }, { approvedBy: '   ' }, { approvedAt: '2026-12-30T00:00:00Z' }, { authorityRef: 7 }, { legalHold: 'no' }]) {
       expect(validateAuditRetentionPolicy({ ...purge, ...bad }).ok).toBe(false);
@@ -206,6 +206,27 @@ describe('Q-715 retention and archival policy: no purge until an explicitly appr
     const v = validateAuditRetentionPolicy(purge);
     expect(v.ok).toBe(true);
     if (v.ok) expect((v.policy as AuditRetentionPolicy).retentionDays).toBe(30);
+  });
+
+  it('IR B1: a not-yet-approved policy never allows a purge; the gate takes the owner clock and requires a valid one', () => {
+    expect(auditPurgeAllowed(purge, NOW)).toEqual({ allowed: true, reason: 'PURGE_APPROVED' });
+    expect(auditPurgeAllowed(purge, new Date('2026-12-30T00:00:00.000Z'))).toEqual({ allowed: true, reason: 'PURGE_APPROVED' });
+    expect(auditPurgeAllowed(purge, new Date('2026-12-29T23:59:59.999Z'))).toEqual({ allowed: false, reason: 'NOT_YET_APPROVED' });
+    expect(auditPurgeAllowed({ ...purge, approvedAt: '2099-01-01T00:00:00.000Z' }, NOW)).toEqual({ allowed: false, reason: 'NOT_YET_APPROVED' });
+    for (const clock of [undefined, null, '2026-12-30T12:00:00.000Z', new Date('not-a-date'), 0, {}]) {
+      expect(auditPurgeAllowed(purge, clock as never)).toEqual({ allowed: false, reason: 'POLICY_INVALID' });
+    }
+  });
+
+  it('IR B2: purge requires an explicit legalHold:false; an omitted hold fails closed and a stated hold refuses', () => {
+    const omitted: Row = { ...purge }; delete omitted.legalHold;
+    expect(validateAuditRetentionPolicy(omitted).ok).toBe(false);
+    expect(auditPurgeAllowed(omitted, NOW)).toEqual({ allowed: false, reason: 'POLICY_INVALID' });
+    expect(auditPurgeAllowed({ ...purge, legalHold: true }, NOW)).toEqual({ allowed: false, reason: 'LEGAL_HOLD' });
+    expect(auditPurgeAllowed({ ...purge, legalHold: 'no' }, NOW)).toEqual({ allowed: false, reason: 'POLICY_INVALID' });
+    expect(auditPurgeAllowed({ ...purge, legalHold: null }, NOW)).toEqual({ allowed: false, reason: 'POLICY_INVALID' });
+    expect(auditPurgeAllowed(purge, NOW)).toEqual({ allowed: true, reason: 'PURGE_APPROVED' });
+    expect(auditPurgeAllowed({ ...archive, approvedAt: '2099-01-01T00:00:00.000Z' }, NOW)).toEqual({ allowed: false, reason: 'ARCHIVE_ONLY' });
   });
 
   it('archival and minimisation requirements are mandatory; unknown keys/values fail closed with fixed errors (no echo)', () => {
