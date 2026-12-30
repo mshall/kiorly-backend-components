@@ -336,6 +336,9 @@
     "entry/ai.ts",
     "patient/consent/consent-tristate.ts",
     "service-ports/patient-consent-tristate-op.unit.spec.ts",
+    "audit-outbox/audit-durability-policy.ts",
+    "audit-outbox/audit-durability-policy.unit.spec.ts"
+,
     "patient/consent/consent-change-feed.ts",
     "service-ports/patient-consent-change-feed-op.unit.spec.ts",
     "patient/identity-phone-owner-ops.ts",
