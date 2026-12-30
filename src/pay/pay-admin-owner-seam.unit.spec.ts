@@ -573,7 +573,7 @@ describe('pay-admin-owner service seams, HTTP boundary, timer and Nest wiring (T
 
   it('T-23 packaging, entry, barrel purity and module graph rules', async () => {
     const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')) as { version: string; exports: Record<string, { types?: string; default?: string }> };
-    expect(pkg.version).toBe('0.102.0'); // Q-706: additive patient-identity.consentChanges owner change-feed read op (Q-693 CONSENT_CHANGED Option 1 condition (b); next free minor after merged 0.100.0; no trigger enabled)
+    expect(pkg.version).toBe('0.102.0'); // Q-717 owner phone/display-name ops 0.102.0 (BC PR 266, coordinator slot after merged 0.101.0 Q-706); moved set 943 (unchanged)
     expect(pkg.exports['./pay-admin-owner-port']).toEqual({ types: './dist/entry/pay-admin-owner-port.d.ts', default: './dist/entry/pay-admin-owner-port.js' });
     const entryPath = resolve(__dirname, '../entry/pay-admin-owner-port.ts');
     expect(existsSync(entryPath)).toBe(true);

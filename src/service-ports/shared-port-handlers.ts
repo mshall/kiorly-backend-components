@@ -95,7 +95,7 @@ export class SharedPortHandlers implements OnModuleInit {
     this.registry.register('patient-identity', 'surgicalIntakeMissing', async (i: { sub?: unknown; required?: unknown } = {}) => this.patients.surgicalIntakeMissing(i));
     this.registry.register('patient-identity', 'resolveSubByAccountId', async (i: { accountId?: unknown } = {}) => this.patients.resolveSubByAccountId(i));
     // Q-717: additive purpose-scoped display-name, phone-resolve and address-phone confirm reads (non-disclosing answers, owner rate limit/audit).
-    this.registry.register('patient-identity', 'displayNameProjection', async (i: unknown) => this.patients.displayNameProjection(i));
+    this.registry.register('patient-identity', 'displayNameProjection', async (i: unknown, ctx) => this.patients.displayNameProjection(i, ctx?.caller));
     this.registry.register('patient-identity', 'resolveSubByPhone', async (i: unknown, ctx) => this.patients.resolveSubByPhone(i, ctx?.caller));
     this.registry.register('patient-identity', 'confirmAddressPhone', async (i: unknown, ctx) => this.patients.confirmAddressPhone(i, ctx?.caller));
     this.registry.register('patient-identity', 'maskedAccountCard', async (i: { sub?: unknown } = {}) => maskedAccountCard({ findUnique: async (a) => this.patients.profileCardRow(a) }, i));
