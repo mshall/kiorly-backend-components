@@ -543,7 +543,7 @@ export function executiveMetricDefinitions(): readonly ExecMetricDefinition[] {
     {
       key: 'ops.integrationHealthDead',
       category: 'operational', product: 'shared',
-      formula: 'count(OutboxEvent status=DEAD) + count(InboundEventInbox state ∈ {FAILED,DEAD})',
+      formula: 'count(OutboxEvent status ∈ {DEAD,QUARANTINED}) + count(InboundEventInbox state ∈ {FAILED,DEAD})',
       sourceOfTruth: 'OutboxEvent + InboundEventInbox',
       currency: NA, period: 'snapshot', timeZone: TZ, freshness: 'request_time',
       scope: 'integration health',
@@ -553,7 +553,7 @@ export function executiveMetricDefinitions(): readonly ExecMetricDefinition[] {
     {
       key: 'ops.backlogOpen',
       category: 'operational', product: 'shared',
-      formula: 'flag PENDING + partner not LIVE/REJECTED in market + support open + outbox DEAD',
+      formula: 'flag PENDING + partner not LIVE/REJECTED in market + support open + outbox DEAD/QUARANTINED',
       sourceOfTruth: 'FlagChangeRequest + PartnerConnection + ControlCenterSupportTicket + OutboxEvent',
       currency: NA, period: 'snapshot', timeZone: TZ, freshness: 'request_time',
       scope: 'ops backlog',
@@ -573,7 +573,7 @@ export function executiveMetricDefinitions(): readonly ExecMetricDefinition[] {
     {
       key: 'ops.outboxDead',
       category: 'operational', product: 'shared',
-      formula: 'count(OutboxEvent status=DEAD)',
+      formula: 'count(OutboxEvent status ∈ {DEAD,QUARANTINED})',
       sourceOfTruth: 'OutboxEvent',
       currency: NA, period: 'snapshot', timeZone: TZ, freshness: 'request_time',
       scope: 'outbox dead letters',

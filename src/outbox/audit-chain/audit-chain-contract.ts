@@ -7,6 +7,8 @@
  * accepts a checkpoint value from a producer, deletes a row, or changes the hash algorithm or the seal margin.
  */
 
+import type { AuditDrainGateSnapshot } from './audit-chain-drain';
+
 /** Whole-log chain label (kept identical to the historical `AUDIT_ORG` in ops/audit-integrity.service). */
 export const AUDIT_CHAIN_KIORLY = 'kiorly' as const;
 /** Communication audit chain label (kept identical to the historical `COMMS_AUDIT_CHAIN` in comms/comms-audit). */
@@ -94,6 +96,11 @@ export interface AuditChainReader { latest(input: AuditChainLatestInput): Promis
 export interface AuditChainOwnerLike extends AuditChainReader {
   seal(input: AuditChainSealInput): Promise<AuditChainSealResult>;
   verify(input: AuditChainVerifyInput): Promise<AuditChainVerifyResult>;
+  /**
+   * Q-715 slice 3 (additive, optional): the whole-chain drain snapshot (this owner's outbox + every registered producer) for the age-alert read op.
+   * Optional so existing owner doubles keep satisfying the interface; `AuditIntegrityService.ageAlert` treats its absence as DRAIN_UNAVAILABLE (fail closed).
+   */
+  drainSnapshot?(): Promise<AuditDrainGateSnapshot>;
 }
 
 /** Typed unavailable error: the owner chain read could not be answered (DB error, or a remote owner timeout/5xx later). Never null / 0 / []. */

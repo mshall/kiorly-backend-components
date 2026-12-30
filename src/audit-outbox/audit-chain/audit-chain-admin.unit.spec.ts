@@ -26,7 +26,7 @@ const routesOf = (cls: { prototype: object }) => Object.getOwnPropertyNames(cls.
  *  - the whole `AuditIntegrityController` (2 routes) leaves OpsModule's controller list;
  *  - the two comms audit routes leave CommsAdminController into `CommsAuditAdminController` (same paths, roles, generic OBJ responses, operationIds kept);
  *  - `admin/internal/legal/seal-verify` leaves InternalDashboardsController into `LegalSealVerifyAdminController` (same super-admin roles + step-up, operationId kept).
- * The old controllers keep every other route. Nothing else in OpsModule / CommsModule changes.
+ * The old controllers keep every other route. Nothing else in OpsModule / CommsModule changes. Q-715 slice 3 adds one additive GET to the same AuditIntegrityController (admin/audit-integrity/age-alert, same ops_admin + super_admin roles).
  */
 describe('P12-30-B AuditChainAdminModule: owner-only admin slice for the four chain routes + legal/seal-verify', () => {
   it('the module imports OpsModule + CommsModule for the existing services and declares exactly the three chain controllers; provides nothing of its own', () => {
@@ -60,7 +60,8 @@ describe('P12-30-B AuditChainAdminModule: owner-only admin slice for the four ch
 
   it('same paths and HTTP methods on the owner slice', () => {
     expect(meta(PATH_METADATA, AuditIntegrityController)).toBe('admin/audit-integrity');
-    expect(routesOf(AuditIntegrityController)).toEqual(['POST seal seal', 'GET verify verify']);
+    // Q-715 slice 3 adds one read-only route to the owner-only slice: GET admin/audit-integrity/age-alert (whole-chain audit age alert).
+    expect(routesOf(AuditIntegrityController)).toEqual(['POST seal seal', 'GET verify verify', 'GET age-alert ageAlert']);
     expect(meta(PATH_METADATA, CommsAuditAdminController)).toBe('admin/comms');
     expect(routesOf(CommsAuditAdminController)).toEqual(['GET audit/verify verifyAudit', 'POST audit/seal sealAudit']);
     expect(meta(PATH_METADATA, LegalSealVerifyAdminController)).toBe('admin/internal');
@@ -99,7 +100,7 @@ describe('P12-30-B AuditChainAdminModule: owner-only admin slice for the four ch
     expect(dash.sealVerify).toHaveBeenCalledWith({ sub: 'sa2' });
   });
 
-  it('OpenAPI parity: the slice document lists the same five operations (operationIds kept) and the audit-integrity DTO shape stays a superset', async () => {
+  it('OpenAPI parity: the slice document lists the same five chain operations plus the Q-715 slice 3 age-alert read (operationIds kept) and the audit-integrity DTO shape stays a superset', async () => {
     const stubs = [
       { provide: AuditIntegrityService, useValue: {} },
       { provide: CommsAdminService, useValue: {} },
@@ -113,6 +114,7 @@ describe('P12-30-B AuditChainAdminModule: owner-only admin slice for the four ch
       const ops = Object.entries(doc.paths).flatMap(([p, v]) => Object.entries(v as Record<string, { operationId: string }>).map(([m, o]) => `${m} ${p} ${o.operationId}`)).sort();
       expect(ops).toEqual([
         'get /admin/audit-integrity/verify AuditIntegrityController_verify',
+        'get /admin/audit-integrity/age-alert AuditIntegrityController_ageAlert',
         'get /admin/comms/audit/verify CommsAdminController_verifyAudit',
         'post /admin/audit-integrity/seal AuditIntegrityController_seal',
         'post /admin/comms/audit/seal CommsAdminController_sealAudit',
@@ -123,6 +125,7 @@ describe('P12-30-B AuditChainAdminModule: owner-only admin slice for the four ch
         .responses['200'].content!['application/json'].schema).properties as Record<string, unknown>;
       expect(Object.keys(schemaOf('/admin/audit-integrity/verify', 'get'))).toEqual(expect.arrayContaining(['ok', 'checkpoints', 'sealedRows', 'unsealedRows', 'failures', 'lastSealedAt', 'verifiedAt', 'chain', 'pendingDrain', 'pendingDrainState']));
       expect(Object.keys(schemaOf('/admin/audit-integrity/seal', 'post'))).toEqual(expect.arrayContaining(['sealed', 'seq', 'rows', 'chain', 'reason', 'pendingDrain', 'unavailableProducers']));
+      expect(Object.keys(schemaOf('/admin/audit-integrity/age-alert', 'get'))).toEqual(expect.arrayContaining(['scope', 'chain', 'level', 'oldestAgeMs', 'reasons', 'thresholds', 'drain', 'unavailableProducers', 'checkedAt']));
       // the comms and legal responses stay the generic object schema (today's OBJ), never a narrowed one
       for (const [p, m] of [['/admin/comms/audit/verify', 'get'], ['/admin/comms/audit/seal', 'post'], ['/admin/internal/legal/seal-verify', 'post']] as const) {
         const s = resolve((doc.paths[p] as Record<string, { responses: Record<string, { content?: Record<string, { schema?: unknown }> }> }>)[m].responses['200'].content!['application/json'].schema);

@@ -184,7 +184,11 @@ export class AuditDeliveryRig {
   private ownerAwareClient(url: string): PrismaService {
     const prisma = this.prismaFor(url);
     if (this.opts.profile === 'actor') return prisma;
-    const pool = new Pool({ connectionString: url, max: 4 }); this.pools.push(pool);
+    const pool = new Pool({ connectionString: url, max: 4 });
+    // ORDER 20261230T0311Z: an idle pooled connection can be terminated by the server/teardown (57P01); pg reports that on the pool as an 'error' event.
+    // Without a listener Node turns it into an unhandled error and fails an unrelated test; the rig still fails on any real query error.
+    pool.on('error', () => { /* terminated idle connection (57P01/admin shutdown): no assertion depends on it */ });
+    this.pools.push(pool);
     const pg = new PgOwnerClient(pool);
     return new Proxy(prisma, { get: (t, k) => { if (k === '$transaction') return (fn: (tx: any) => Promise<unknown>) => pg.$transaction(fn); const v = Reflect.get(t, k, t); return typeof v === 'function' ? v.bind(t) : v; } }) as PrismaService;
   }

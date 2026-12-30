@@ -7,6 +7,8 @@ import { ControlCenterEmergencyGuard } from './control-center-emergency.guard';
 
 import { OpsController } from './ops.controller';
 import { AuditIntegrityService } from './audit-integrity.service';
+import { AuditRecoveryController } from './audit-recovery.controller';
+import { AuditRecoveryService } from './audit-recovery.service';
 import { InternalDashboardsController } from './internal-dashboards.controller';
 import { ControlCenterCustomerSuccessController } from './control-center-customer-success.controller';
 import { ControlCenterCustomerSuccessService } from './control-center-customer-success.service';
@@ -65,6 +67,7 @@ import { ControlCenterRevenueFeedService } from './control-center-revenue-feed.s
   imports: [AuthModule],
   controllers: [
     OpsController,
+    AuditRecoveryController,
     InternalDashboardsController,
     ControlCenterCustomerSuccessController,
     ControlCenterProvider360Controller,
@@ -87,6 +90,7 @@ import { ControlCenterRevenueFeedService } from './control-center-revenue-feed.s
   ],
   providers: [
     AuditIntegrityService,
+    AuditRecoveryService,
     {
       provide: OwnerDashboardReads,
       useFactory: (prisma: PrismaService, remote?: OwnerPortRemote) => new OwnerDashboardReads({ prisma, remote }),

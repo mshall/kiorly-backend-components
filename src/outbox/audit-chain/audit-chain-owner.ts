@@ -5,7 +5,7 @@ import {
   type AuditChainId, type AuditChainLatest, type AuditChainLatestInput, type AuditChainOwnerLike, type AuditChainSealInput,
   type AuditChainSealResult, type AuditChainVerifyInput, type AuditChainVerifyResult,
 } from './audit-chain-contract';
-import { AuditDrainGate, auditSealCutoff, type AuditDrainProducer } from './audit-chain-drain';
+import { AuditDrainGate, auditSealCutoff, type AuditDrainGateSnapshot, type AuditDrainProducer } from './audit-chain-drain';
 import { AuditChainStore, type AuditChainDb } from './audit-chain-store';
 
 export interface AuditChainOwnerOptions {
@@ -134,6 +134,15 @@ export class AuditChainOwner implements AuditChainOwnerLike {
       pendingDrain: held ? { pending: drain.state.pending, dead: drain.state.dead, oldest: drain.state.oldest } : null,
       pendingDrainState: held ? 'PENDING_DRAIN' : null,
     };
+  }
+
+  /**
+   * Q-715 slice 3 (owner read op, read-only): the whole-chain drain snapshot — this owner's outbox plus every registered producer — exactly as the seal gate
+   * sees it. `{ ok: true, state }` with the aggregate `{ pending, dead, oldest }`, or `{ ok: false, unavailable }` with the producer names. Never throws for a
+   * producer failure (the gate refuses the seal); `AuditIntegrityService.ageAlert` renders an unavailable snapshot as CRITICAL DRAIN_UNAVAILABLE.
+   */
+  async drainSnapshot(): Promise<AuditDrainGateSnapshot> {
+    return this.gate.snapshot();
   }
 
   /** Owner read op `auditChain.latest({ chain })`: one chain's latest checkpoint, never mixed with the other chain. Null only when the read succeeded and the chain has none. */
