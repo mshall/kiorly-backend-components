@@ -15,7 +15,7 @@ export { HttpPortTransport } from './http-port-transport';
 export { MemoryPortStateStore, KvPortStateStore, PortStateStore } from './port-state-store';
 export { CircuitBreaker } from './circuit-breaker';
 export { signPortRequest, verifyPortRequest, bodyHash, IDEMPOTENCY_HEADER, PORT_MAX_SKEW_MS } from './port-signing';
-export { peerUrl, portSecrets, allowedCallers, callerName, type Env } from './port-config';
+export { peerUrl, portSecrets, allowedCallers, callerName, OP_ALLOWED_CALLERS_FLAG, CALLER_SCOPED_OPS, opAllowedCallers, callerAllowedForOp, assertPortCallerPolicy, type Env } from './port-config';
 export type { PortCallContext } from './port-contract';
 export type { TransportOptions } from './http-port-transport';
 export { execIdempotent, type IdempotencyOptions } from './idempotent-exec';
