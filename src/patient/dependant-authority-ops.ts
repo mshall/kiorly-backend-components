@@ -97,12 +97,23 @@ function labelsInput(raw: unknown): LabelInput {
     try { keys = Object.keys(o); sub = o.sub; idsRaw = o.ids; localeRaw = o.locale; } catch { throw badRequest('INVALID_INPUT', 'input is not readable'); }
     if (!keys.every((k) => k === 'sub' || k === 'ids' || k === 'locale')) throw badRequest('INVALID_INPUT', 'input keys must be sub, ids and optional locale');
     if (!hasText(sub, DEPENDANT_SUB_MAX)) throw badRequest('INVALID_INPUT', 'sub is invalid');
-    // read the length and the elements exactly once inside this try: a throwing getter/Proxy/revoked Proxy is a 400, never a raw error
-    let idsLength: number; let idsArr: unknown[];
-    try { idsLength = (idsRaw as { length?: unknown })?.length as number; idsArr = Array.from(idsRaw as ArrayLike<unknown>); } catch { throw badRequest('INVALID_INPUT', 'ids is not readable'); }
-    if (!Array.isArray(idsRaw) || idsLength < 1 || idsLength > DEPENDANT_LABELS_MAX || idsArr.length !== idsLength) throw badRequest('INVALID_INPUT', `ids must hold 1 to ${DEPENDANT_LABELS_MAX} ids`);
+    // IR B1: check the array type and bounded length FIRST, then read each element exactly once — never materialise an
+    // array-like/Proxy with a large declared length (Array.from before the bounds check could exhaust memory and kill the owner).
+    // A throwing getter/Proxy/revoked Proxy is a 400, never a raw error.
     const ids: string[] = [];
-    for (const id of idsArr) { if (typeof id !== 'string' || !SAFE_ID.test(id)) throw badRequest('INVALID_INPUT', 'ids holds an invalid id'); ids.push(id); }
+    try {
+      if (!Array.isArray(idsRaw)) throw badRequest('INVALID_INPUT', `ids must hold 1 to ${DEPENDANT_LABELS_MAX} ids`);
+      const len = idsRaw.length;
+      if (typeof len !== 'number' || len < 1 || len > DEPENDANT_LABELS_MAX) throw badRequest('INVALID_INPUT', `ids must hold 1 to ${DEPENDANT_LABELS_MAX} ids`);
+      for (let i = 0; i < len; i += 1) {
+        const id = idsRaw[i];
+        if (typeof id !== 'string' || !SAFE_ID.test(id)) throw badRequest('INVALID_INPUT', 'ids holds an invalid id');
+        ids.push(id);
+      }
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      throw badRequest('INVALID_INPUT', 'ids is not readable');
+    }
     if (new Set(ids).size !== ids.length) throw badRequest('INVALID_INPUT', 'ids must not repeat');
     let locale: 'en' | 'ar' = 'en';
     if (localeRaw !== undefined) { if (localeRaw !== 'en' && localeRaw !== 'ar') throw badRequest('INVALID_INPUT', 'locale must be en or ar'); locale = localeRaw; }

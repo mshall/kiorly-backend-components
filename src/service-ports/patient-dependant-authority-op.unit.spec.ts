@@ -236,6 +236,32 @@ describe('Q-718 dependantLabels: authorised minor-name presentation', () => {
     expect(d.findMany).not.toHaveBeenCalled();
   });
 
+  it('Q-718 IR B1: a non-array ids with a large declared length is refused before any element is read or copied', async () => {
+    const d = makeDb([makeRow()]);
+    let indexReads = 0;
+    const nonArray = new Proxy({ length: 250_000 } as Record<string, unknown>, {
+      get(target, prop) {
+        if (prop === 'length') return 250_000;
+        if (typeof prop === 'string' && /^[0-9]+$/.test(prop)) { indexReads += 1; return 'x'; }
+        return (target as any)[prop];
+      },
+    });
+    const r = await refusal(() => dependantLabels(d.db, { sub: SUB, ids: nonArray as never }, NOW));
+    expect(r.status).toBe(400);
+    expect(r.code).toBe('INVALID_INPUT');
+    expect(indexReads).toBe(0);
+    // a plain array-like of small length is refused as a non-array too, without copying it
+    let smallReads = 0;
+    const smallLike = new Proxy({ 0: 'ok', 1: 'ok', length: 2 } as Record<string, unknown>, {
+      get(target, prop) { if (typeof prop === 'string' && /^[0-9]+$/.test(prop)) smallReads += 1; return (target as any)[prop]; },
+    });
+    const r2 = await refusal(() => dependantLabels(d.db, { sub: SUB, ids: smallLike as never }, NOW));
+    expect(r2.status).toBe(400);
+    expect(r2.code).toBe('INVALID_INPUT');
+    expect(smallReads).toBe(0);
+    expect(d.findMany).not.toHaveBeenCalled();
+  });
+
   it('accepts exactly 100 ids and fails on 101; source failure rejects', async () => {
     const rows = Array.from({ length: 100 }, (_, i) => makeRow({ id: `id${i}`, nameEn: `Name ${i}` }));
     const d = makeDb(rows);
