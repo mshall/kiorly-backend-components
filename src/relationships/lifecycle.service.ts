@@ -7,7 +7,7 @@ import { FlagsService } from '../control-plane/control-plane-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import { IdentitySupport } from './identity-support.service';
-import { isLive, OPEN_STATUSES, PERMISSIONS } from './relationship-rules';
+import { isLive, OPEN_STATUSES, PERMISSIONS, stripDisallowedFamilyScope } from './relationship-rules';
 import { PROVIDER_OWNED_ACCESS, type ProviderOwnedAccess } from '../common/ports/owner-reads.port';
 
 /** Reminder points, in days before expiry; the nearest one reached is the one noted. */
@@ -216,7 +216,7 @@ export class IdentityLifecycleService implements OnModuleInit, OnModuleDestroy {
         if (r.sourceKind === r.targetKind && sourceId === targetId) continue;
         if (await tx.identityRelationship.findFirst({ where: { type: r.type, sourceKind: r.sourceKind, sourceId, targetKind: r.targetKind, targetId, status: { in: OPEN_STATUSES } } })) continue;
         const row = await tx.identityRelationship.create({
-          data: { type: r.type, sourceKind: r.sourceKind, sourceId, targetKind: r.targetKind, targetId, branchId: r.branchId, allBranches: r.allBranches, market: r.market, permissions: r.permissions, restrictions: r.restrictions ?? {}, agreementRef: r.agreementRef, evidenceRef: r.evidenceRef, validTo: r.validTo, status: 'UNDER_VERIFICATION', requestedBy: u.sub, requestedSide: 'OPS' },
+          data: { type: r.type, sourceKind: r.sourceKind, sourceId, targetKind: r.targetKind, targetId, branchId: r.branchId, allBranches: r.allBranches, market: r.market, permissions: r.permissions, restrictions: stripDisallowedFamilyScope(r.type, r.permissions, r.restrictions ?? {}) as NonNullable<typeof r.restrictions>, agreementRef: r.agreementRef, evidenceRef: r.evidenceRef, validTo: r.validTo, status: 'UNDER_VERIFICATION', requestedBy: u.sub, requestedSide: 'OPS' },
         });
         await this.support.record(tx, u, { subjectType: 'RELATIONSHIP', subjectId: row.id, version: 1, from: null, to: 'UNDER_VERIFICATION', reason, refs: { type: row.type, carriedFrom: r.id } });
         proposed.push(row.id);
