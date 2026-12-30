@@ -2,7 +2,9 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
-## UNRELEASED — Q-718 (AH-C2 P12-12 F1/F5/F6/F7 dependant-side slice: owner-side dependant authority engine, authorised minor-name presentation, minimum booking identity; minor version to be assigned at the merge slot per coordinator ORDER `20261229T2354Z`; no schema/migration, no flag value, no deploy)
+## 0.108.0 (minor, Q-718 — AH-C2 P12-12 F1/F5/F6/F7 dependant-side slice: owner-side dependant authority engine, authorised minor-name presentation, minimum booking identity; slot `0.108.0` assigned by coordinator QUEUE `20261230T0813Z` item 1 / ORDER `20261230T0221Z` — next free slot after `0.107.0`; no schema/migration, no flag, no gate)
+
+- **Version slot:** `0.108.0` is the next free BC version slot after `0.107.0` (Q-715 slice 3, PR 270); `package.json` `0.107.0` -> `0.108.0` and the T-23 literal `0.107.0` -> `0.108.0`; no publish, no deploy.
 
 - **Three additive read ops on the existing `patient-identity` port (non-mutating, 3000 ms):** `dependantAuthority`, `dependantLabels`, `dependantBookingIdentity` — contract and pure rules in NEW `src/patient/dependant-authority-ops.ts` (`own.json`), owner methods `PatientService.dependantAuthority` / `dependantLabels` / `dependantBookingIdentity`, registrations in `shared-port-handlers.ts`, op entries in `port-definitions.ts`, exports in `patient-public.ts`.
 - **`dependantAuthority` (F1 + F6):** derived status `GUARDIAN_ACTIVE | GUARDIAN_UNVERIFIED | GUARDIAN_EXPIRED | NOT_GUARDIAN` with reason codes (`VERIFIED_GUARDIAN`, `EVIDENCE_MISSING`, `GUARDIAN_ACCESS_EXPIRED`, `NOT_GUARDIAN`) and separate `permissions { view, book, pay, reshare }` (verified active guardian = all four; unverified = VIEW only; expired/not guardian = none). Computed from the owner row and owner clock (`expiresAt <= now` ends authority; absent expiry falls back to 18th birthday; an unprovable age fails closed as expired). **No raw DOB-derived `expiresAt`, `dateOfBirth`, evidence or name in the answer.**

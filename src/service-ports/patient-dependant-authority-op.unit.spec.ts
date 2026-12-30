@@ -262,6 +262,25 @@ describe('Q-718 dependantLabels: authorised minor-name presentation', () => {
     expect(d.findMany).not.toHaveBeenCalled();
   });
 
+  it('Q-718 IR non-blocking: owner-side re-checks ignore a wrong-guardian or soft-deleted row returned by a delegate that does not apply where', async () => {
+    const rows = [
+      makeRow({ id: 'ok' }),
+      makeRow({ id: 'wrong', guardianSub: OTHER }),
+      makeRow({ id: 'del', deletedAt: new Date('2026-12-29T00:00:00.000Z') }),
+    ];
+    const delegate = {
+      findFirst: jest.fn(async ({ where }: Row) => rows.find((r) => r.id === where.id) ?? null),
+      findMany: jest.fn(async () => rows.map((r) => ({ ...r }))),
+    } as never;
+    const a = await dependantLabels(delegate, { sub: SUB, ids: ['ok', 'wrong', 'del'] }, NOW) as DependantLabelsAnswer;
+    expect(a).toEqual({ items: [{ id: 'ok', name: 'Synthetic Minor', relationship: 'CHILD' }] });
+    const wrong = await dependantAuthority(delegate, { sub: SUB, dependantId: 'wrong' }, NOW) as DependantAuthorityAnswer;
+    expect(wrong.authority).toBe('NOT_GUARDIAN');
+    expect(wrong.permissions).toEqual({ view: false, book: false, pay: false, reshare: false });
+    const del = await dependantAuthority(delegate, { sub: SUB, dependantId: 'del' }, NOW) as DependantAuthorityAnswer;
+    expect(del.authority).toBe('NOT_GUARDIAN');
+  });
+
   it('accepts exactly 100 ids and fails on 101; source failure rejects', async () => {
     const rows = Array.from({ length: 100 }, (_, i) => makeRow({ id: `id${i}`, nameEn: `Name ${i}` }));
     const d = makeDb(rows);

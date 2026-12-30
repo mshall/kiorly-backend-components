@@ -178,7 +178,8 @@ describe('Q-749 owner-internal DSAR delivery binding on PatientService and Patie
     for (const k of ops) expect(k.toLowerCase()).not.toContain('deliver');
     expect(typeof (PatientService.prototype as any).deliverOwnerDsarExportForSession).toBe('function');
     expect(typeof (PatientController.prototype as any).deliverExport).toBe('function');
-    expect(ops.length).toBe(35);
+    // Q-718 adds three additive read ops (dependantAuthority, dependantLabels, dependantBookingIdentity): 35 -> 38.
+    expect(ops.length).toBe(38);
   });
 });
 
