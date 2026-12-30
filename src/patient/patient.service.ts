@@ -20,6 +20,7 @@ import { ProvidersService } from '../providers/providers-public';
 import { ALL_CONSENT_PURPOSES, ConsentService, CORE_CONSENT_PURPOSES, type SetConsentOpts } from './consent/consent.service';
 import { CONSENT_ERROR_CODES, ConsentPortError, createConsentReadPort, parseEffectiveConsentAnswer, type ConsentReadInput, type EffectiveConsentAnswer } from './consent/consent-port';
 import { createConsentTriStateReadPort, parseConsentTriStateAnswer, type ConsentTriStateAnswer } from './consent/consent-tristate';
+import { CONSENT_CHANGES_DEFAULT_LIMIT, createConsentChangeFeedReadPort, parseConsentChangesAnswer, parseConsentChangesInput, type ConsentChangesAnswer } from './consent/consent-change-feed';
 import { coerceLocale, invalidLocaleParams, isApiLocale } from '../common/locales';
 import { PROVIDER_OWNED_ACCESS, type ProviderOwnedAccess } from '../common/ports/owner-reads.port';
 import { SVC, type PatientDataHandle } from '../common/ports/service-handles';
@@ -439,10 +440,11 @@ export class PatientService implements OnModuleInit {
   }
 
   /**
-   * Q-693 Option A `patient-identity.consentState` owner read (`NO_ROW` zero-row parity follow-up). Same closed `{ sub, purpose }` input rule, narrow `select` and
-   * error mapping family as `effectiveConsentRead` (which is unchanged and still checks `PatientProfile`), but `consentState` NEVER reads `PatientProfile` and calls
-   * only `ConsentRecord.findMany` once: zero rows for `(sub, purpose)` -> `NO_ROW` (`version: null`, even without `PatientProfile`); orphan rows follow the latest
-   * `(createdAt desc, id desc)` row — `GRANTED` when `granted` is true, `NO_GRANT` (explicit withdrawal only) when false. Failures/invalid input never return `NO_ROW`.
+   * Q-693 `patient-identity.consentState` owner read (`0.100.0` adds `withdrawnAt` for IR option 1 cutoff parity). Same closed `{ sub, purpose }` input rule, narrow `select`
+   * (already includes `createdAt`) and error mapping family as `effectiveConsentRead` (unchanged, still checks `PatientProfile`), but `consentState` NEVER reads `PatientProfile`
+   * and calls `ConsentRecord.findMany` once: zero rows -> `NO_ROW` (`version: null`, `withdrawnAt: null`); latest `(createdAt desc, id desc)` row decides `GRANTED` (`withdrawnAt: null`,
+   * no cutoff) or `NO_GRANT` (`version: row.version ?? null`, `withdrawnAt: row.createdAt` ISO — the withdrawal row `createdAt` cutoff, consumer drops only `occurredAt <= withdrawnAt`
+   * and keeps later touches, NEVER `asOf` read clock). Failures/invalid input never return `NO_ROW` or a cutoff.
    */
   async consentStateRead(input: unknown): Promise<ConsentTriStateAnswer> {
     const bad = () => new ConsentPortError(CONSENT_ERROR_CODES.INPUT_INVALID);
@@ -455,6 +457,32 @@ export class PatientService implements OnModuleInit {
       listRows: (s, p) => this.prisma.consentRecord.findMany({ where: { sub: s, purpose: p }, select: { id: true, createdAt: true, granted: true, version: true } }),
     });
     return parseConsentTriStateAnswer(await port.consentState({ sub, purpose } as ConsentReadInput));
+  }
+
+  /**
+   * Q-706 `patient-identity.consentChanges` owner change-feed read. Closed input `{ cursor?, limit? }` (unknown keys, invalid
+   * shape/cursor/limit refuse 400 `CONSENT_INPUT_INVALID` before any read). Bounded page: ONE `ConsentRecord.findMany` reads at most
+   * `limit + 1` rows ordered by `(createdAt asc, id asc)`, strictly after the cursor (`createdAt > c OR (createdAt = c AND id > c.id)`),
+   * narrow select of ONLY `{ id, sub, purpose, granted, version, createdAt }` — never ipHash, evidence, source, channel or subRef.
+   * No unbounded cross-subject scan: limit <= 200, default 100 (`take` 101..201). Answer is validated/narrowed by
+   * `parseConsentChangesAnswer`; source failures become fixed-code `SOURCE_UNAVAILABLE`, malformed/out-of-order rows `ROW_MALFORMED`.
+   * This read does NOT enable the automation `CONSENT_CHANGED` trigger (it stays paused).
+   */
+  async consentChangesRead(input: unknown): Promise<ConsentChangesAnswer> {
+    let parsed: ReturnType<typeof parseConsentChangesInput>;
+    try { parsed = parseConsentChangesInput(input); } catch { throw new ConsentPortError(CONSENT_ERROR_CODES.INPUT_INVALID); }
+    const port = createConsentChangeFeedReadPort({
+      listChanges: ({ after, limit }) => this.prisma.consentRecord.findMany({
+        where: after ? { OR: [{ createdAt: { gt: after.createdAt } }, { createdAt: after.createdAt, id: { gt: after.id } }] } : undefined,
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: limit + 1,
+        select: { id: true, sub: true, purpose: true, granted: true, version: true, createdAt: true },
+      }),
+    });
+    return parseConsentChangesAnswer(await port.consentChanges({
+      cursor: parsed.cursor ? { createdAt: parsed.cursor.createdAt.toISOString(), id: parsed.cursor.id } : null,
+      limit: parsed.limit ?? CONSENT_CHANGES_DEFAULT_LIMIT,
+    }));
   }
 
   // ── Kiorly record link rule (KXM-AC-07) ──
