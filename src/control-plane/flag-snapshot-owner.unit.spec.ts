@@ -6,11 +6,13 @@
 import 'reflect-metadata';
 import { signKiorlyRequest } from '@kiorly/contracts';
 import { Global, INestApplication, Module } from '@nestjs/common';
-import { MODULE_METADATA, PATH_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
+import { GUARDS_METADATA, MODULE_METADATA, PATH_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { IS_PUBLIC } from '../common/auth';
 import { AllExceptionsFilter } from '../common/errors';
-import { OutboxService } from '../outbox/outbox-public';
+import { OutboxModule, OutboxService } from '../outbox/outbox-public';
+import { DataClients } from '../prisma/data-split/data-clients';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActorDirectoryController } from './actor-directory.controller';
 import { AdminOptionsController } from './admin-options.controller';
@@ -20,6 +22,7 @@ import { FlagDefinitionSyncService } from './flag-definition-sync.service';
 import { FlagSnapshotOwnerController } from './flag-snapshot-owner.controller';
 import { FlagSnapshotOwnerModule } from './flag-snapshot-owner.module';
 import { FlagsService } from './flags.service';
+import { ProductKeyGuard } from './product-key.guard';
 
 const KEY = 'pk_synthetic_clinic';
 const SECRET = 'synthetic-secret-not-real';
@@ -33,9 +36,9 @@ const signed = (o: { key?: string; secret?: string; path?: string } = {}) => {
   return h;
 };
 
-/** The two global providers the entry mounts (kernel database handle, outbox); nothing else is outside the module. */
-function outsideDeps(prisma: unknown, outbox: unknown) {
-  @Global() @Module({ providers: [{ provide: PrismaService, useValue: prisma }, { provide: OutboxService, useValue: outbox }], exports: [PrismaService, OutboxService] })
+/** The kernel database providers the entry's global PrismaModule supplies; the real OutboxModule is mounted by FlagSnapshotOwnerModule itself. */
+function outsideDeps(prisma: unknown) {
+  @Global() @Module({ providers: [{ provide: PrismaService, useValue: prisma }, { provide: DataClients, useValue: {} }], exports: [PrismaService, DataClients] })
   class OutsideDeps {}
   return OutsideDeps;
 }
@@ -49,7 +52,7 @@ function recordingPrisma() {
 }
 
 async function app(flags: Partial<FlagsService>): Promise<INestApplication> {
-  const mod = await Test.createTestingModule({ imports: [outsideDeps({}, { register: () => undefined }), FlagSnapshotOwnerModule] })
+  const mod = await Test.createTestingModule({ imports: [outsideDeps({}), FlagSnapshotOwnerModule] })
     .overrideProvider(FlagsService).useValue(flags)
     .compile();
   const a = mod.createNestApplication({ rawBody: true });
@@ -83,13 +86,32 @@ describe('FlagSnapshotOwnerModule composition (negative)', () => {
     const exported: unknown[] = Reflect.getMetadata(MODULE_METADATA.EXPORTS, FlagSnapshotOwnerModule) ?? [];
     expect(exported).not.toContain(FlagDefinitionSyncService);
   });
-  it('does not need AuthModule: it boots with only the database handle and the outbox as outside dependencies', async () => {
-    const { prisma, calls } = recordingPrisma();
-    const outbox = { register: () => undefined, enqueue: async () => { calls.push('outbox.enqueue'); } } as unknown as OutboxService;
-    const mod = await Test.createTestingModule({ imports: [outsideDeps(prisma, outbox), FlagSnapshotOwnerModule] }).compile();
-    await mod.init();
-    expect(calls).toEqual([]); // zero writes (and zero reads) at start-up
-    await mod.close();
+  it('declares OutboxModule itself (Q-737 Option 1 item 1): FlagsService needs OutboxService, so the module does not rely on the entry for it', () => {
+    const imports: unknown[] = Reflect.getMetadata(MODULE_METADATA.IMPORTS, FlagSnapshotOwnerModule) ?? [];
+    expect(imports).toContain(OutboxModule);
+  });
+  it('is not @Global(): a module that injects FlagsService must import FlagSnapshotOwnerModule (N3)', () => {
+    expect(Reflect.getMetadata('__module:global__', FlagSnapshotOwnerModule)).toBeFalsy();
+    expect(Reflect.getMetadata(MODULE_METADATA.EXPORTS, FlagSnapshotOwnerModule)).toContain(FlagsService);
+  });
+  describe('boot with the REAL OutboxModule and only the kernel database stand-ins outside', () => {
+    const saved = { jobs: process.env.JOBS_ENABLED, migrate: process.env.PRISMA_MIGRATE_ON_BOOT };
+    beforeAll(() => { process.env.JOBS_ENABLED = 'false'; process.env.PRISMA_MIGRATE_ON_BOOT = 'false'; });
+    afterAll(() => {
+      if (saved.jobs === undefined) delete process.env.JOBS_ENABLED; else process.env.JOBS_ENABLED = saved.jobs;
+      if (saved.migrate === undefined) delete process.env.PRISMA_MIGRATE_ON_BOOT; else process.env.PRISMA_MIGRATE_ON_BOOT = saved.migrate;
+    });
+    it('boots with only PrismaService + DataClients (what PrismaModule provides) outside, makes zero database calls at start-up, and runs no timer (N1: JOBS_ENABLED=false)', async () => {
+      const { prisma, calls } = recordingPrisma();
+      @Global() @Module({ providers: [{ provide: PrismaService, useValue: prisma }, { provide: DataClients, useValue: {} }], exports: [PrismaService, DataClients] })
+      class KernelStandIns {}
+      const mod = await Test.createTestingModule({ imports: [KernelStandIns, FlagSnapshotOwnerModule] }).compile();
+      expect(mod.get(OutboxService, { strict: false })).toBeInstanceOf(OutboxService); // the real one, mounted by the module itself
+      expect(process.env.JOBS_ENABLED).toBe('false'); // the read-mostly promise needs the entry to set this (and PRISMA_MIGRATE_ON_BOOT=false)
+      await mod.init();
+      expect(calls).toEqual([]);
+      await mod.close();
+    });
   });
 });
 
@@ -146,5 +168,43 @@ describe('GET control/v1/flags/snapshot on the snapshot-only owner module', () =
       const r = await (request(a.getHttpServer()) as unknown as Record<string, (u: string) => request.Test>)[m](p);
       expect(r.status).toBe(404);
     }
+  });
+});
+
+describe('snapshot route contract cannot drift from ControlPlaneController.snapshot (N4) and stays public + guarded', () => {
+  const route = (c: { prototype: object }) => (c.prototype as unknown as Record<string, object>).snapshot;
+  it('same path, method, ProductKeyGuard and @Public() as the owner route', () => {
+    for (const c of [ControlPlaneController, FlagSnapshotOwnerController]) {
+      expect(Reflect.getMetadata(PATH_METADATA, route(c))).toBe('control/v1/flags/snapshot');
+      expect(Reflect.getMetadata(METHOD_METADATA, route(c))).toBe(0);
+      expect(Reflect.getMetadata(GUARDS_METADATA, route(c))).toEqual([ProductKeyGuard]);
+      expect(Reflect.getMetadata(IS_PUBLIC, route(c))).toBe(true);
+    }
+  });
+  const run = async (c: new (...a: never[]) => { snapshot: (...a: unknown[]) => Promise<unknown> }, args: { product: string; req: unknown; inm?: string }) => {
+    const flags = { snapshot: async (p: string) => ({ etag: '"v7"', body: { ...BODY, product: p } }) };
+    const headers: Record<string, string> = {};
+    const res = { statusCode: 200, setHeader: (k: string, v: string) => { headers[k] = v; }, status(n: number) { this.statusCode = n; return this; } };
+    const ctl = new (c as unknown as new (f: unknown, d: unknown) => { snapshot: (...a: unknown[]) => Promise<unknown> })(flags, {});
+    try { const out = await ctl.snapshot(args.product, args.req, args.inm, res); return { out, headers, status: res.statusCode }; }
+    catch (e) { return { err: JSON.stringify((e as { getResponse?: () => unknown }).getResponse?.() ?? String(e)), status: (e as { getStatus?: () => number }).getStatus?.() }; }
+  };
+  const cases: Array<[string, { product: string; req: unknown; inm?: string }]> = [
+    ['missing product', { product: '', req: { product: 'kiorly-clinic' } }],
+    ['key/product mismatch', { product: 'kiorly-pharmacy', req: { product: 'kiorly-clinic' } }],
+    ['200 with ETag', { product: 'kiorly-clinic', req: { product: 'kiorly-clinic' } }],
+    ['304 on matching If-None-Match', { product: 'kiorly-clinic', req: { product: 'kiorly-clinic' }, inm: '"v7"' }],
+    ['200 on stale If-None-Match', { product: 'kiorly-clinic', req: { product: 'kiorly-clinic' }, inm: '"v6"' }],
+  ];
+  it.each(cases)('behaves identically to the owner controller: %s', async (_n, args) => {
+    const owner = await run(ControlPlaneController as never, args);
+    const mine = await run(FlagSnapshotOwnerController as never, args);
+    expect(mine).toEqual(owner);
+  });
+  it('the 304 branch sends no body and keeps ETag + Cache-Control', async () => {
+    const r = await run(FlagSnapshotOwnerController as never, { product: 'kiorly-clinic', req: { product: 'kiorly-clinic' }, inm: '"v7"' });
+    expect(r.status).toBe(304);
+    expect(r.out).toBeUndefined();
+    expect(r.headers).toEqual({ ETag: '"v7"', 'Cache-Control': 'no-cache' });
   });
 });
