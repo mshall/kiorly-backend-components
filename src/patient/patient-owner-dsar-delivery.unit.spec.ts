@@ -200,6 +200,7 @@ describe('Q-749 IR B1 regression — global StrictOpsValidationPipe class instan
     const fake = makeFakePrisma();
     const g = await generateTicket(fake);
     const svc = makeService(fake);
+    (svc as any).onModuleInit = () => {};
     const mod = await Test.createTestingModule({
       controllers: [PatientController],
       providers: [{ provide: PatientService, useValue: svc }, { provide: AuthSessionService, useValue: { list: async () => [] } }],
