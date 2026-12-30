@@ -46,6 +46,11 @@ describe('Q-715 classifyAuditFailure: classification without echo', () => {
     expect(classifyAuditFailure({ status: 400 })).toEqual({ class: 'NON_RETRYABLE', reason: 'HTTP_400' });
     expect(classifyAuditFailure({ statusCode: 422 })).toEqual({ class: 'NON_RETRYABLE', reason: 'HTTP_422' });
     expect(classifyAuditFailure({ status: 429 })).toEqual({ class: 'RETRYABLE', reason: 'HTTP_429' });
+    expect(classifyAuditFailure({ status: 408 })).toEqual({ class: 'RETRYABLE', reason: 'HTTP_408' });
+    expect(classifyAuditFailure({ status: 425 })).toEqual({ class: 'RETRYABLE', reason: 'HTTP_425' });
+    expect(classifyAuditFailure({ status: 409, code: 'REQUEST_IN_FLIGHT' })).toEqual({ class: 'RETRYABLE', reason: 'HTTP_409' });
+    expect(classifyAuditFailure({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' })).toEqual({ class: 'NON_RETRYABLE', reason: 'HTTP_409' });
+    expect(classifyAuditFailure({ status: 409 })).toEqual({ class: 'NON_RETRYABLE', reason: 'HTTP_409' });
     expect(classifyAuditFailure({ status: 503 })).toEqual({ class: 'RETRYABLE', reason: 'HTTP_503' });
     expect(classifyAuditFailure({ code: 'PORT_TIMEOUT' })).toEqual({ class: 'RETRYABLE', reason: 'PORT_TIMEOUT' });
     expect(classifyAuditFailure({ name: 'PortUnavailableError', code: 'PORT_5XX' })).toEqual({ class: 'RETRYABLE', reason: 'PORT_5XX' });
@@ -157,6 +162,8 @@ describe('Q-715 operator recovery workflow: plans are fail-closed and replay res
     expect(auditRecoveryPlan({ status: 'PENDING', attempts: 0 })).toEqual({ allowed: ['NONE'], requiresOperator: false, reasons: ['RELAY_OWNS_RETRY'] });
     expect(auditRecoveryPlan({ status: 'FAILED', attempts: 2 })).toEqual({ allowed: ['NONE'], requiresOperator: false, reasons: ['RELAY_OWNS_RETRY'] });
     expect(auditRecoveryPlan({ status: 'SENT', attempts: 1 })).toEqual({ allowed: ['NONE'], requiresOperator: false, reasons: ['ALREADY_SENT'] });
+    // IR non-blocking: a contradictory SENT + quarantined row goes to review only (never NONE, never REPLAY)
+    expect(auditRecoveryPlan({ status: 'SENT', attempts: 1, quarantined: true })).toEqual({ allowed: ['QUARANTINE_REVIEW'], requiresOperator: true, reasons: ['INCONSISTENT_ROW'] });
     expect(auditRecoveryPlan({ status: 'BROKEN', attempts: 1 })).toEqual({ allowed: ['QUARANTINE_REVIEW'], requiresOperator: true, reasons: ['UNKNOWN_STATUS'] });
     expect(throws(() => auditRecoveryPlan({ status: '', attempts: 0 })).e).toBeInstanceOf(Error);
     expect(throws(() => auditRecoveryPlan({ status: 'DEAD', attempts: -1 })).e).toBeInstanceOf(Error);
@@ -171,6 +178,7 @@ describe('Q-715 operator recovery workflow: plans are fail-closed and replay res
     expect(replayAuditRow({ status: 'QUARANTINED', attempts: 3 }, NOW)).toMatchObject({ ok: true });
     expect(replayAuditRow({ status: 'PENDING', attempts: 1 }, NOW)).toEqual({ ok: false, reason: 'ROW_NOT_OUTSTANDING' });
     expect(replayAuditRow({ status: 'SENT', attempts: 1 }, NOW)).toEqual({ ok: false, reason: 'ROW_NOT_OUTSTANDING' });
+    expect(replayAuditRow({ status: 'SENT', attempts: 1, quarantined: true }, NOW)).toEqual({ ok: false, reason: 'ROW_NOT_OUTSTANDING' });
     expect(replayAuditRow({ status: 'BROKEN', attempts: 1 }, NOW)).toEqual({ ok: false, reason: 'ROW_NOT_OUTSTANDING' });
     expect(replayAuditRow(dead, new Date('bad'))).toEqual({ ok: false, reason: 'INVALID_NOW' });
   });
@@ -282,6 +290,17 @@ describe('Q-715 separateAuditRecord: authoritative audit record vs temporary del
     for (const b of bads) {
       const r = throws(() => separateAuditRecord(b));
       expect(r.e).toBeInstanceOf(Error);
+      expect(r.msg).not.toContain(CANARY);
+    }
+  });
+
+  it('IR non-blocking: data follows the stored JSON row semantics; non-JSON payloads fail with a fixed message, never a raw error', () => {
+    // JSON round-trip is the authoritative record storage semantics: undefined members are dropped and NaN normalises to null.
+    expect(separateAuditRecord({ ...record, data: { a: NaN, b: undefined } }).authoritative.data).toEqual({ a: null });
+    const cyclic: Row = { v: 1 }; cyclic.self = cyclic;
+    for (const data of [{ big: BigInt(1) }, cyclic]) {
+      const r = throws(() => separateAuditRecord({ ...record, data }));
+      expect(r.msg).toBe('separateAuditRecord: data must be JSON-serialisable');
       expect(r.msg).not.toContain(CANARY);
     }
   });

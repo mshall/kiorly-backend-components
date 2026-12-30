@@ -42,6 +42,9 @@ export function classifyAuditFailure(err: unknown): AuditFailureClassification {
       try { code = e.code; status = e.status ?? e.statusCode; } catch { return { class: 'RETRYABLE', reason: 'UNKNOWN_ERROR' }; }
       if (typeof status === 'number' && Number.isInteger(status)) {
         if (status === 429) return { class: 'RETRYABLE', reason: 'HTTP_429' };
+        // IR non-blocking: transient 4xx faults retry instead of quarantining on first failure; a definitive 409 stays non-retryable.
+        if (status === 408 || status === 425) return { class: 'RETRYABLE', reason: `HTTP_${status}` };
+        if (status === 409 && code === 'REQUEST_IN_FLIGHT') return { class: 'RETRYABLE', reason: 'HTTP_409' };
         if (status >= 400 && status <= 499) return { class: 'NON_RETRYABLE', reason: `HTTP_${status}` };
         if (status >= 500 && status <= 599) return { class: 'RETRYABLE', reason: `HTTP_${status}` };
       }
