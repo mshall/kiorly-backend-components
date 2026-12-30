@@ -567,6 +567,31 @@ describe('Q-718 F4 relationshipReviewerProjection: scoped reviewer/legal fields,
       expect(s.create).not.toHaveBeenCalled();
     });
 
+    it('surviving-mutant tests (IR-68 F2): a hostile caller label is sanitised to [A-Za-z0-9_.:-] and capped at 64 chars in actor + metadata; no raw label text or control chars', async () => {
+      const hostile = 'a b\n"x<script>' + 'z'.repeat(5000);
+      const s = await setup({ delegationRows: [relationRow()] });
+      const ans = await s.get('delegationDecision')(pair(), ctx('delegationDecision', hostile));
+      expect(ans).toMatchObject({ allowed: true, reasonCodes: ['DELEGATED_SCOPE'] });
+      expect(s.audits).toHaveLength(1);
+      const expected = 'svc:' + 'a_b__x_script_'.concat('z'.repeat(50)); // sanitised then capped at 64 label chars
+      expect(s.audits[0].actor).toBe(expected);
+      expect(s.audits[0].actor).toBe('svc:' + hostile.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 64));
+      expect(s.audits[0].actor).toHaveLength('svc:'.length + 64);
+      expect(s.audits[0].actor).not.toMatch(/[^A-Za-z0-9_.:-]/);
+      expect(s.audits[0].metadata.actor).toBe(expected);
+      const row = JSON.stringify(s.audits[0]);
+      expect(row).not.toContain('<script>');
+      expect(row).not.toContain('z'.repeat(100));
+      expect(row).not.toContain('\n');
+      // fallback: a blank/whitespace-only caller is svc:local, never an empty/invalid actor; non-ASCII becomes '_'
+      const blank = await setup();
+      await blank.get('delegationDecision')(pair(), ctx('delegationDecision', '  \t\n '));
+      expect(blank.audits[0].actor).toBe('svc:local');
+      const unicode = await setup();
+      await unicode.get('delegationDecision')(pair(), ctx('delegationDecision', 'márkétpláce'));
+      expect(unicode.audits[0].actor).toBe('svc:m_rk_tpl_ce');
+    });
+
     it('F4 found read writes one row FOUND with the subject digest; the response is unchanged; legal free text and raw ids never enter the audit row', async () => {
       const s = await setup({ relationship: fullRow({ reason: CANARY, evidenceRef: CANARY, agreementRef: CANARY, requestedBy: CANARY, decidedBy: CANARY, suspendedBy: CANARY }) });
       const ans = await s.get('relationshipReviewerProjection')({ sub: SUB, relationshipId: REL_ID }, ctx('relationshipReviewerProjection', 'provider'));
