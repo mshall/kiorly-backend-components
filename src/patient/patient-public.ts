@@ -8,3 +8,5 @@ export { IdentityLinkEventsService, KIORLY_SHARING_PURPOSES as KIORLY_SHARING_PU
 export { identityDowngradedRead, identityDowngradedForSubject, assessWithRead, type EvidenceRow } from './identity-readiness-op';
 export { CONSENT_TRI_STATE_VALUES, CONSENT_TRISTATE_PORT, parseConsentTriStateAnswer, createConsentTriStateReadPort } from './consent/consent-tristate';
 export type { ConsentTriState, ConsentTriStateAnswer, ConsentTriStateReadPort } from './consent/consent-tristate';
+export { DEPENDANT_LABELS_MAX, dependantAuthority, dependantLabels, dependantBookingIdentity } from './dependant-authority-ops';
+export type { DependantAuthorityAnswer, DependantAuthorityStatus, DependantPermissions, DependantLabelItem, DependantLabelsAnswer, DependantBookingIdentityAnswer } from './dependant-authority-ops';

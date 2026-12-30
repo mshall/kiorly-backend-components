@@ -87,6 +87,10 @@ export class SharedPortHandlers implements OnModuleInit {
     this.registry.register('patient-identity', 'guardianSummary', async (i: { sub?: unknown; since?: unknown } = {}) => this.patients.guardianSummary(i));
     this.registry.register('patient-identity', 'dependantsLive', async (i: { ids?: unknown } = {}) => this.patients.dependantsLive(i));
     this.registry.register('patient-identity', 'guardianDependantIds', async (i: { sub?: unknown } = {}) => this.patients.guardianDependantIds(i));
+    // Q-718 (AH-C2 P12-12 F1/F5/F6/F7 dependant-side slice, additive read only): owner-side dependant authority engine, authorised minor-name presentation and minimum booking identity (rules in patient/dependant-authority-ops.ts; no raw DOB-derived date or evidence crosses).
+    this.registry.register('patient-identity', 'dependantAuthority', async (i: unknown) => this.patients.dependantAuthority(i));
+    this.registry.register('patient-identity', 'dependantLabels', async (i: unknown) => this.patients.dependantLabels(i));
+    this.registry.register('patient-identity', 'dependantBookingIdentity', async (i: unknown) => this.patients.dependantBookingIdentity(i));
     // AH-C2 P12-11b-bc (additive, read only): N1, R28, N4, N5, N6, N7 (rules in patient/profile-read-ops.ts and service-ports/patient-account-card-op.ts; nothing identifying crosses).
     this.registry.register('patient-identity', 'profileFacts', async (i: { sub?: unknown } = {}) => this.patients.profileFacts(i));
     this.registry.register('patient-identity', 'surgicalIntakeMissing', async (i: { sub?: unknown; required?: unknown } = {}) => this.patients.surgicalIntakeMissing(i));
