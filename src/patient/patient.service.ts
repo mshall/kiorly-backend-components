@@ -13,7 +13,8 @@ import { AuthSessionService } from '../auth/auth-public';
 import { MarketService } from '../market/market-public';
 import { OutboxService } from '../outbox/outbox-public';
 import { GROWTH_FACTS, type GrowthFactsPort } from '../common/ports/growth.port';
-import { subRefOf } from '../common/privacy-hash';
+import { growthKey, subRefOf } from '../common/privacy-hash';
+import { deliverOwnerDsarExport, readClosedFields, type DataRequestRowLike, type OwnerDsarDeps } from './owner-privacy-ops';
 import { birthDate, personName } from '../common/person-fields';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProvidersService } from '../providers/providers-public';
@@ -519,6 +520,42 @@ export class PatientService implements OnModuleInit {
     const result = await this.buildExport(sub);
     const r = await this.prisma.dataRequest.create({ data: { sub, kind: 'EXPORT', status: 'COMPLETED', result: result as any, completedAt: new Date() } });
     return { id: r.id, ...result };
+  }
+
+  /** Q-749 owner-internal authorised rights-workflow delivery binding: verifies current caller session + ticket on owner via `deliverOwnerDsarExport`.
+   * Never exposed on any cross-service port op (no PORT_DEFS entry, full export never crosses a port); `legalCompletenessStatus` stays PENDING_PROFESSIONAL_VALIDATION. */
+  async deliverOwnerDsarExportForSession(sub: string, sessionSid: string | undefined, input: unknown, nowMs: number = Date.now()): Promise<Record<string, unknown>> {
+    const refuse = async (resId?: string): Promise<never> => {
+      try {
+        await this.ownerDsarStoreDeps().audit({ actorSub: typeof sub === 'string' && sub ? sub : 'unknown', action: 'dsar.export_delivery_refused', code: 'DSAR_DELIVERY_REFUSED', ...(resId ? { resourceId: resId } : {}) });
+      } catch { /* refusal audit best-effort: refusal is still thrown */ }
+      throw forbidden('DSAR_DELIVERY_REFUSED', 'Export delivery is refused');
+    };
+    if (typeof sub !== 'string' || !sub.trim() || typeof sessionSid !== 'string' || !sessionSid.trim()) return refuse();
+    const f = readClosedFields(input, ['requestId', 'deliveryRef']);
+    if (!f || typeof f.requestId !== 'string' || typeof f.deliveryRef !== 'string') return refuse();
+    return deliverOwnerDsarExport(this.ownerDsarStoreDeps(), { sub, sessionSid, requestId: f.requestId, deliveryRef: f.deliveryRef }, { nowMs, ticketKey: growthKey('dsar-delivery') });
+  }
+
+  private ownerDsarStoreDeps(): OwnerDsarDeps {
+    const p = this.prisma;
+    return {
+      findSession: (sid) => p.authSession.findUnique({ where: { sid }, select: { sub: true, revokedAt: true } }),
+      upsertExport: async ({ id, sub, result, now }) => {
+        const row = await p.dataRequest.upsert({
+          where: { id }, update: {},
+          create: { id, sub, kind: 'EXPORT', status: 'COMPLETED', result: result as never, requestedAt: now, completedAt: now },
+        });
+        return { id: row.id, requestedAt: row.requestedAt, result: row.result };
+      },
+      findExport: async (id) => (await p.dataRequest.findUnique({
+        where: { id }, select: { id: true, sub: true, kind: true, status: true, result: true, requestedAt: true, completedAt: true },
+      })) as unknown as DataRequestRowLike | null,
+      audit: async (ev) => {
+        await p.auditLog.create({ data: { actor: ev.actorSub, action: ev.action, resource: 'DataRequest', resourceId: ev.resourceId ?? null, metadata: { code: ev.code } } });
+      },
+      buildExport: (sub) => this.buildExport(sub),
+    };
   }
 
   async requestDeletion(sub: string, opts: { includeExport?: boolean }) {

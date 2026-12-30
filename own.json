@@ -352,6 +352,7 @@
     "service-ports/patient-consent-change-feed-op.unit.spec.ts",
     "patient/identity-phone-owner-ops.ts",
     "service-ports/patient-identity-phone-owner-ops.unit.spec.ts",
+    "patient/patient-owner-dsar-delivery.unit.spec.ts",
     "patient/owner-privacy-ops.ts",
     "passport/passport-owner-redeem.ts",
     "service-ports/owner-privacy-port-wiring.ts",
