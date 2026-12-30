@@ -5,7 +5,7 @@
  * Pins the rule on the pure helper AND on both server-side writer paths (`RelationshipsService.request`, `IdentityLifecycleService.carryOver`).
  * Synthetic data only; in-memory fakes; no DB, network, flag, deploy or F2/F4 consumer wiring.
  */
-import { carryOverFamilyScope, familyScopeWriteError, isClinicalLike, PURPOSES, RELATIONSHIP_TYPES, stripDisallowedFamilyScope } from './relationship-rules';
+import { carryOverFamilyScope, FAMILY_SCOPES, familyScopeWriteError, isClinicalLike, PURPOSES, RELATIONSHIP_TYPES, stripDisallowedFamilyScope } from './relationship-rules';
 import { RelationshipsService, type RelationshipRequest } from './relationships.service';
 import { IdentityLifecycleService } from './lifecycle.service';
 
@@ -298,5 +298,81 @@ describe('Q-809 writer path — IdentityLifecycleService.carryOver()', () => {
       return f.svc.carryOver(OPS, 'org-old', 'merge').then(() => f.created);
     }));
     for (const created of runs) for (const c of created) expect(JSON.stringify(c.restrictions)).not.toMatch(/clinical/i);
+  });
+});
+
+// ── atomicity: correction audit + stripped new record + supersede commit or roll back together, on the SAME tx ─────────────
+
+/** A transactional fake: writes inside `$transaction` are staged and committed only if the callback resolves. Writes on the root client are recorded separately. */
+function atomicFixture(legacy: Array<Record<string, unknown>>, failOn?: 'audit' | 'create') {
+  const committed = { created: [] as Array<Record<string, unknown>>, audits: [] as Array<Record<string, unknown>>, updates: [] as Array<Record<string, unknown>> };
+  const rootWrites: string[] = [];
+  let staged = { created: [] as Array<Record<string, unknown>>, audits: [] as Array<Record<string, unknown>>, updates: [] as Array<Record<string, unknown>> };
+  const tx = {
+    identityRelationship: {
+      findMany: async () => legacy,
+      update: async (arg: { where: { id: string }; data: Record<string, unknown> }) => { staged.updates.push(arg); return { ...(legacy.find((l) => l.id === arg.where.id) ?? {}), status: 'TERMINATED', version: 2 }; },
+      findFirst: async () => null,
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        if (failOn === 'create') throw new Error('create failed');
+        staged.created.push(data);
+        return { id: `rel-new-${staged.created.length}`, version: 1, ...data };
+      },
+    },
+    auditLog: { create: async ({ data }: { data: Record<string, unknown> }) => { if (failOn === 'audit') throw new Error('audit failed'); staged.audits.push(data); return data; } },
+  };
+  const prisma = {
+    // Any write through the root client (instead of tx) is a transactionality bug.
+    auditLog: { create: async () => { rootWrites.push('auditLog.create'); } },
+    identityRelationship: { create: async () => { rootWrites.push('identityRelationship.create'); }, update: async () => { rootWrites.push('identityRelationship.update'); } },
+    $transaction: async <T>(fn: (t: unknown) => Promise<T>) => {
+      staged = { created: [], audits: [], updates: [] };
+      const out = await fn(tx);
+      committed.created.push(...staged.created); committed.audits.push(...staged.audits); committed.updates.push(...staged.updates);
+      return out;
+    },
+  };
+  const providerAccess = { masterOrganization: () => ({ findUnique: async () => ({ id: 'org-old', status: 'MERGED', mergedIntoId: 'org-new' }) }) };
+  const support = { record: async () => undefined, notify: async () => undefined };
+  const svc = new IdentityLifecycleService(prisma as never, providerAccess as never, support as never, { isEnabled: async () => false } as never, {} as never);
+  return { svc, committed, rootWrites };
+}
+
+describe('Q-809 carryOver atomicity', () => {
+  it('writes the correction audit, the stripped new record and the supersede update on the transaction client only, and commits them together', async () => {
+    const f = atomicFixture([legacyRow()]);
+    await f.svc.carryOver(OPS, 'org-old', 'merge');
+    expect(f.rootWrites).toEqual([]);
+    expect(f.committed.created).toHaveLength(1);
+    expect(f.committed.created[0].restrictions).toEqual({ familyScope: ['PAY'], purposes: ['CARE'] });
+    expect(f.committed.audits.filter((a) => a.action === 'identity.relationship_family_scope_corrected')).toHaveLength(1);
+    expect(f.committed.updates).toHaveLength(1);
+  });
+
+  it('rolls back everything (no new record, no supersede, no audit) when the correction audit write fails, and never touches the historical restrictions', async () => {
+    const f = atomicFixture([legacyRow()], 'audit');
+    await expect(f.svc.carryOver(OPS, 'org-old', 'merge')).rejects.toThrow('audit failed');
+    expect(f.committed).toEqual({ created: [], audits: [], updates: [] });
+    expect(f.rootWrites).toEqual([]);
+  });
+
+  it('writes no correction audit and no record when the new record creation fails', async () => {
+    const f = atomicFixture([legacyRow()], 'create');
+    await expect(f.svc.carryOver(OPS, 'org-old', 'merge')).rejects.toThrow('create failed');
+    expect(f.committed).toEqual({ created: [], audits: [], updates: [] });
+  });
+
+  it('the original historical row object is not mutated', async () => {
+    const row = legacyRow();
+    const before = JSON.stringify(row);
+    await atomicFixture([row]).svc.carryOver(OPS, 'org-old', 'merge');
+    expect(JSON.stringify(row)).toBe(before);
+  });
+});
+
+describe('Q-809 familyScope vocabulary', () => {
+  it('the accepted vocabulary never contains CLINICAL (in any spelling) and is exactly PAY, SCHEDULE', () => {
+    expect([...FAMILY_SCOPES]).toEqual(['PAY', 'SCHEDULE']);
+    for (const v of FAMILY_SCOPES) expect(isClinicalLike(v)).toBe(false);
   });
 });
