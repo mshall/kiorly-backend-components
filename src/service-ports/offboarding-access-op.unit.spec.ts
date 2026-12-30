@@ -181,8 +181,10 @@ describe('Q-718 F3 offboardingRevokeAccess: ordered, idempotent, reconciled revo
     for (const id of ['r3', 'r4', 'r5']) { const r = f.state.rels.find((x) => x.id === id)!; expect(r.status).toBe(id === 'r5' ? 'TERMINATED' : 'ACTIVE'); expect(r.reason).toBeNull(); }
     for (const s of f.state.sessions.filter((x) => x.sub === SUB)) expect(s.revokedAt).not.toBeNull();
     expect(f.state.sessions.find((x) => x.sub === OTHER)!.revokedAt).toBeNull();
-    for (const t of f.state.tokens.filter((x) => x.subjectSub === SUB)) expect(t.revokedAt).not.toBeNull();
-    expect(f.state.tokens.find((x) => x.subjectSub === OTHER)!.revokedAt).toBeNull();
+    for (const jti of ['j1', 'j2']) expect(f.state.tokens.find((x) => x.jti === jti)!.revokedAt).not.toBeNull();
+    // j3 was already REDEEMED (not an active token) and j4 belongs to another account: untouched
+    expect(f.state.tokens.find((x) => x.jti === 'j3')!.revokedAt).toBeNull();
+    expect(f.state.tokens.find((x) => x.jti === 'j4')!.revokedAt).toBeNull();
     for (const d of f.state.devices.filter((x) => x.sub === SUB)) expect(d.revokedAt).not.toBeNull();
     expect(f.state.devices.find((x) => x.sub === OTHER)!.revokedAt).toBeNull();
     // answer carries no raw account/practitioner value or canary
@@ -208,7 +210,7 @@ describe('Q-718 F3 offboardingRevokeAccess: ordered, idempotent, reconciled revo
   it('exact predicates: sessions by account sub, tokens only ISSUED unredeemed, device tokens by sub, all set to NOW', async () => {
     const f = makeFake();
     await run(f);
-    const by = (m: string) => f.calls.find((c) => c.method === m)!;
+    const by = (m: string) => f.calls.find((c) => `${c.model}.${c.method}` === m)!;
     expect(by('authSession.updateMany').args).toEqual({ where: { sub: { in: [SUB] }, revokedAt: null }, data: { revokedAt: NOW } });
     expect(by('passportTokenIssue.updateMany').args).toEqual({ where: { subjectSub: { in: [SUB] }, status: 'ISSUED', revokedAt: null }, data: { status: 'REVOKED', revokedAt: NOW } });
     expect(by('deviceToken.updateMany').args).toEqual({ where: { sub: { in: [SUB] }, revokedAt: null }, data: { revokedAt: NOW } });
@@ -344,10 +346,17 @@ describe('Q-718 F3 offboardingReconciliation: read-only residual-access check', 
 
   it('a practitioner-only scope reconciles relationships only and reports zeros for the account-scoped tables', async () => {
     const f = makeFake();
-    await (await loadOps()).revokeOffboardingAccess(f.db, goodInput({ subjectPairs: [{ sourceKind: 'PRACTITIONER', sourceId: PRAC }] }));
+    const onlyPrac = { subjectPairs: [{ sourceKind: 'PRACTITIONER', sourceId: PRAC }] };
+    // fresh state: only r1 (PRACTITIONER -> ORG) is in scope; session/token/device tables are not even queried
+    const before = await rec(f, goodReconcile(onlyPrac));
+    expect(before).toEqual({ reconciled: false, remaining: { relationships: 1, sessions: 0, tokens: 0, deviceTokens: 0 }, reasonCodes: ['RESIDUAL_ACCESS_REMAINS'] });
+    expect(f.order).toEqual(['identityRelationship.count']);
     f.order.length = 0;
-    const a = await rec(f, goodReconcile({ subjectPairs: [{ sourceKind: 'PRACTITIONER', sourceId: PRAC }] }));
-    expect(a.remaining).toEqual({ relationships: 2, sessions: 0, tokens: 0, deviceTokens: 0 });
+    await (await loadOps()).revokeOffboardingAccess(f.db, goodInput(onlyPrac));
+    expect(f.state.rels.find((x) => x.id === 'r1')!.status).toBe('REVOKED');
+    f.order.length = 0;
+    const a = await rec(f, goodReconcile(onlyPrac));
+    expect(a).toEqual({ reconciled: true, remaining: { relationships: 0, sessions: 0, tokens: 0, deviceTokens: 0 }, reasonCodes: ['RECONCILED'] });
     expect(f.order).toEqual(['identityRelationship.count']);
   });
 

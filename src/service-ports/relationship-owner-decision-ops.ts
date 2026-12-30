@@ -1,0 +1,338 @@
+/**
+ * Q-718 (AH-C2 P12-12 F2 + F4) owner-side relationship decisions and scoped reviewer projection. Pure rules over minimal Prisma
+ * delegates, so the relationship tables stay in the owner database and only derived answers cross the `patient-identity` port.
+ *
+ * F2 `delegationDecision`: a closed, purpose- and scope-specific decision about one `DELEGATED_ACCESS` delegation (delegate account `sub`
+ * acting for `principalSub`). It answers an acting decision only: `{ allowed, principalSub, scope, purpose, validTo? }`. No relationship
+ * row, permissions, evidence reference, raw `restrictions` block, counterpart list or record id ever crosses, and a denied decision never
+ * carries an expiry date. `CLINICAL` is never inferred from `PAY`/`SCHEDULE`, is granted only when explicitly listed in
+ * `restrictions.familyScope`, and is decidable only for the `CARE` purpose. A row's optional `restrictions.purposes` narrows the
+ * purposes it may be used for; a delegation without a usable future `validTo` (expiry is required for `DELEGATED_ACCESS`) fails closed.
+ * Expired, not-yet-valid, revoked, terminated, suspended, pending and malformed rows each get a fixed reason code.
+ *
+ * F4 `relationshipReviewerProjection`: the scoped relationship-row projection for the legal/reviewer fields (`evidenceRef`,
+ * `agreementRef`, `reason`, `requestedBy`, `requestedSide`, `decidedBy`, `decidedAt`, `suspendedBy`, `version` plus the 14-column base
+ * set). It is available only to an active owner-side identity reviewer: an ACTIVE, not-offboarded `InternalStaffMember` linked to `sub`
+ * whose roles include an owner identity role, or a live ACTIVE `ControlCenterRoleDelegation` to `sub` for an identity steward role
+ * (break-glass roles cannot be delegated). The role check happens BEFORE the relationship read and an unauthorised caller gets exactly
+ * the same `{ found: false }` answer as an unknown id, so the operation is not an existence oracle. `market`, `createdAt` and `updatedAt`
+ * never cross. The projected `restrictions` is returned as stored (it is already one of the 14 allowed base columns).
+ *
+ * Fail closed: invalid input is refused 400 `INVALID_INPUT` before any read; a source failure, a throwing getter or a revoked Proxy
+ * becomes the fixed 503 `RELATIONSHIP_OWNER_READ_UNAVAILABLE` with no cause or value echo. Synthetic data only in tests; no schema,
+ * migration, flag, deploy or consumer wiring in this slice.
+ */
+import { ApiError, badRequest } from '../common/errors';
+
+export const DELEGATION_SCOPES = ['PAY', 'SCHEDULE', 'CLINICAL'] as const;
+export type DelegationScope = (typeof DELEGATION_SCOPES)[number];
+/** Purpose vocabulary of the owner decision (same closed set as `PURPOSES` in relationships/relationship-rules.ts; a unit test pins the equality). */
+export const DELEGATION_PURPOSES = ['ADMIN', 'CARE', 'FINANCE', 'OPERATIONS'] as const;
+export type DelegationPurpose = (typeof DELEGATION_PURPOSES)[number];
+
+/** Owner identity roles (same set as `IDENTITY_ROLES` in organization-registry/identity-access.ts; a unit test pins the equality). */
+export const RELATIONSHIP_REVIEWER_ROLES = ['super_admin', 'identity_provider_steward', 'identity_org_steward', 'identity_workforce_steward'] as const;
+/** A role delegation cannot grant break-glass roles (see enterprise-ops createDelegation ROLE_NOT_DELEGATABLE). */
+export const RELATIONSHIP_REVIEWER_DELEGABLE_ROLES = ['identity_provider_steward', 'identity_org_steward', 'identity_workforce_steward'] as const;
+
+const SAFE_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+const DELEGATION_ROW_TAKE = 50;
+const READ_UNAVAILABLE = 'RELATIONSHIP_OWNER_READ_UNAVAILABLE';
+const ROW_UNAVAILABLE = 'Relationship owner read is unavailable';
+
+const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const hasText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+
+/** Source failures fail closed with a fixed 503 code and no cause (never echoes a row, subject or database message). */
+async function fromSource<T>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn(); } catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(503, READ_UNAVAILABLE, ROW_UNAVAILABLE); }
+}
+/** Any hostile row getter/Proxy read error after the source resolves becomes the same fixed 503. */
+function guardRow<T>(fn: () => T): T {
+  try { return fn(); } catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(503, READ_UNAVAILABLE, ROW_UNAVAILABLE); }
+}
+
+function dateOf(v: unknown): Date | null {
+  if (v instanceof Date) return Number.isFinite(v.getTime()) ? v : null;
+  if (typeof v === 'string' || typeof v === 'number') { const d = new Date(v); return Number.isFinite(d.getTime()) ? d : null; }
+  return null;
+}
+
+// ── F2: delegation and clinical-scope decision ──────────────────────────────────────────────────────────────────────────────
+
+export interface DelegationDecisionInput { sub: string; principalSub: string; scope: DelegationScope; purpose: DelegationPurpose }
+export interface DelegationDecisionAnswer {
+  allowed: boolean;
+  principalSub: string;
+  scope: DelegationScope;
+  purpose: DelegationPurpose;
+  reasonCodes: string[];
+  /** ISO instant; present only when the decision is allowed (the latest end of a live grant of the requested scope). */
+  validTo?: string;
+}
+export interface DelegationDecisionDelegate {
+  findMany(args: { where: Record<string, unknown>; select: Record<string, boolean>; take: number }): Promise<Array<Record<string, unknown>>>;
+}
+
+function delegationInput(raw: unknown): DelegationDecisionInput {
+  try {
+    if (!isPlain(raw)) throw badRequest('INVALID_INPUT', 'input must be a plain object');
+    const o = raw;
+    let keys: string[]; let sub: unknown; let principalSub: unknown; let scope: unknown; let purpose: unknown;
+    try { keys = Object.keys(o); sub = o.sub; principalSub = o.principalSub; scope = o.scope; purpose = o.purpose; } catch { throw badRequest('INVALID_INPUT', 'input is not readable'); }
+    if (keys.length !== 4 || !['sub', 'principalSub', 'scope', 'purpose'].every((k) => keys.includes(k))) throw badRequest('INVALID_INPUT', 'input keys must be exactly sub, principalSub, scope and purpose');
+    if (!hasText(sub, 128) || !SAFE_ID.test(sub)) throw badRequest('INVALID_INPUT', 'sub is invalid');
+    if (!hasText(principalSub, 128) || !SAFE_ID.test(principalSub)) throw badRequest('INVALID_INPUT', 'principalSub is invalid');
+    if (typeof scope !== 'string' || !(DELEGATION_SCOPES as readonly string[]).includes(scope)) throw badRequest('INVALID_INPUT', 'scope is invalid');
+    if (typeof purpose !== 'string' || !(DELEGATION_PURPOSES as readonly string[]).includes(purpose)) throw badRequest('INVALID_INPUT', 'purpose is invalid');
+    return { sub, principalSub, scope: scope as DelegationScope, purpose: purpose as DelegationPurpose };
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw badRequest('INVALID_INPUT', 'input is invalid');
+  }
+}
+
+type RestrictionView = { ok: true; scopes: DelegationScope[]; purposes: string[] | null } | { ok: false };
+
+/** Reads only the two known restriction keys; unknown scope/purpose strings are ignored (never grant), malformed shapes fail closed. */
+function restrictionsOf(raw: unknown): RestrictionView {
+  if (raw === null || raw === undefined) return { ok: true, scopes: [], purposes: null };
+  if (!isPlain(raw)) return { ok: false };
+  const familyRaw = raw.familyScope;
+  const scopes: DelegationScope[] = [];
+  if (familyRaw !== undefined) {
+    if (!Array.isArray(familyRaw)) return { ok: false };
+    for (let i = 0; i < familyRaw.length; i += 1) {
+      const v = familyRaw[i];
+      if (typeof v !== 'string') return { ok: false };
+      if ((DELEGATION_SCOPES as readonly string[]).includes(v) && !scopes.includes(v as DelegationScope)) scopes.push(v as DelegationScope);
+    }
+  }
+  const purposesRaw = raw.purposes;
+  let purposes: string[] | null = null;
+  if (purposesRaw !== undefined) {
+    if (!Array.isArray(purposesRaw)) return { ok: false };
+    const list: string[] = [];
+    for (let i = 0; i < purposesRaw.length; i += 1) {
+      const v = purposesRaw[i];
+      if (typeof v !== 'string') return { ok: false };
+      list.push(v);
+    }
+    purposes = list;
+  }
+  return { ok: true, scopes, purposes };
+}
+
+type RowVerdict =
+  | { kind: 'grant'; validToMs: number }
+  | { kind: 'live-denied'; scopePresent: boolean; purposeAllowed: boolean }
+  | { kind: 'dead'; reason: string };
+
+const DEAD_PRECEDENCE = ['DELEGATION_EXPIRY_INVALID', 'DELEGATION_NOT_YET_VALID', 'DELEGATION_EXPIRED', 'DELEGATION_REVOKED', 'DELEGATION_SUSPENDED', 'DELEGATION_NOT_ACTIVE', 'DELEGATION_INVALID'];
+
+function authentic(row: Record<string, unknown>, input: DelegationDecisionInput): boolean {
+  return row.type === 'DELEGATED_ACCESS' && row.sourceKind === 'ACCOUNT' && row.sourceId === input.sub && row.targetKind === 'ACCOUNT' && row.targetId === input.principalSub;
+}
+
+function verdictOf(row: Record<string, unknown>, input: DelegationDecisionInput, nowMs: number): RowVerdict {
+  const status = row.status;
+  if (status !== 'ACTIVE') {
+    if (status === 'SUSPENDED') return { kind: 'dead', reason: 'DELEGATION_SUSPENDED' };
+    if (status === 'REVOKED' || status === 'TERMINATED') return { kind: 'dead', reason: 'DELEGATION_REVOKED' };
+    if (status === 'PENDING_COUNTERPARTY' || status === 'UNDER_VERIFICATION') return { kind: 'dead', reason: 'DELEGATION_NOT_ACTIVE' };
+    return { kind: 'dead', reason: 'DELEGATION_INVALID' };
+  }
+  const validFrom = dateOf(row.validFrom);
+  if (!validFrom) return { kind: 'dead', reason: 'DELEGATION_INVALID' };
+  if (validFrom.getTime() > nowMs) return { kind: 'dead', reason: 'DELEGATION_NOT_YET_VALID' };
+  const validTo = dateOf(row.validTo);
+  if (!validTo) return { kind: 'dead', reason: 'DELEGATION_EXPIRY_INVALID' };
+  if (validTo.getTime() <= nowMs) return { kind: 'dead', reason: 'DELEGATION_EXPIRED' };
+  const restrictions = restrictionsOf(row.restrictions);
+  if (!restrictions.ok) return { kind: 'dead', reason: 'DELEGATION_INVALID' };
+  // CLINICAL is only decidable for CARE; a row's explicit purpose restriction applies to every scope.
+  const clinicalPurpose = input.scope === 'CLINICAL' && input.purpose !== 'CARE';
+  const rowPurposeOk = restrictions.purposes === null || restrictions.purposes.length === 0 || restrictions.purposes.includes(input.purpose);
+  const purposeAllowed = !clinicalPurpose && rowPurposeOk;
+  const scopePresent = restrictions.scopes.includes(input.scope);
+  if (purposeAllowed && scopePresent) return { kind: 'grant', validToMs: validTo.getTime() };
+  return { kind: 'live-denied', scopePresent, purposeAllowed };
+}
+
+/**
+ * `patient-identity.delegationDecision` — see the file header (F2). Self-delegation is refused without a read; a non-authentic row
+ * returned by a delegate that ignores `where` is ignored and never becomes a grant.
+ */
+export async function delegationDecision(db: DelegationDecisionDelegate, raw: unknown, now: Date): Promise<DelegationDecisionAnswer> {
+  const input = delegationInput(raw);
+  const nowMs = now.getTime();
+  const deny = (reason: string): DelegationDecisionAnswer => ({ allowed: false, principalSub: input.principalSub, scope: input.scope, purpose: input.purpose, reasonCodes: [reason] });
+  if (input.sub === input.principalSub) return deny('NOT_DELEGATED');
+  const rows = await fromSource(() => db.findMany({
+    where: { type: 'DELEGATED_ACCESS', sourceKind: 'ACCOUNT', sourceId: input.sub, targetKind: 'ACCOUNT', targetId: input.principalSub },
+    select: { type: true, sourceKind: true, sourceId: true, targetKind: true, targetId: true, status: true, validFrom: true, validTo: true, restrictions: true },
+    take: DELEGATION_ROW_TAKE,
+  }));
+  return guardRow(() => {
+    if (!Array.isArray(rows)) throw new ApiError(503, READ_UNAVAILABLE, ROW_UNAVAILABLE);
+    let authenticRows = 0;
+    let maxGrantMs = -Infinity;
+    let liveDenied = false;
+    let scopeButPurposeDenied = false;
+    let scopeMissingLive = false;
+    const dead = new Set<string>();
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (!isPlain(row)) continue;
+      if (!authentic(row, input)) continue;
+      authenticRows += 1;
+      const v = verdictOf(row, input, nowMs);
+      if (v.kind === 'grant') { if (v.validToMs > maxGrantMs) maxGrantMs = v.validToMs; }
+      else if (v.kind === 'live-denied') {
+        liveDenied = true;
+        if (v.scopePresent && !v.purposeAllowed) scopeButPurposeDenied = true;
+        if (!v.scopePresent && v.purposeAllowed) scopeMissingLive = true;
+      } else dead.add(v.reason);
+    }
+    if (maxGrantMs > -Infinity) {
+      return { allowed: true, principalSub: input.principalSub, scope: input.scope, purpose: input.purpose, reasonCodes: ['DELEGATED_SCOPE'], validTo: new Date(maxGrantMs).toISOString() };
+    }
+    if (liveDenied) return deny(scopeButPurposeDenied ? 'PURPOSE_NOT_PERMITTED' : 'SCOPE_NOT_GRANTED');
+    if (authenticRows === 0) return deny('NOT_DELEGATED');
+    const reason = DEAD_PRECEDENCE.find((c) => dead.has(c)) ?? 'DELEGATION_INVALID';
+    // scopeMissingLive is only reachable with a live row, which always yields liveDenied above; kept explicit for completeness.
+    return deny(scopeMissingLive ? 'SCOPE_NOT_GRANTED' : reason);
+  });
+}
+
+// ── F4: scoped relationship-row projection for legal/reviewer fields ────────────────────────────────────────────────────────
+
+export const RELATIONSHIP_REVIEWER_PROJECTION_FIELDS = [
+  'id', 'type', 'sourceKind', 'sourceId', 'targetKind', 'targetId', 'branchId', 'allBranches', 'permissions', 'restrictions',
+  'status', 'validFrom', 'validTo', 'evidenceRef', 'agreementRef', 'reason', 'requestedBy', 'requestedSide', 'decidedBy', 'decidedAt',
+  'suspendedBy', 'version',
+] as const;
+
+export interface RelationshipReviewerProjection {
+  id: string;
+  type: string;
+  sourceKind: string;
+  sourceId: string;
+  targetKind: string;
+  targetId: string;
+  branchId: string | null;
+  allBranches: boolean;
+  permissions: string[];
+  restrictions: Record<string, unknown> | null;
+  status: string;
+  validFrom: string;
+  validTo: string | null;
+  evidenceRef: string | null;
+  agreementRef: string | null;
+  reason: string | null;
+  requestedBy: string | null;
+  requestedSide: string | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  suspendedBy: string | null;
+  version: number;
+}
+export interface RelationshipReviewerProjectionAnswer {
+  found: boolean;
+  projection?: RelationshipReviewerProjection;
+  reasonCodes: string[];
+}
+export interface RelationshipReviewerDelegate {
+  identityRelationship: { findUnique(args: { where: { id: string }; select: Record<string, boolean> }): Promise<Record<string, unknown> | null> };
+  internalStaffMember: { findFirst(args: { where: Record<string, unknown>; select: { roles: true } }): Promise<{ roles?: unknown } | null> };
+  controlCenterRoleDelegation: { findFirst(args: { where: Record<string, unknown>; select: { id: true } }): Promise<{ id?: unknown } | null> };
+}
+
+function reviewerInput(raw: unknown): { sub: string; relationshipId: string } {
+  try {
+    if (!isPlain(raw)) throw badRequest('INVALID_INPUT', 'input must be a plain object');
+    const o = raw;
+    let keys: string[]; let sub: unknown; let relationshipId: unknown;
+    try { keys = Object.keys(o); sub = o.sub; relationshipId = o.relationshipId; } catch { throw badRequest('INVALID_INPUT', 'input is not readable'); }
+    if (keys.length !== 2 || !keys.includes('sub') || !keys.includes('relationshipId')) throw badRequest('INVALID_INPUT', 'input keys must be exactly sub and relationshipId');
+    if (!hasText(sub, 128) || !SAFE_ID.test(sub)) throw badRequest('INVALID_INPUT', 'sub is invalid');
+    if (typeof relationshipId !== 'string' || !SAFE_ID.test(relationshipId)) throw badRequest('INVALID_INPUT', 'relationshipId is invalid');
+    return { sub, relationshipId };
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw badRequest('INVALID_INPUT', 'input is invalid');
+  }
+}
+
+const notAvailable = (): RelationshipReviewerProjectionAnswer => ({ found: false, reasonCodes: ['RELATIONSHIP_NOT_AVAILABLE'] });
+const textOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const dateIsoOrNull = (v: unknown): string | null => { const d = dateOf(v); return d ? d.toISOString() : null; };
+
+/** Role check at the owner, BEFORE any relationship read. Active staff identity role, or a live active steward delegation. */
+async function isIdentityReviewer(db: RelationshipReviewerDelegate, sub: string, now: Date): Promise<boolean> {
+  const staff = await fromSource(() => db.internalStaffMember.findFirst({ where: { passportSub: sub, status: 'ACTIVE', offboardedAt: null }, select: { roles: true } }));
+  if (staff) {
+    const roles = guardRow(() => (Array.isArray(staff.roles) ? staff.roles : []));
+    if (roles.some((r) => typeof r === 'string' && (RELATIONSHIP_REVIEWER_ROLES as readonly string[]).includes(r))) return true;
+  }
+  const delegation = await fromSource(() => db.controlCenterRoleDelegation.findFirst({
+    where: { delegateSub: sub, role: { in: [...RELATIONSHIP_REVIEWER_DELEGABLE_ROLES] }, status: 'ACTIVE', revokedAt: null, effectiveFrom: { lte: now }, effectiveUntil: { gt: now } },
+    select: { id: true },
+  }));
+  return guardRow(() => !!delegation && typeof delegation.id === 'string' && delegation.id.length > 0);
+}
+
+function projectRow(row: Record<string, unknown> | null | undefined, relationshipId: string): RelationshipReviewerProjection | null {
+  if (!row || typeof row !== 'object') return null;
+  const r = row as Record<string, unknown>;
+  if (r.id !== relationshipId) return null;
+  if (!hasText(r.type, 64) || !hasText(r.status, 64)) return null;
+  if (!hasText(r.sourceKind, 32) || !hasText(r.sourceId, 128) || !hasText(r.targetKind, 32) || !hasText(r.targetId, 128)) return null;
+  if (typeof r.allBranches !== 'boolean') return null;
+  const validFrom = dateOf(r.validFrom);
+  if (!validFrom) return null;
+  if (typeof r.version !== 'number' || !Number.isFinite(r.version)) return null;
+  const permissions: string[] = [];
+  if (r.permissions !== undefined && r.permissions !== null) {
+    if (!Array.isArray(r.permissions)) return null;
+    for (let i = 0; i < r.permissions.length; i += 1) { const p = r.permissions[i]; if (typeof p !== 'string') return null; permissions.push(p); }
+  }
+  return {
+    id: relationshipId,
+    type: r.type,
+    sourceKind: r.sourceKind,
+    sourceId: r.sourceId,
+    targetKind: r.targetKind,
+    targetId: r.targetId,
+    branchId: textOrNull(r.branchId),
+    allBranches: r.allBranches,
+    permissions,
+    restrictions: isPlain(r.restrictions) ? r.restrictions : null,
+    status: r.status,
+    validFrom: validFrom.toISOString(),
+    validTo: dateIsoOrNull(r.validTo),
+    evidenceRef: textOrNull(r.evidenceRef),
+    agreementRef: textOrNull(r.agreementRef),
+    reason: textOrNull(r.reason),
+    requestedBy: textOrNull(r.requestedBy),
+    requestedSide: textOrNull(r.requestedSide),
+    decidedBy: textOrNull(r.decidedBy),
+    decidedAt: dateIsoOrNull(r.decidedAt),
+    suspendedBy: textOrNull(r.suspendedBy),
+    version: r.version,
+  };
+}
+
+/**
+ * `patient-identity.relationshipReviewerProjection` — see the file header (F4). Authorisation is decided before the relationship is read;
+ * an unauthorised caller and an unknown id answer identically. Only the fixed 22-field projection leaves the owner.
+ */
+export async function relationshipReviewerProjection(db: RelationshipReviewerDelegate, raw: unknown, now: Date): Promise<RelationshipReviewerProjectionAnswer> {
+  const input = reviewerInput(raw);
+  if (!(await isIdentityReviewer(db, input.sub, now))) return notAvailable();
+  const row = await fromSource(() => db.identityRelationship.findUnique({ where: { id: input.relationshipId }, select: Object.fromEntries(RELATIONSHIP_REVIEWER_PROJECTION_FIELDS.map((f) => [f, true])) }));
+  return guardRow(() => {
+    const projection = projectRow(row, input.relationshipId);
+    return projection ? { found: true, projection, reasonCodes: ['REVIEWER_PROJECTION'] } : notAvailable();
+  });
+}

@@ -16,7 +16,8 @@ import { ServicePortsModule } from './service-ports.module';
 import { PortRegistry } from './port-registry';
 
 type Row = Record<string, any>;
-const loadDecision = () => import('../relationships/relationship-owner-decision-ops');
+const loadDecision = () => import('./relationship-owner-decision-ops');
+const loadRules = () => import('../relationships/relationship-rules');
 const loadWiring = () => import('./relationship-owner-port-wiring');
 
 const NOW = new Date('2026-12-30T12:00:00.000Z');
@@ -254,12 +255,19 @@ describe('Q-718 F4 relationshipReviewerProjection: scoped reviewer/legal fields,
   const PROJECTION_KEYS = ['agreementRef', 'allBranches', 'branchId', 'decidedAt', 'decidedBy', 'evidenceRef', 'id', 'permissions', 'reason', 'requestedBy', 'requestedSide', 'restrictions', 'sourceId', 'sourceKind', 'status', 'suspendedBy', 'targetId', 'targetKind', 'type', 'validFrom', 'validTo', 'version'];
   const REVIEWER_LOOKUP = { passportSub: SUB, status: 'ACTIVE', offboardedAt: null };
 
-  function makeReviewerDb(opts: { staff?: Row | null; delegation?: Row | null; relationship?: Row | null; staffThrows?: boolean; relThrows?: boolean } = {}) {
+  function makeReviewerDb(opts: { staff?: Row | null; delegation?: Row | null; relationship?: Row | null; delegationRows?: Row[]; staffThrows?: boolean; relThrows?: boolean } = {}) {
     const staff = opts.staff === undefined ? { roles: ['identity_org_steward'] } : opts.staff;
     const delegation = opts.delegation ?? null;
     const relationship = opts.relationship === undefined ? fullRow() : opts.relationship;
     const order: string[] = [];
     const identityRelationship = {
+      findMany: jest.fn(async (args: { where: Row; select: Row; take?: number }) => {
+        order.push('relationshipMany');
+        const rows = opts.delegationRows ?? [];
+        return rows
+          .filter((r) => ['type', 'sourceKind', 'sourceId', 'targetKind', 'targetId'].every((k) => args.where[k] === undefined || args.where[k] === r[k]))
+          .map((r) => Object.fromEntries(Object.keys(args.select).filter((k) => args.select[k]).map((k) => [k, r[k]])));
+      }),
       findUnique: jest.fn(async (args: { where: Row; select: Row }) => {
         order.push('relationship');
         if (opts.relThrows) throw new Error(`rel down ${CANARY}`);
@@ -386,7 +394,10 @@ describe('Q-718 F4 relationshipReviewerProjection: scoped reviewer/legal fields,
     }
   });
 
-  it('reviewer role sets are pinned to the owner identity roles and exclude break-glass roles from delegation', async () => {
+  it('purpose vocabulary is the relationship PURPOSES set; reviewer role sets are pinned to the owner identity roles and exclude break-glass roles from delegation', async () => {
+    const { DELEGATION_PURPOSES } = await loadDecision();
+    const { PURPOSES } = await loadRules();
+    expect([...DELEGATION_PURPOSES].sort()).toEqual([...PURPOSES].sort());
     const { RELATIONSHIP_REVIEWER_ROLES, RELATIONSHIP_REVIEWER_DELEGABLE_ROLES } = await loadDecision();
     expect([...RELATIONSHIP_REVIEWER_ROLES].sort()).toEqual([...IDENTITY_ROLES].sort());
     expect([...RELATIONSHIP_REVIEWER_DELEGABLE_ROLES].sort()).toEqual([...IDENTITY_ROLES].filter((r) => r !== 'super_admin').sort());
@@ -394,7 +405,7 @@ describe('Q-718 F4 relationshipReviewerProjection: scoped reviewer/legal fields,
 
   it('wiring serves both ops through the registry with a PrismaService-shaped binding', async () => {
     const { RelationshipOwnerPortWiring } = await loadWiring();
-    const h = makeReviewerDb({ relationship: relationRow({ restrictions: { familyScope: ['CLINICAL'], purposes: ['CARE'] } }), staff: { roles: ['super_admin'] } });
+    const h = makeReviewerDb({ relationship: fullRow({ restrictions: { familyScope: ['CLINICAL'], purposes: ['CARE'] } }), staff: { roles: ['super_admin'] }, delegationRows: [relationRow({ restrictions: { familyScope: ['CLINICAL'], purposes: ['CARE'] } })] });
     const prisma = { ...(h.db as Row), auditLog: { findFirst: jest.fn(), create: jest.fn() } };
     const registry = new PortRegistry();
     new RelationshipOwnerPortWiring(registry, prisma as never).onModuleInit();
