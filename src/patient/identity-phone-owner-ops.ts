@@ -22,8 +22,10 @@
  * - Optional `requesterKey` (opaque ASCII id `/^[A-Za-z0-9_.:-]{1,128}$/`, e.g. verified end-user `sub` or opaque requester reference) scopes rate limits
  *   per requester (hashed with SHA-256 into the bucket label — raw requester key never appears in limiter keys, audit fields or answers). When omitted,
  *   the primary bucket is shared per `(op, purpose, caller)` — that shared-bucket consequence is documented and covered by an explicit test.
- * - Two tiers are always applied to rate-admitted checks: primary per-requester (or fallback shared) limit PLUS a per-service ceiling limit
- *   (`PHONE_LOOKUP_SERVICE_CEILING`, `ADDRESS_CONFIRM_SERVICE_CEILING`, display ceiling) against `requesterKey` rotation abuse. Limits are fixed-window
+ * - Two tiers apply to rate-admitted checks: primary per-requester (or fallback shared) limit PLUS a per-service ceiling limit
+ *   (`PHONE_LOOKUP_SERVICE_CEILING`, `ADDRESS_CONFIRM_SERVICE_CEILING`, display ceiling) against `requesterKey` rotation abuse. The ceiling is consumed
+ *   ONLY when the primary bucket admits, so one requester over its own limit cannot drain the service ceiling for others; residual: rotating many distinct
+ *   `requesterKey` values can still fill and exhaust the ceiling for the window (documented). Limits are fixed-window
  *   over injected `RateLimiter` (default in-memory per factory instance; inject `PgRateLimiter` via `configureIdentityPhoneOps` for cross-instance limits).
  * - Rate keys never contain raw phone or raw requester/subject. Limiter errors fail closed. Rate-limited calls skip the DB lookup (protect owner DB),
  *   perform the fixed dummy digest comparison and return the same non-disclosing answer and coarse audit category as other denials.
@@ -214,8 +216,8 @@ export function createIdentityPhoneOwnerOps(db: { patientProfile: IdentityPhoneP
 
   async function admitTwoTier(bucket: string, limit: number, windowMs: number, ceilingBucket: string, ceilingLimit: number, ceilingWindowMs: number): Promise<boolean> {
     const primaryOk = await admit(bucket, limit, windowMs);
-    const ceilingOk = await admit(ceilingBucket, ceilingLimit, ceilingWindowMs); // always check both tiers (never short-circuit before ceiling read)
-    return primaryOk && ceilingOk;
+    if (!primaryOk) return false;
+    return admit(ceilingBucket, ceilingLimit, ceilingWindowMs);
   }
 
   async function emitAudit(op: IdentityPhoneAuditOp, purpose: string, bucketKey: string): Promise<void> {
