@@ -31,6 +31,27 @@ class AuditVerifyResultDto {
   @ApiPropertyOptional({ enum: ['PENDING_DRAIN', 'DRAIN_UNAVAILABLE'], nullable: true, description: 'P12-30 additive PENDING_DRAIN marker (never a tampering failure)' }) pendingDrainState?: string | null;
 }
 
+class AuditAgeThresholdsDto {
+  @ApiProperty() warnMs!: number;
+  @ApiProperty() criticalMs!: number;
+}
+class AuditAgeDrainDto {
+  @ApiProperty() pending!: number;
+  @ApiProperty() dead!: number;
+  @ApiProperty({ nullable: true, type: String, format: 'date-time' }) oldest!: string | null;
+}
+class AuditOwnerAgeAlertDto {
+  @ApiProperty({ enum: ['owner-chain'] }) scope!: string;
+  @ApiProperty({ enum: ['kiorly', 'comms'] }) chain!: string;
+  @ApiProperty({ enum: ['OK', 'WARN', 'CRITICAL'], description: 'CRITICAL when the drain snapshot is unavailable/unusable (fail closed)' }) level!: string;
+  @ApiProperty({ nullable: true, type: Number }) oldestAgeMs!: number | null;
+  @ApiProperty({ type: String, isArray: true }) reasons!: string[];
+  @ApiProperty({ type: AuditAgeThresholdsDto }) thresholds!: AuditAgeThresholdsDto;
+  @ApiPropertyOptional({ type: AuditAgeDrainDto, nullable: true, description: 'Whole-chain aggregate drain state (owner outbox + every producer); null when unavailable' }) drain?: AuditAgeDrainDto | null;
+  @ApiProperty({ type: String, isArray: true }) unavailableProducers!: string[];
+  @ApiProperty({ format: 'date-time' }) checkedAt!: string;
+}
+
 /** G-P1-04 / E48: seal and verify the Kiorly audit log with the shared @kiorly/engines auditChain. */
 @ApiTags('ops')
 @Controller('admin/audit-integrity')
@@ -44,4 +65,8 @@ export class AuditIntegrityController {
   @Roles('ops_admin', 'super_admin') @Get('verify') @ApiOkResponse({ type: AuditVerifyResultDto })
   @ApiOperation({ summary: 'E48 recompute every sealed segment; an edit, delete or back-dated insert inside a sealed range fails with the checkpoint number' })
   async verify() { const r = await this.svc.verify(); return { ...r, lastSealedAt: r.lastSealedAt?.toISOString() ?? null }; }
+
+  @Roles('ops_admin', 'super_admin') @Get('age-alert') @ApiOkResponse({ type: AuditOwnerAgeAlertDto })
+  @ApiOperation({ summary: 'Q-715 whole-chain audit age alert (owner outbox + every producer): OK/WARN/CRITICAL on the oldest outstanding audit event; an unavailable drain is CRITICAL (fail closed)' })
+  async ageAlert() { return this.svc.ageAlert(); }
 }

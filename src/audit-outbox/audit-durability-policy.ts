@@ -19,21 +19,20 @@
  *    owner clock passed into `auditPurgeAllowed` (fail closed: no usable clock means POLICY_INVALID);
  *  - `separateAuditRecord`: authoritative `{ id, type, createdAt, data }` vs temporary delivery `{ target, attempts, leasedUntil, lastError }`.
  */
-import { AUDIT_DELIVERY_DEFAULTS } from '../outbox/outbox-public';
-
 // Q-715 slice 2: the pure classification/delivery functions now live in the outbox kernel leaf (`outbox/outbox-audit-delivery.ts`) so every
 // outbox writer can share them without a cycle; the public API of this module is unchanged (same functions, same defaults).
-export { classifyAuditFailure, nextAuditDelivery } from '../outbox/outbox-public';
-export type { AuditDeliveryAction, AuditDeliveryInput, AuditFailureClass, AuditFailureClassification } from '../outbox/outbox-public';
-
-export const AUDIT_DURABILITY_DEFAULTS = { ...AUDIT_DELIVERY_DEFAULTS, ageWarnMs: 900_000, ageCriticalMs: 3_600_000 } as const;
-export type AuditDurabilityPolicy = typeof AUDIT_DURABILITY_DEFAULTS;
+// Q-715 slice 3: the age-alert and operator-recovery policy moved to `outbox/outbox-audit-recovery.ts` for the same reason (the ops read surfaces
+// import the outbox kernel, never audit-outbox); this module re-exports the same functions and defaults, public API unchanged.
+export { classifyAuditFailure, nextAuditDelivery, AUDIT_DURABILITY_DEFAULTS, ageAlertForAudit, auditRecoveryPlan, replayAuditRow } from '../outbox/outbox-public';
+export type {
+  AuditDeliveryAction, AuditDeliveryInput, AuditFailureClass, AuditFailureClassification,
+  AuditDurabilityPolicy, AuditAgeState, AuditAgeAlert, AuditRecoveryRow, AuditRecoveryAction, AuditRecoveryPlan, AuditReplayResult,
+} from '../outbox/outbox-public';
 
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const hasText = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 const nonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
-const posInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1;
 function canonicalIso(v: unknown): v is string {
   if (typeof v !== 'string' || !ISO_UTC.test(v)) return false;
   const t = Date.parse(v);
@@ -58,63 +57,6 @@ export function auditDaySealDecision(state: AuditSealState): AuditSealDecision {
   if (dead > 0) reasons.push('DEAD_OUTSTANDING');
   if (quarantined > 0) reasons.push('QUARANTINED_OUTSTANDING');
   return { verdict: 'REFUSE', reasons, outstanding: pending };
-}
-
-// ── age alert ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-export interface AuditAgeState { pending: number; dead?: number; quarantined?: number; oldest: string | null }
-export interface AuditAgeAlert { level: 'OK' | 'WARN' | 'CRITICAL'; oldestAgeMs: number | null; reasons: string[] }
-
-/** Operational age alert for the oldest outstanding audit event; an unknown/unusable/future oldest with pending work is CRITICAL, never OK. */
-export function ageAlertForAudit(state: AuditAgeState, now: Date, opts: { warnMs?: number; criticalMs?: number } = {}): AuditAgeAlert {
-  if (!isPlain(state)) throw new Error('ageAlertForAudit: state is required');
-  const pending = state.pending, dead = state.dead ?? 0, quarantined = state.quarantined ?? 0;
-  if (!nonNegInt(pending) || !nonNegInt(dead) || !nonNegInt(quarantined) || dead + quarantined > pending) throw new Error('ageAlertForAudit: unusable audit outstanding state');
-  if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new Error('ageAlertForAudit: now must be a valid Date');
-  const warnMs = opts.warnMs ?? AUDIT_DURABILITY_DEFAULTS.ageWarnMs, criticalMs = opts.criticalMs ?? AUDIT_DURABILITY_DEFAULTS.ageCriticalMs;
-  if (!posInt(warnMs) || !posInt(criticalMs) || criticalMs < warnMs) throw new Error('ageAlertForAudit: age thresholds are invalid');
-  if (pending === 0) return { level: 'OK', oldestAgeMs: null, reasons: [] };
-  let ageMs: number | null = null;
-  if (typeof state.oldest === 'string') { const t = Date.parse(state.oldest); if (Number.isFinite(t)) ageMs = now.getTime() - t; }
-  if (ageMs === null) return { level: 'CRITICAL', oldestAgeMs: null, reasons: ['OLDEST_UNKNOWN'] };
-  if (ageMs < 0) return { level: 'CRITICAL', oldestAgeMs: 0, reasons: ['OLDEST_IN_FUTURE'] };
-  const reasons: string[] = [];
-  let level: 'OK' | 'WARN' | 'CRITICAL' = 'OK';
-  if (ageMs >= criticalMs) { level = 'CRITICAL'; reasons.push('OLDEST_AGE_CRITICAL'); } else if (ageMs >= warnMs) { level = 'WARN'; reasons.push('OLDEST_AGE_WARN'); }
-  if (dead > 0) { reasons.push('DEAD_OUTSTANDING'); if (level === 'OK') level = 'WARN'; }
-  if (quarantined > 0) { reasons.push('QUARANTINED_OUTSTANDING'); if (level === 'OK') level = 'WARN'; }
-  return { level, oldestAgeMs: ageMs, reasons };
-}
-
-// ── operator recovery ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-export interface AuditRecoveryRow { status: string; attempts: number; quarantined?: boolean }
-export type AuditRecoveryAction = 'REPLAY' | 'QUARANTINE_REVIEW' | 'NONE';
-export interface AuditRecoveryPlan { allowed: AuditRecoveryAction[]; requiresOperator: boolean; reasons: string[] }
-
-/** Fail-closed plan: DEAD/quarantined need an operator; relay-owned rows need none; an unknown status gets review only, never "none". */
-export function auditRecoveryPlan(row: AuditRecoveryRow): AuditRecoveryPlan {
-  if (!isPlain(row)) throw new Error('auditRecoveryPlan: row is required');
-  const status = row.status, attempts = row.attempts, quarantined = row.quarantined;
-  if (!hasText(status, 32) || !nonNegInt(attempts) || (quarantined !== undefined && typeof quarantined !== 'boolean')) throw new Error('auditRecoveryPlan: row is unusable');
-  // IR non-blocking: a contradictory SENT row flagged quarantined is never treated as already-delivered; review only, no REPLAY.
-  if (status === 'SENT' && quarantined === true) return { allowed: ['QUARANTINE_REVIEW'], requiresOperator: true, reasons: ['INCONSISTENT_ROW'] };
-  const outstanding = quarantined === true || status === 'DEAD' || status === 'QUARANTINED';
-  if (outstanding) return { allowed: ['REPLAY', 'QUARANTINE_REVIEW'], requiresOperator: true, reasons: ['OUTSTANDING_EVENT', status === 'DEAD' ? 'DEAD_ROW' : 'QUARANTINED_ROW'] };
-  if (status === 'PENDING' || status === 'FAILED' || status === 'PROCESSING') return { allowed: ['NONE'], requiresOperator: false, reasons: ['RELAY_OWNS_RETRY'] };
-  if (status === 'SENT') return { allowed: ['NONE'], requiresOperator: false, reasons: ['ALREADY_SENT'] };
-  return { allowed: ['QUARANTINE_REVIEW'], requiresOperator: true, reasons: ['UNKNOWN_STATUS'] };
-}
-
-export type AuditReplayResult =
-  | { ok: true; reset: { status: 'PENDING'; attempts: 0; nextAttemptAt: string; quarantined: false } }
-  | { ok: false; reason: 'ROW_NOT_OUTSTANDING' | 'INVALID_NOW' };
-
-/** Idempotent operator replay reset: only DEAD/quarantined rows, back to PENDING with zero attempts and due now. Never mutates its input. */
-export function replayAuditRow(row: AuditRecoveryRow, now: Date): AuditReplayResult {
-  let plan: AuditRecoveryPlan;
-  try { plan = auditRecoveryPlan(row); } catch { return { ok: false, reason: 'ROW_NOT_OUTSTANDING' }; }
-  if (!plan.allowed.includes('REPLAY')) return { ok: false, reason: 'ROW_NOT_OUTSTANDING' };
-  if (!(now instanceof Date) || Number.isNaN(now.getTime())) return { ok: false, reason: 'INVALID_NOW' };
-  return { ok: true, reset: { status: 'PENDING', attempts: 0, nextAttemptAt: now.toISOString(), quarantined: false } };
 }
 
 // ── retention / archival policy ──────────────────────────────────────────────────────────────────────────────────────────────────────

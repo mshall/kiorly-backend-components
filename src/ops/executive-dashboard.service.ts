@@ -849,7 +849,7 @@ export class ExecutiveDashboardService {
         where: { market: f.market, status: { notIn: ['LIVE', 'REJECTED'] } },
       });
       metrics.push(metricOk('ops.backlogOpen', 'shared', flags + partnersOpen + supportOpen + dead, {
-        note: 'flag PENDING + partners in flight + support open + outbox DEAD',
+        note: 'flag PENDING + partners in flight + support open + outbox DEAD/QUARANTINED',
         limitation: 'Heterogeneous work-item sum',
       }));
     } catch {
