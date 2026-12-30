@@ -6,6 +6,8 @@ export type { AuditOutboxMode, AuditOutboxOptions, AuditEnqueue } from './with-a
 export { applyAuditEvent, registerAuditOwner } from './audit-owner-apply';
 export type { AuditSubscriber } from './audit-owner-apply';
 export { auditPendingBefore, drainVerdict } from './audit-drain-watermark';
+export { AUDIT_DURABILITY_DEFAULTS, classifyAuditFailure, nextAuditDelivery, auditDaySealDecision, ageAlertForAudit, auditRecoveryPlan, replayAuditRow, validateAuditRetentionPolicy, auditPurgeAllowed, separateAuditRecord } from './audit-durability-policy';
+export type { AuditDurabilityPolicy, AuditFailureClass, AuditFailureClassification, AuditDeliveryInput, AuditDeliveryAction, AuditSealState, AuditSealDecision, AuditAgeState, AuditAgeAlert, AuditRecoveryRow, AuditRecoveryAction, AuditRecoveryPlan, AuditReplayResult, AuditArchivalPolicy, AuditMinimisationPolicy, AuditRetentionPolicy, AuditRetentionValidation, AuditPurgeDecision, AuditAuthoritativeRecord, AuditDeliveryMetadata, SeparatedAuditRecord } from './audit-durability-policy';
 export type { AuditDrainState, AuditDrainClient } from './audit-drain-watermark';
 export { scanAuditGuard, scanAuditGuardDir, stripComments } from './audit-guard';
 export type { AuditGuardViolation, AuditGuardRule, AuditGuardFile, AuditGuardOptions } from './audit-guard';
