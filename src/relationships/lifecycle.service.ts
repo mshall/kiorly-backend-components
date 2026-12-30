@@ -7,7 +7,7 @@ import { FlagsService } from '../control-plane/control-plane-public';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import { IdentitySupport } from './identity-support.service';
-import { isLive, OPEN_STATUSES, PERMISSIONS, stripDisallowedFamilyScope } from './relationship-rules';
+import { isLive, OPEN_STATUSES, PERMISSIONS, carryOverFamilyScope } from './relationship-rules';
 import { PROVIDER_OWNED_ACCESS, type ProviderOwnedAccess } from '../common/ports/owner-reads.port';
 
 /** Reminder points, in days before expiry; the nearest one reached is the one noted. */
@@ -215,10 +215,15 @@ export class IdentityLifecycleService implements OnModuleInit, OnModuleDestroy {
         const targetId = r.targetKind === 'ORGANIZATION' && r.targetId === organizationId ? into : r.targetId;
         if (r.sourceKind === r.targetKind && sourceId === targetId) continue;
         if (await tx.identityRelationship.findFirst({ where: { type: r.type, sourceKind: r.sourceKind, sourceId, targetKind: r.targetKind, targetId, status: { in: OPEN_STATUSES } } })) continue;
+        const carried = carryOverFamilyScope(r.restrictions ?? {});
         const row = await tx.identityRelationship.create({
-          data: { type: r.type, sourceKind: r.sourceKind, sourceId, targetKind: r.targetKind, targetId, branchId: r.branchId, allBranches: r.allBranches, market: r.market, permissions: r.permissions, restrictions: stripDisallowedFamilyScope(r.type, r.permissions, r.restrictions ?? {}) as NonNullable<typeof r.restrictions>, agreementRef: r.agreementRef, evidenceRef: r.evidenceRef, validTo: r.validTo, status: 'UNDER_VERIFICATION', requestedBy: u.sub, requestedSide: 'OPS' },
+          data: { type: r.type, sourceKind: r.sourceKind, sourceId, targetKind: r.targetKind, targetId, branchId: r.branchId, allBranches: r.allBranches, market: r.market, permissions: r.permissions, restrictions: carried.restrictions as NonNullable<typeof r.restrictions>, agreementRef: r.agreementRef, evidenceRef: r.evidenceRef, validTo: r.validTo, status: 'UNDER_VERIFICATION', requestedBy: u.sub, requestedSide: 'OPS' },
         });
         await this.support.record(tx, u, { subjectType: 'RELATIONSHIP', subjectId: row.id, version: 1, from: null, to: 'UNDER_VERIFICATION', reason, refs: { type: row.type, carriedFrom: r.id } });
+        // Founder ruling 2026-12-30: a prohibited scope removed from the new record is documented, never silent. The superseded row is untouched.
+        if (carried.clinicalRemoved || carried.invalidRemoved > 0) {
+          await tx.auditLog.create({ data: { actor: u.sub, action: 'identity.relationship_family_scope_corrected', resource: 'IdentityRelationship', resourceId: row.id, metadata: { carriedFrom: r.id, type: row.type, removed: carried.clinicalRemoved ? ['CLINICAL'] : [], invalidRemoved: carried.invalidRemoved, reason } } });
+        }
         proposed.push(row.id);
       }
       return { into, ended: ended.map((r) => r.id), proposed };
