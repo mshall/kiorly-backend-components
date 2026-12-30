@@ -5,7 +5,7 @@ import { badRequest, conflict, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { ZoneReads } from '../prisma/zone-reads';
 import { IdentitySupport, isOps, type Ref } from './identity-support.service';
-import { canMove, effectiveStatus, PURPOSES, typeRule, type Status } from './relationship-rules';
+import { canMove, effectiveStatus, familyScopeWriteError, PURPOSES, typeRule, type Status } from './relationship-rules';
 
 export interface RelationshipRequest {
   type: string;
@@ -64,6 +64,10 @@ export class RelationshipsService {
     if (rule.expiryRequired && !input.validTo) throw badRequest('RELATIONSHIP_EXPIRY_REQUIRED', 'This relationship must have an end date');
     const purposes = (input.restrictions as { purposes?: unknown } | undefined)?.purposes;
     if (purposes !== undefined && (!Array.isArray(purposes) || purposes.some((p) => !(PURPOSES as readonly string[]).includes(p as string)))) throw badRequest('RELATIONSHIP_PURPOSE_UNKNOWN', 'Unknown purpose restriction');
+    // Q-809: CLINICAL is never stored unless the type permits PRACTISE, the row carries PRACTISE and purposes includes CARE.
+    const familyScopeError = familyScopeWriteError(input.type, permissions, input.restrictions);
+    if (familyScopeError === 'RELATIONSHIP_FAMILY_SCOPE_INVALID') throw badRequest(familyScopeError, 'familyScope must be a list of PAY, SCHEDULE or CLINICAL');
+    if (familyScopeError === 'RELATIONSHIP_CLINICAL_SCOPE_NOT_ALLOWED') throw badRequest(familyScopeError, 'CLINICAL family scope requires the clinical permission and a CARE purpose');
     const validFrom = input.validFrom ? new Date(input.validFrom) : new Date();
     const validTo = input.validTo ? new Date(input.validTo) : null;
     if (validTo && (validTo <= validFrom || validTo <= new Date())) throw badRequest('RELATIONSHIP_DATES_INVALID', 'The end date must be after the start and in the future');
