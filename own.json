@@ -340,7 +340,9 @@
     "audit-outbox/audit-durability-policy.unit.spec.ts"
 ,
     "patient/consent/consent-change-feed.ts",
-    "service-ports/patient-consent-change-feed-op.unit.spec.ts"
+    "service-ports/patient-consent-change-feed-op.unit.spec.ts",
+    "patient/identity-phone-owner-ops.ts",
+    "service-ports/patient-identity-phone-owner-ops.unit.spec.ts"
   ],
   "skip": [
     "prisma/data-split/model-databases.generated.ts",
