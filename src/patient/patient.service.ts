@@ -2,6 +2,7 @@ import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { dependantsLive, guardianDependantIds, guardianFacts, guardianSummary } from './guardian-read-ops';
 import { dependantAddLedgerKey, ledgerDependantId, prepareDependantPatch, prepareNewDependant, validateAddDependantInput, validateRemoveDependantInput, validateUpdateDependantInput, type AddDependantAnswer, type RemoveDependantAnswer, type UpdateDependantAnswer } from './dependant-write-ops';
 import { contactChannelState, profileFacts, resolveSubByAccountId, scanProfiles, surgicalIntakeMissing } from './profile-read-ops';
+import { createIdentityPhoneOwnerOps, type ConfirmAddressPhoneAnswer, type DisplayNameProjectionAnswer, type IdentityPhoneOwnerOpsOptions, type ResolveSubByPhoneAnswer } from './identity-phone-owner-ops';
 import { noShowLedgerKey, profileCommandAnswer, validateEnsureProfileInput, validateIncrementNoShowInput, validatePerformDeletionInput, validateUpdateProfileInput, type ProfileCommandAnswer, type ProfileSeed } from './profile-write-ops';
 import { validateRevokeCareFamilyGrantInput, validateUpdateCareFamilyGrantScopesInput, type RevokeCareFamilyGrantAnswer, type UpdateCareFamilyGrantScopesAnswer } from './care-grant-write-ops';
 import { PatientProfile } from '@kiorly/prisma-client';
@@ -377,6 +378,19 @@ export class PatientService implements OnModuleInit {
   /** The narrow row N5 needs (the shared masks run in service-ports/patient-account-card-op.ts). */
   profileCardRow(a: { where: { sub: string }; select: Record<string, boolean> }) { return this.prisma.patientProfile.findUnique(a as never) as never; }
   contactChannelState(input: Parameters<typeof contactChannelState>[1]) { return contactChannelState(this.prisma as never, input); }
+
+  // Q-717 owner phone and display-name ops (pure rules in identity-phone-owner-ops.ts; non-disclosing answers, non-mutating reads only).
+  private identityPhoneOpsBundle?: ReturnType<typeof createIdentityPhoneOwnerOps>;
+  private identityPhoneOpsOpts?: IdentityPhoneOwnerOpsOptions;
+  private phoneOwnerOps() {
+    if (!this.identityPhoneOpsBundle) this.identityPhoneOpsBundle = createIdentityPhoneOwnerOps({ patientProfile: this.prisma.patientProfile as never }, this.identityPhoneOpsOpts);
+    return this.identityPhoneOpsBundle;
+  }
+  /** Optional additive hook injection (distributed `RateLimiter` such as PgRateLimiter, audit sink, test clock). Constructor is unchanged. Default is per-instance in-memory fixed-window limiter + no-op audit. */
+  configureIdentityPhoneOps(opts: IdentityPhoneOwnerOpsOptions): void { this.identityPhoneOpsOpts = opts; this.identityPhoneOpsBundle = undefined; }
+  displayNameProjection(input: unknown): Promise<DisplayNameProjectionAnswer> { return this.phoneOwnerOps().displayNameProjection(input); }
+  resolveSubByPhone(input: unknown, caller?: string): Promise<ResolveSubByPhoneAnswer> { return this.phoneOwnerOps().resolveSubByPhone(input, caller); }
+  confirmAddressPhone(input: unknown, caller?: string): Promise<ConfirmAddressPhoneAnswer> { return this.phoneOwnerOps().confirmAddressPhone(input, caller); }
   // AH-C2 P12-12a (W981): narrow guardian read ops G1 to G4 of the patient-identity port (rule in guardian-read-ops.ts; owner clock; booleans, counts and opaque ids only).
   guardianFacts(input: { sub?: unknown; dependantId?: unknown } | undefined) { return guardianFacts(this.prisma.dependant as never, input, new Date()); }
   guardianSummary(input: { sub?: unknown; since?: unknown } | undefined) { return guardianSummary(this.prisma.dependant as never, input); }
