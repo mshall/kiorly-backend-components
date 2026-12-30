@@ -52,6 +52,9 @@ export function classifyAuditFailure(err: unknown): AuditFailureClassification {
       try { code = e.code; status = e.status ?? e.statusCode; } catch { return { class: 'RETRYABLE', reason: 'UNKNOWN_ERROR' }; }
       if (typeof status === 'number' && Number.isInteger(status)) {
         if (status === 429) return { class: 'RETRYABLE', reason: 'HTTP_429' };
+        // IR non-blocking: transient 4xx faults retry instead of quarantining on first failure; a definitive 409 stays non-retryable.
+        if (status === 408 || status === 425) return { class: 'RETRYABLE', reason: `HTTP_${status}` };
+        if (status === 409 && code === 'REQUEST_IN_FLIGHT') return { class: 'RETRYABLE', reason: 'HTTP_409' };
         if (status >= 400 && status <= 499) return { class: 'NON_RETRYABLE', reason: `HTTP_${status}` };
         if (status >= 500 && status <= 599) return { class: 'RETRYABLE', reason: `HTTP_${status}` };
       }
@@ -143,6 +146,8 @@ export function auditRecoveryPlan(row: AuditRecoveryRow): AuditRecoveryPlan {
   if (!isPlain(row)) throw new Error('auditRecoveryPlan: row is required');
   const status = row.status, attempts = row.attempts, quarantined = row.quarantined;
   if (!hasText(status, 32) || !nonNegInt(attempts) || (quarantined !== undefined && typeof quarantined !== 'boolean')) throw new Error('auditRecoveryPlan: row is unusable');
+  // IR non-blocking: a contradictory SENT row flagged quarantined is never treated as already-delivered; review only, no REPLAY.
+  if (status === 'SENT' && quarantined === true) return { allowed: ['QUARANTINE_REVIEW'], requiresOperator: true, reasons: ['INCONSISTENT_ROW'] };
   const outstanding = quarantined === true || status === 'DEAD' || status === 'QUARANTINED';
   if (outstanding) return { allowed: ['REPLAY', 'QUARANTINE_REVIEW'], requiresOperator: true, reasons: ['OUTSTANDING_EVENT', status === 'DEAD' ? 'DEAD_ROW' : 'QUARANTINED_ROW'] };
   if (status === 'PENDING' || status === 'FAILED' || status === 'PROCESSING') return { allowed: ['NONE'], requiresOperator: false, reasons: ['RELAY_OWNS_RETRY'] };
@@ -260,7 +265,11 @@ export interface AuditAuthoritativeRecord { id: string; type: string; createdAt:
 export interface AuditDeliveryMetadata { target: string; attempts: number; leasedUntil: string | null; lastError: string | null }
 export interface SeparatedAuditRecord { authoritative: AuditAuthoritativeRecord; delivery: AuditDeliveryMetadata }
 
-/** Splits one outbox row into the authoritative audit record and the temporary delivery metadata; closed keys, fresh objects. */
+/**
+ * Splits one outbox row into the authoritative audit record and the temporary delivery metadata; closed keys, fresh objects.
+ * `data` is normalised through JSON, the same representation the outbox row persists (undefined members drop, NaN becomes null);
+ * a non-JSON payload (BigInt, cycle) fails with a fixed message, never a raw serializer error.
+ */
 export function separateAuditRecord(input: unknown): SeparatedAuditRecord {
   const bad = (msg: string): Error => new Error(`separateAuditRecord: ${msg}`);
   if (!isPlain(input)) throw bad('record must be a plain object');
@@ -279,7 +288,8 @@ export function separateAuditRecord(input: unknown): SeparatedAuditRecord {
   if (!nonNegInt(attempts)) throw bad('delivery.attempts must be a non-negative integer');
   if (!(leasedUntil === null || canonicalIso(leasedUntil))) throw bad('delivery.leasedUntil must be null or a canonical ISO UTC instant');
   if (!(lastError === null || (typeof lastError === 'string' && lastError.length > 0 && lastError.length <= 500))) throw bad('delivery.lastError must be null or a bounded string');
-  const dataClone = JSON.parse(JSON.stringify(data)) as Record<string, unknown>;
+  let dataClone: Record<string, unknown>;
+  try { dataClone = JSON.parse(JSON.stringify(data)) as Record<string, unknown>; } catch { throw bad('data must be JSON-serialisable'); }
   return {
     authoritative: { id: id as string, type: type as string, createdAt: createdAt as string, data: dataClone },
     delivery: { target: target as string, attempts: attempts as number, leasedUntil: leasedUntil as string | null, lastError: lastError as string | null },
