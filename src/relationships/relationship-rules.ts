@@ -60,3 +60,57 @@ export function effectiveStatus(r: Timed, at: Date): string {
   if (r.status === 'ACTIVE' && r.validTo && r.validTo.getTime() - at.getTime() <= EXPIRING_WINDOW_MS) return 'EXPIRING';
   return r.status;
 }
+
+// ── Q-809: CLINICAL writer-side binding for `restrictions.familyScope` ──────────────────────────────────────────────────────
+/**
+ * The F2 reader (`delegationDecision`, `relationship-owner-decision-ops.ts`) is fail-closed on malformed rows, but a writer could
+ * still persist `restrictions.familyScope: ['CLINICAL']` on a row whose type/permissions cannot carry clinical access. This rule
+ * closes the writer side on BOTH paths that store a `restrictions` block (`RelationshipsService.request` and
+ * `IdentityLifecycleService.carryOver`):
+ *   - `familyScope` must be an array of strings from `PAY | SCHEDULE | CLINICAL` (a non-array, non-string entry or unknown value is
+ *     refused, never silently dropped);
+ *   - `CLINICAL` is stored only when the relationship type permits `PRACTISE`, the row itself carries `PRACTISE` and
+ *     `restrictions.purposes` contains `CARE`. `DELEGATED_ACCESS` allows only `VIEW_ORG`/`SCHEDULE`, so a delegation can never be
+ *     written with `CLINICAL` — the F2 clinical grant therefore cannot be produced from a client-supplied JSON block.
+ * Rows created before this rule are not rewritten; `carryOver` sanitizes a legacy block (strips CLINICAL, keeps PAY/SCHEDULE and
+ * every other key) so it cannot propagate into a new row.
+ */
+export const FAMILY_SCOPES = ['PAY', 'SCHEDULE', 'CLINICAL'] as const;
+export type FamilyScope = (typeof FAMILY_SCOPES)[number];
+/** The permission that makes a row clinical: it must be allowed by the type rule AND carried by the row, with a CARE purpose. */
+export const CLINICAL_FAMILY_PERMISSION: Permission = 'PRACTISE';
+export type FamilyScopeWriteError = 'RELATIONSHIP_FAMILY_SCOPE_INVALID' | 'RELATIONSHIP_CLINICAL_SCOPE_NOT_ALLOWED';
+
+function restrictionsObject(restrictions: unknown): Record<string, unknown> | null {
+  return restrictions && typeof restrictions === 'object' && !Array.isArray(restrictions) ? (restrictions as Record<string, unknown>) : null;
+}
+function clinicalScopeAllowed(type: string, permissions: readonly string[], obj: Record<string, unknown>): boolean {
+  if (!typeRule(type)?.permissions.includes(CLINICAL_FAMILY_PERMISSION)) return false;
+  if (!permissions.includes(CLINICAL_FAMILY_PERMISSION)) return false;
+  const purposes = obj.purposes;
+  return Array.isArray(purposes) && purposes.includes('CARE');
+}
+/** Validates a request's `familyScope` before any write. Returns null when the block may be stored as-is. */
+export function familyScopeWriteError(type: string, permissions: readonly string[], restrictions: unknown): FamilyScopeWriteError | null {
+  const obj = restrictionsObject(restrictions);
+  if (!obj || !Object.prototype.hasOwnProperty.call(obj, 'familyScope')) return null;
+  const familyScope = obj.familyScope;
+  if (!Array.isArray(familyScope) || familyScope.some((v) => typeof v !== 'string' || !(FAMILY_SCOPES as readonly string[]).includes(v))) return 'RELATIONSHIP_FAMILY_SCOPE_INVALID';
+  if (familyScope.includes('CLINICAL') && !clinicalScopeAllowed(type, permissions, obj)) return 'RELATIONSHIP_CLINICAL_SCOPE_NOT_ALLOWED';
+  return null;
+}
+/**
+ * Sanitizes a carried legacy block before `carryOver` proposes a new row: drops unknown/non-string `familyScope` entries and a
+ * disallowed `CLINICAL`, removes the key when nothing valid remains, and leaves every other restriction key untouched.
+ */
+export function stripDisallowedFamilyScope(type: string, permissions: readonly string[], restrictions: unknown): unknown {
+  const obj = restrictionsObject(restrictions);
+  if (!obj || !Object.prototype.hasOwnProperty.call(obj, 'familyScope')) return restrictions;
+  const raw = obj.familyScope;
+  const list = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string' && (FAMILY_SCOPES as readonly string[]).includes(v)) : [];
+  const keep = list.filter((v) => v !== 'CLINICAL' || clinicalScopeAllowed(type, permissions, obj));
+  const out: Record<string, unknown> = { ...obj };
+  if (keep.length) out.familyScope = keep;
+  else delete out.familyScope;
+  return out;
+}
