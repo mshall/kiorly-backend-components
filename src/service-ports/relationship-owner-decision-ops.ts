@@ -26,13 +26,20 @@
  * never cross. The projected `restrictions` is mapped to the two known keys only: `purposes` as a de-duplicated string list and `familyScope`
  * filtered to the closed `DELEGATION_SCOPES` set; unknown keys and unknown/non-string values are dropped and an empty result is `null`.
  * The free-text legal fields (`reason`, `evidenceRef`, `agreementRef`, `requestedBy`, `decidedBy`, `suspendedBy`) are staff-only by contract and
- * are returned only to an authorised reviewer; reviewer reads add NO audit row in this slice (declared privacy follow-up: F4 read audit + free-text
- * redaction before any consumer is wired).
+ * are returned only to an authorised reviewer; free-text redaction remains the declared Q-810 follow-up.
+ *
+ * Q-811 audit (P3/S7/P6): the port wiring writes ONE append-only owner AuditLog row per F2 decision and per F4 reviewer read through the optional
+ * audit callback. `actor` is `svc:<verified port caller>` (`svc:local` when no caller); metadata carries domain-separated sha256 digests
+ * (`subjectDigest`, `initiatorDigest`, `relationshipDigest`), an enumerated `outcome` (ALLOWED|DENIED|FOUND|NOT_FOUND|UNAUTHORISED|UNAVAILABLE)
+ * and an enumerated `reasonCode` only — no free text, raw id, row content or legal field. The recorded human initiator is the authenticated human
+ * identity in the closed input (`principalSub` for F2; reviewer `sub` for F4); the closed input carries no separate initiator field. An audit write
+ * failure fails closed (no answer). Retention rule: docs/AUDIT_OUTBOX.md (Q-811 section). The ops stay pure when the callback is omitted (unit tests).
  *
  * Fail closed: invalid input is refused 400 `INVALID_INPUT` before any read; a source failure, a throwing getter or a revoked Proxy
  * becomes the fixed 503 `RELATIONSHIP_OWNER_READ_UNAVAILABLE` with no cause or value echo. Synthetic data only in tests; no schema,
  * migration, flag, deploy or consumer wiring in this slice.
  */
+import { createHash } from 'node:crypto';
 import { ApiError, badRequest } from '../common/errors';
 
 export const DELEGATION_SCOPES = ['PAY', 'SCHEDULE', 'CLINICAL'] as const;
@@ -52,6 +59,33 @@ const SAFE_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const DELEGATION_ROW_TAKE = 100;
 const READ_UNAVAILABLE = 'RELATIONSHIP_OWNER_READ_UNAVAILABLE';
 const ROW_UNAVAILABLE = 'Relationship owner read is unavailable';
+
+export const RELATIONSHIP_AUDIT_ACTIONS = {
+  delegationDecision: 'identity.delegation_decision',
+  relationshipReviewerProjection: 'identity.relationship_reviewer_read',
+} as const;
+export const RELATIONSHIP_AUDIT_RESOURCE = 'IdentityRelationship';
+export const RELATIONSHIP_AUDIT_ACTOR_PREFIX = 'svc:';
+export type RelationshipAuditOutcome = 'ALLOWED' | 'DENIED' | 'FOUND' | 'NOT_FOUND' | 'UNAUTHORISED' | 'UNAVAILABLE';
+export interface RelationshipAuditEvent {
+  op: keyof typeof RELATIONSHIP_AUDIT_ACTIONS;
+  outcome: RelationshipAuditOutcome;
+  reasonCode?: string;
+  subjectId?: string;
+  initiatorId?: string;
+  relationshipId?: string;
+}
+/** Q-811 audit sink supplied by the port wiring (one append-only AuditLog row: actor, digests, enumerated outcome; no free text). */
+export type RelationshipAudit = (event: RelationshipAuditEvent) => Promise<void>;
+/** Domain-separated sha256 for an id that appears in an audit row; raw ids never enter the audit row. */
+export function relationshipAuditDigest(kind: 'subject' | 'initiator' | 'relationship', id: string): string {
+  return createHash('sha256').update(`${kind}\n${id}`).digest('hex');
+}
+/** An audit failure on an already-failing path never masks the original fixed 503. */
+async function auditQuiet(audit: RelationshipAudit | undefined, event: RelationshipAuditEvent): Promise<void> {
+  if (!audit) return;
+  try { await audit(event); } catch { /* original failure is rethrown by the caller */ }
+}
 
 const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const hasText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -198,48 +232,61 @@ function verdictOf(row: Record<string, unknown>, input: DelegationDecisionInput,
  * `patient-identity.delegationDecision` — see the file header (F2). Self-delegation is refused without a read; a non-authentic row
  * returned by a delegate that ignores `where` is ignored and never becomes a grant.
  */
-export async function delegationDecision(db: DelegationDecisionDelegate, raw: unknown, now: Date): Promise<DelegationDecisionAnswer> {
+export async function delegationDecision(db: DelegationDecisionDelegate, raw: unknown, now: Date, audit?: RelationshipAudit): Promise<DelegationDecisionAnswer> {
   const input = delegationInput(raw);
   const nowMs = now.getTime();
   const deny = (reason: string): DelegationDecisionAnswer => ({ allowed: false, principalSub: input.principalSub, scope: input.scope, purpose: input.purpose, reasonCodes: [reason] });
-  if (input.sub === input.principalSub) return deny('NOT_DELEGATED');
-  const rows = await fromSource(() => db.findMany({
-    where: { type: 'DELEGATED_ACCESS', sourceKind: 'ACCOUNT', sourceId: input.sub, targetKind: 'ACCOUNT', targetId: input.principalSub },
-    select: { type: true, sourceKind: true, sourceId: true, targetKind: true, targetId: true, status: true, validFrom: true, validTo: true, permissions: true, requestedSide: true, restrictions: true },
-    // ACTIVE rows first, longest expiry first, rows without a usable expiry last: old dead rows can never push a live row past `take`.
-    orderBy: [{ status: 'asc' }, { validTo: { sort: 'desc', nulls: 'last' } }],
-    take: DELEGATION_ROW_TAKE,
-  }));
-  return guardRow(() => {
-    if (!Array.isArray(rows)) throw new ApiError(503, READ_UNAVAILABLE, ROW_UNAVAILABLE);
-    let authenticRows = 0;
-    let maxGrantMs = -Infinity;
-    let liveDenied = false;
-    let scopeButPurposeDenied = false;
-    let scopeMissingLive = false;
-    const dead = new Set<string>();
-    for (let i = 0; i < rows.length; i += 1) {
-      const row = rows[i];
-      if (!isPlain(row)) continue;
-      if (!authentic(row, input)) continue;
-      authenticRows += 1;
-      const v = verdictOf(row, input, nowMs);
-      if (v.kind === 'grant') { if (v.validToMs > maxGrantMs) maxGrantMs = v.validToMs; }
-      else if (v.kind === 'live-denied') {
-        liveDenied = true;
-        if (v.scopePresent && !v.purposeAllowed) scopeButPurposeDenied = true;
-        if (!v.scopePresent && v.purposeAllowed) scopeMissingLive = true;
-      } else dead.add(v.reason);
-    }
-    if (maxGrantMs > -Infinity) {
-      return { allowed: true, principalSub: input.principalSub, scope: input.scope, purpose: input.purpose, reasonCodes: ['DELEGATED_SCOPE'], validTo: new Date(maxGrantMs).toISOString() };
-    }
-    if (liveDenied) return deny(scopeButPurposeDenied ? 'PURPOSE_NOT_PERMITTED' : 'SCOPE_NOT_GRANTED');
-    if (authenticRows === 0) return deny('NOT_DELEGATED');
-    const reason = DEAD_PRECEDENCE.find((c) => dead.has(c)) ?? 'DELEGATION_INVALID';
-    // scopeMissingLive is only reachable with a live row, which always yields liveDenied above; kept explicit for completeness.
-    return deny(scopeMissingLive ? 'SCOPE_NOT_GRANTED' : reason);
+  const event = (outcome: RelationshipAuditOutcome, reasonCode?: string): RelationshipAuditEvent => ({
+    op: 'delegationDecision', outcome, ...(reasonCode ? { reasonCode } : {}), subjectId: input.sub, initiatorId: input.principalSub,
   });
+  let answer: DelegationDecisionAnswer;
+  try {
+    if (input.sub === input.principalSub) answer = deny('NOT_DELEGATED');
+    else {
+      const rows = await fromSource(() => db.findMany({
+        where: { type: 'DELEGATED_ACCESS', sourceKind: 'ACCOUNT', sourceId: input.sub, targetKind: 'ACCOUNT', targetId: input.principalSub },
+        select: { type: true, sourceKind: true, sourceId: true, targetKind: true, targetId: true, status: true, validFrom: true, validTo: true, permissions: true, requestedSide: true, restrictions: true },
+        // ACTIVE rows first, longest expiry first, rows without a usable expiry last: old dead rows can never push a live row past `take`.
+        orderBy: [{ status: 'asc' }, { validTo: { sort: 'desc', nulls: 'last' } }],
+        take: DELEGATION_ROW_TAKE,
+      }));
+      answer = guardRow(() => {
+        if (!Array.isArray(rows)) throw new ApiError(503, READ_UNAVAILABLE, ROW_UNAVAILABLE);
+        let authenticRows = 0;
+        let maxGrantMs = -Infinity;
+        let liveDenied = false;
+        let scopeButPurposeDenied = false;
+        let scopeMissingLive = false;
+        const dead = new Set<string>();
+        for (let i = 0; i < rows.length; i += 1) {
+          const row = rows[i];
+          if (!isPlain(row)) continue;
+          if (!authentic(row, input)) continue;
+          authenticRows += 1;
+          const v = verdictOf(row, input, nowMs);
+          if (v.kind === 'grant') { if (v.validToMs > maxGrantMs) maxGrantMs = v.validToMs; }
+          else if (v.kind === 'live-denied') {
+            liveDenied = true;
+            if (v.scopePresent && !v.purposeAllowed) scopeButPurposeDenied = true;
+            if (!v.scopePresent && v.purposeAllowed) scopeMissingLive = true;
+          } else dead.add(v.reason);
+        }
+        if (maxGrantMs > -Infinity) {
+          return { allowed: true, principalSub: input.principalSub, scope: input.scope, purpose: input.purpose, reasonCodes: ['DELEGATED_SCOPE'], validTo: new Date(maxGrantMs).toISOString() };
+        }
+        if (liveDenied) return deny(scopeButPurposeDenied ? 'PURPOSE_NOT_PERMITTED' : 'SCOPE_NOT_GRANTED');
+        if (authenticRows === 0) return deny('NOT_DELEGATED');
+        const reason = DEAD_PRECEDENCE.find((c) => dead.has(c)) ?? 'DELEGATION_INVALID';
+        // scopeMissingLive is only reachable with a live row, which always yields liveDenied above; kept explicit for completeness.
+        return deny(scopeMissingLive ? 'SCOPE_NOT_GRANTED' : reason);
+      });
+    }
+  } catch (e) {
+    await auditQuiet(audit, event('UNAVAILABLE'));
+    throw e;
+  }
+  if (audit) await audit(event(answer.allowed ? 'ALLOWED' : 'DENIED', answer.reasonCodes[0]));
+  return answer;
 }
 
 // ── F4: scoped relationship-row projection for legal/reviewer fields ────────────────────────────────────────────────────────
@@ -392,12 +439,20 @@ function projectRow(row: Record<string, unknown> | null | undefined, relationshi
  * `patient-identity.relationshipReviewerProjection` — see the file header (F4). Authorisation is decided before the relationship is read;
  * an unauthorised caller and an unknown id answer identically. Only the fixed 22-field projection leaves the owner.
  */
-export async function relationshipReviewerProjection(db: RelationshipReviewerDelegate, raw: unknown, now: Date): Promise<RelationshipReviewerProjectionAnswer> {
+export async function relationshipReviewerProjection(db: RelationshipReviewerDelegate, raw: unknown, now: Date, audit?: RelationshipAudit): Promise<RelationshipReviewerProjectionAnswer> {
   const input = reviewerInput(raw);
-  if (!(await isIdentityReviewer(db, input.sub, now))) return notAvailable();
-  const row = await fromSource(() => db.identityRelationship.findUnique({ where: { id: input.relationshipId }, select: Object.fromEntries(RELATIONSHIP_REVIEWER_PROJECTION_FIELDS.map((f) => [f, true])) }));
-  return guardRow(() => {
-    const projection = projectRow(row, input.relationshipId);
-    return projection ? { found: true, projection, reasonCodes: ['REVIEWER_PROJECTION'] } : notAvailable();
+  const event = (outcome: RelationshipAuditOutcome, subjectId?: string): RelationshipAuditEvent => ({
+    op: 'relationshipReviewerProjection', outcome, initiatorId: input.sub, relationshipId: input.relationshipId, ...(subjectId ? { subjectId } : {}),
   });
+  let authorised: boolean;
+  try { authorised = await isIdentityReviewer(db, input.sub, now); } catch (e) { await auditQuiet(audit, event('UNAVAILABLE')); throw e; }
+  if (!authorised) { if (audit) await audit(event('UNAUTHORISED')); return notAvailable(); }
+  let projection: RelationshipReviewerProjection | null;
+  try {
+    const row = await fromSource(() => db.identityRelationship.findUnique({ where: { id: input.relationshipId }, select: Object.fromEntries(RELATIONSHIP_REVIEWER_PROJECTION_FIELDS.map((f) => [f, true])) }));
+    projection = guardRow(() => projectRow(row, input.relationshipId));
+  } catch (e) { await auditQuiet(audit, event('UNAVAILABLE')); throw e; }
+  if (!projection) { if (audit) await audit(event('NOT_FOUND')); return notAvailable(); }
+  if (audit) await audit(event('FOUND', projection.sourceId));
+  return { found: true, projection, reasonCodes: ['REVIEWER_PROJECTION'] };
 }
