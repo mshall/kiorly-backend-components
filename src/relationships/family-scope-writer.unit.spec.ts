@@ -93,6 +93,19 @@ describe('Q-809 familyScope writer rule (pure)', () => {
       expect(familyScopeWriteError('DELEGATED_ACCESS', ['VIEW_ORG'], restrictions)).toBeNull();
     }
   });
+
+  it('surviving-mutant guard (IR-69): a non-array purposes value (legacy string CARE) never satisfies the CARE requirement, so CLINICAL is rejected and stripped', () => {
+    // request rule: `purposes` must be an array containing CARE; String.prototype.includes must not accept 'CARE' as a purposes list
+    expect(familyScopeWriteError('EMPLOYED_BY', ['PRACTISE'], { familyScope: ['CLINICAL'], purposes: 'CARE' })).toBe('RELATIONSHIP_CLINICAL_SCOPE_NOT_ALLOWED');
+    expect(familyScopeWriteError('WORKS_AT', ['PRACTISE'], { familyScope: ['CLINICAL'], purposes: 'CARE' })).toBe('RELATIONSHIP_CLINICAL_SCOPE_NOT_ALLOWED');
+    expect(familyScopeWriteError('CONTRACTS_WITH', ['PRACTISE'], { familyScope: ['PAY', 'CLINICAL'], purposes: 'XCAREX' })).toBe('RELATIONSHIP_CLINICAL_SCOPE_NOT_ALLOWED');
+    // carryOver sanitizer: a legacy string purposes means CLINICAL is stripped, never kept through a substring match
+    expect(stripDisallowedFamilyScope('EMPLOYED_BY', ['PRACTISE'], { familyScope: ['CLINICAL'], purposes: 'CARE' })).toEqual({ purposes: 'CARE' });
+    expect(stripDisallowedFamilyScope('WORKS_AT', ['PRACTISE'], { familyScope: ['CLINICAL', 'PAY'], purposes: 'CARE' })).toEqual({ familyScope: ['PAY'], purposes: 'CARE' });
+    // an array still works: CLINICAL is allowed with PRACTISE + ['CARE'] and stripped with ['ADMIN']
+    expect(stripDisallowedFamilyScope('WORKS_AT', ['PRACTISE'], { familyScope: ['CLINICAL'], purposes: ['CARE'] })).toEqual({ familyScope: ['CLINICAL'], purposes: ['CARE'] });
+    expect(stripDisallowedFamilyScope('WORKS_AT', ['PRACTISE'], { familyScope: ['CLINICAL'], purposes: ['ADMIN'] })).toEqual({ purposes: ['ADMIN'] });
+  });
 });
 
 // ── carried-row sanitizer ────────────────────────────────────────────────────────────────────────────────────────────────
