@@ -26,3 +26,8 @@ export type {
   ConsentChangesCursor, ConsentChangesInput, ConsentChangeRow, ConsentChangesAnswer, ConsentChangeRowInput, ConsentChangePage,
   ConsentChangeSource, ConsentChangeFeedReadPort, ParsedConsentChangesInput,
 } from './consent/consent-change-feed';
+
+export {
+  runOwnerBookingIdentity, requestOwnerDsarExport, statusOwnerDsarExport, OWNER_DSAR_TICKET_TTL_MS, DSAR_LEGAL_COMPLETENESS_STATUS,
+} from './owner-privacy-ops';
+export type { OwnerDsarDeps, DataRequestRowLike, OwnerBookingIdentityAnswer, DsarDeliveryMeta, DsarStatusAnswer } from './owner-privacy-ops';
