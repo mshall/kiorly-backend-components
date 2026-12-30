@@ -1,0 +1,407 @@
+/**
+ * Q-718 F2 + F4 owner-side relationship ops (additive on `patient-identity`):
+ *  - `delegationDecision`: purpose- and scope-specific delegation and clinical-scope decision evaluated inside the owner. No row,
+ *    permissions, evidence or raw restrictions block crosses; an allowed acting decision returns only the derived
+ *    `{ principalSub, scope, validTo }` (validTo only when allowed). CLINICAL is never inferred from PAY/SCHEDULE and is only
+ *    decidable for the CARE purpose. No delegation row, list of counterpart accounts or expiry of a denied grant is returned.
+ *  - `relationshipReviewerProjection`: scoped relationship-row projection for the legal/reviewer fields (evidenceRef, agreementRef,
+ *    reason, requestedBy, requestedSide, decidedBy, decidedAt, suspendedBy, version) only for an active owner-side identity reviewer
+ *    (active internal staff with an identity role, or a live active role delegation). Unauthorised and unknown answer identically
+ *    BEFORE any relationship read; market/createdAt/updatedAt never cross.
+ * Red-first: modules are imported lazily so every test fails before the implementation exists. Synthetic rows only; no DB, no network.
+ */
+import { PORT_DEFS } from '../common/ports/port-definitions';
+import { IDENTITY_ROLES } from '../organization-registry/identity-access';
+import { ServicePortsModule } from './service-ports.module';
+import { PortRegistry } from './port-registry';
+
+type Row = Record<string, any>;
+const loadDecision = () => import('../relationships/relationship-owner-decision-ops');
+const loadWiring = () => import('./relationship-owner-port-wiring');
+
+const NOW = new Date('2026-12-30T12:00:00.000Z');
+const SUB = 'sub-q718-delegate';
+const PRINCIPAL = 'sub-q718-principal';
+const OTHER = 'sub-q718-other';
+const REL_ID = 'rel-q718-1';
+const VALID = '2027-01-31T00:00:00.000Z';
+const CANARY = 'CANARY_DO_NOT_ECHO_718';
+
+function relationRow(over: Row = {}): Row {
+  return {
+    id: REL_ID, type: 'DELEGATED_ACCESS', sourceKind: 'ACCOUNT', sourceId: SUB, targetKind: 'ACCOUNT', targetId: PRINCIPAL,
+    status: 'ACTIVE', validFrom: new Date('2026-12-01T00:00:00.000Z'), validTo: new Date(VALID),
+    permissions: ['VIEW_ORG', 'SCHEDULE'], restrictions: { familyScope: ['PAY', 'SCHEDULE', 'CLINICAL'], purposes: ['ADMIN', 'CARE', 'FINANCE', 'OPERATIONS'] },
+    ...over,
+  };
+}
+
+function makeDb(rows: Row[]) {
+  const calls: Array<{ where: Row; select: Row; take?: number }> = [];
+  const findMany = jest.fn(async (args: { where: Row; select: Row; take?: number }) => {
+    calls.push({ where: args.where, select: args.select, take: args.take });
+    const w = args.where;
+    return rows
+      .filter((r) => ['type', 'sourceKind', 'sourceId', 'targetKind', 'targetId', 'status'].every((k) => w[k] === undefined || w[k] === r[k]))
+      .map((r) => Object.fromEntries(Object.keys(args.select).filter((k) => args.select[k]).map((k) => [k, r[k]])));
+  });
+  return { db: { findMany } as never, findMany, calls };
+}
+
+const pair = (over: Row = {}) => ({ sub: SUB, principalSub: PRINCIPAL, scope: 'CLINICAL', purpose: 'CARE', ...over });
+
+async function refusal(fn: () => Promise<unknown>): Promise<{ status: number; code: string; msg: string }> {
+  try { await fn(); } catch (e) {
+    const x = e as { status?: number; code?: string; message?: string };
+    return { status: x.status ?? 0, code: x.code ?? '', msg: String(x.message ?? '') };
+  }
+  throw new Error('expected refusal');
+}
+
+describe('Q-718 F2/F4 declarations and wiring', () => {
+  it('declares two additive read ops on the existing patient-identity port; sibling ops and port count unchanged', async () => {
+    const ops = (PORT_DEFS['patient-identity'] as any).ops;
+    expect(ops.delegationDecision).toEqual({ mutating: false, timeoutMs: 3000 });
+    expect(ops.relationshipReviewerProjection).toEqual({ mutating: false, timeoutMs: 3000 });
+    for (const n of ['dependantAuthority', 'dependantLabels', 'dependantBookingIdentity', 'offboardingRevokeRelationships', 'guardianDependantIds']) expect(ops[n]).toBeDefined();
+    expect(PORT_DEFS['patient-identity'].callee).toBe('SHARED');
+    const { PORT_NAMES } = await import('../common/ports/port-definitions');
+    expect(PORT_NAMES).toHaveLength(Object.keys(PORT_DEFS).length);
+  });
+
+  it('RelationshipOwnerPortWiring is a ServicePortsModule provider, registers both ops and fails closed 503 when its owner binding is absent', async () => {
+    const { RelationshipOwnerPortWiring } = await loadWiring();
+    const providers = Reflect.getMetadata('providers', ServicePortsModule) as unknown[];
+    expect(providers).toContain(RelationshipOwnerPortWiring);
+    const registry = new PortRegistry();
+    new RelationshipOwnerPortWiring(registry, undefined).onModuleInit();
+    for (const op of ['delegationDecision', 'relationshipReviewerProjection'] as const) {
+      expect(registry.has('patient-identity' as never, op)).toBe(true);
+      await expect((registry.get('patient-identity' as never, op) as any)(op === 'delegationDecision' ? pair() : { sub: SUB, relationshipId: REL_ID }, { port: 'patient-identity', op, remote: false }))
+        .rejects.toMatchObject({ status: 503, code: 'RELATIONSHIP_OWNER_PORT_UNAVAILABLE' });
+    }
+  });
+});
+
+describe('Q-718 F2 delegationDecision: purpose- and scope-specific delegation decision at the owner', () => {
+  const call = async (rows: Row[], input: unknown, now = NOW) => {
+    const { delegationDecision } = await loadDecision();
+    return delegationDecision(makeDb(rows).db, input, now) as Promise<Record<string, any>>;
+  };
+
+  it('active live delegation grants the requested scope for the purpose and returns ONLY the derived acting decision', async () => {
+    const d = makeDb([relationRow()]);
+    const { delegationDecision } = await loadDecision();
+    const a = await delegationDecision(d.db, pair(), NOW);
+    expect(a).toEqual({ allowed: true, principalSub: PRINCIPAL, scope: 'CLINICAL', purpose: 'CARE', reasonCodes: ['DELEGATED_SCOPE'], validTo: VALID });
+    expect(Object.keys(a).sort()).toEqual(['allowed', 'principalSub', 'purpose', 'reasonCodes', 'scope', 'validTo']);
+    const s = JSON.stringify(a);
+    for (const forbidden of [SUB, CANARY, 'familyScope', 'permissions', 'restrictions', 'evidenceRef', 'requestedBy', 'decidedBy', REL_ID]) expect(s).not.toContain(forbidden);
+    expect(d.calls).toHaveLength(1);
+    expect(d.calls[0].where).toEqual({ type: 'DELEGATED_ACCESS', sourceKind: 'ACCOUNT', sourceId: SUB, targetKind: 'ACCOUNT', targetId: PRINCIPAL });
+    expect(Object.keys(d.calls[0].select).sort()).toEqual(['restrictions', 'sourceId', 'sourceKind', 'status', 'targetId', 'targetKind', 'type', 'validFrom', 'validTo']);
+    expect(d.calls[0].select.permissions).toBeUndefined();
+    expect(d.calls[0].select.id).toBeUndefined();
+    expect(d.calls[0].take).toBe(50);
+  });
+
+  it('PAY and SCHEDULE are decided separately for a purpose when no purpose restriction narrows the row', async () => {
+    const rows = [relationRow({ restrictions: { familyScope: ['PAY', 'SCHEDULE'] } })];
+    expect(await call(rows, pair({ scope: 'PAY', purpose: 'CARE' }))).toMatchObject({ allowed: true, scope: 'PAY', purpose: 'CARE', reasonCodes: ['DELEGATED_SCOPE'], validTo: VALID });
+    expect(await call(rows, pair({ scope: 'SCHEDULE', purpose: 'ADMIN' }))).toMatchObject({ allowed: true, scope: 'SCHEDULE', purpose: 'ADMIN', reasonCodes: ['DELEGATED_SCOPE'] });
+    expect(await call(rows, pair({ scope: 'PAY', purpose: 'FINANCE' }))).toMatchObject({ allowed: true, scope: 'PAY', purpose: 'FINANCE' });
+  });
+
+  it('CLINICAL is never inferred from PAY/SCHEDULE and is only decidable for the CARE purpose', async () => {
+    const noClinical = [relationRow({ restrictions: { familyScope: ['PAY', 'SCHEDULE'] } })];
+    expect(await call(noClinical, pair({ scope: 'CLINICAL', purpose: 'CARE' }))).toMatchObject({ allowed: false, reasonCodes: ['SCOPE_NOT_GRANTED'] });
+    for (const purpose of ['ADMIN', 'FINANCE', 'OPERATIONS']) {
+      expect(await call([relationRow()], pair({ scope: 'CLINICAL', purpose }))).toMatchObject({ allowed: false, reasonCodes: ['PURPOSE_NOT_PERMITTED'] });
+    }
+    // a row that grants CLINICAL only under CARE is not a grant for another purpose, even with no purposes restriction
+    expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL'] } })], pair({ scope: 'CLINICAL', purpose: 'CARE' }))).toMatchObject({ allowed: true });
+    // PAY-only row never grants CLINICAL even when purpose is CARE
+    expect(await call([relationRow({ restrictions: { familyScope: ['PAY'] } })], pair({ scope: 'CLINICAL', purpose: 'CARE' }))).toMatchObject({ allowed: false, reasonCodes: ['SCOPE_NOT_GRANTED'] });
+  });
+
+  it('row purpose restriction denies a live row whose purposes exclude the requested purpose; empty/absent purposes does not restrict', async () => {
+    expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL'], purposes: ['ADMIN'] } })], pair())).toMatchObject({ allowed: false, reasonCodes: ['PURPOSE_NOT_PERMITTED'] });
+    expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL'], purposes: ['CARE'] } })], pair())).toMatchObject({ allowed: true });
+    expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL'], purposes: [] } })], pair())).toMatchObject({ allowed: true });
+    expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL'] } })], pair())).toMatchObject({ allowed: true });
+  });
+
+  it('expiry, not-yet-valid, revoked, suspended and not-active delegations all fail closed with a distinct reason and no validTo', async () => {
+    const cases: Array<[Row, string]> = [
+      [{ validTo: new Date(NOW.getTime() - 1) }, 'DELEGATION_EXPIRED'],
+      [{ validTo: new Date(NOW.getTime()) }, 'DELEGATION_EXPIRED'],
+      [{ validTo: null }, 'DELEGATION_EXPIRY_INVALID'],
+      [{ validTo: undefined }, 'DELEGATION_EXPIRY_INVALID'],
+      [{ validTo: CANARY }, 'DELEGATION_EXPIRY_INVALID'],
+      [{ validFrom: new Date(NOW.getTime() + 1) }, 'DELEGATION_NOT_YET_VALID'],
+      [{ status: 'SUSPENDED' }, 'DELEGATION_SUSPENDED'],
+      [{ status: 'REVOKED' }, 'DELEGATION_REVOKED'],
+      [{ status: 'TERMINATED' }, 'DELEGATION_REVOKED'],
+      [{ status: 'PENDING_COUNTERPARTY' }, 'DELEGATION_NOT_ACTIVE'],
+      [{ status: 'UNDER_VERIFICATION' }, 'DELEGATION_NOT_ACTIVE'],
+      [{ status: 'SOMETHING_NEW' }, 'DELEGATION_INVALID'],
+    ];
+    for (const [over, code] of cases) {
+      const a = await call([relationRow(over)], pair());
+      expect(a.allowed).toBe(false);
+      expect(a.reasonCodes).toEqual([code]);
+      expect(a.validTo).toBeUndefined();
+      expect(Object.keys(a).sort()).toEqual(['allowed', 'principalSub', 'purpose', 'reasonCodes', 'scope']);
+      expect(JSON.stringify(a)).not.toContain(CANARY);
+      expect(JSON.stringify(a)).not.toContain(SUB);
+    }
+    // boundaries that still grant: validFrom === now, validTo === now + 1ms
+    expect(await call([relationRow({ validFrom: NOW })], pair())).toMatchObject({ allowed: true });
+    expect(await call([relationRow({ validTo: new Date(NOW.getTime() + 1) })], pair())).toMatchObject({ allowed: true, validTo: new Date(NOW.getTime() + 1).toISOString() });
+  });
+
+  it('no row, wrong party or self-delegation answers NOT_DELEGATED; self-delegation never even reads', async () => {
+    expect(await call([], pair())).toMatchObject({ allowed: false, reasonCodes: ['NOT_DELEGATED'] });
+    const wrong = [relationRow({ targetId: OTHER }), relationRow({ sourceId: OTHER }), relationRow({ targetKind: 'ORGANIZATION' }), relationRow({ type: 'OWNED' })];
+    expect(await call(wrong, pair())).toMatchObject({ allowed: false, reasonCodes: ['NOT_DELEGATED'] });
+    const d = makeDb([relationRow({ sourceId: SUB, targetId: SUB })]);
+    const { delegationDecision } = await loadDecision();
+    expect(await delegationDecision(d.db, pair({ principalSub: SUB }), NOW)).toMatchObject({ allowed: false, reasonCodes: ['NOT_DELEGATED'] });
+    expect(d.findMany).not.toHaveBeenCalled();
+  });
+
+  it('malformed restrictions or familyScope fail closed; unknown values never grant', async () => {
+    for (const restrictions of [['PAY'], 'PAY', 7, { familyScope: 'CLINICAL' }, { familyScope: ['CLINICAL'], purposes: 'CARE' }, { familyScope: [7, 'CLINICAL'] }]) {
+      const a = await call([relationRow({ restrictions })], pair());
+      expect(a.allowed).toBe(false);
+      // a list with a non-string entry is not a valid grant list; purposes string is malformed; other shapes are invalid
+      expect(['DELEGATION_INVALID', 'SCOPE_NOT_GRANTED']).toContain(a.reasonCodes[0]);
+    }
+    expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL', 'PAY', 'UNKNOWN'] } })], pair())).toMatchObject({ allowed: true });
+    expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL'], purposes: ['CARE', 'UNKNOWN'] } })], pair())).toMatchObject({ allowed: true });
+    expect(await call([relationRow({ restrictions: null })], pair())).toMatchObject({ allowed: false, reasonCodes: ['SCOPE_NOT_GRANTED'] });
+    expect(await call([relationRow({ restrictions: undefined })], pair())).toMatchObject({ allowed: false, reasonCodes: ['SCOPE_NOT_GRANTED'] });
+    expect(await call([relationRow({ restrictions: {} })], pair())).toMatchObject({ allowed: false, reasonCodes: ['SCOPE_NOT_GRANTED'] });
+  });
+
+  it('multiple rows: any live granting row allows; the reported validTo is the latest grant of the requested scope; a dead row never grants', async () => {
+    const deadGrant = relationRow({ status: 'REVOKED', validTo: new Date('2028-01-01T00:00:00.000Z') });
+    const live = relationRow({ validTo: new Date('2027-03-01T00:00:00.000Z') });
+    expect(await call([deadGrant, live], pair())).toMatchObject({ allowed: true, validTo: '2027-03-01T00:00:00.000Z' });
+    const later = relationRow({ validTo: new Date('2027-06-01T00:00:00.000Z') });
+    expect(await call([live, later], pair())).toMatchObject({ allowed: true, validTo: '2027-06-01T00:00:00.000Z' });
+    // live row without the scope does not become a grant because a revoked row once had it
+    expect(await call([relationRow({ restrictions: { familyScope: ['PAY'] } }), deadGrant], pair())).toMatchObject({ allowed: false, reasonCodes: ['SCOPE_NOT_GRANTED'] });
+    // live row carries the scope but the purpose is not permitted for it; another live row lacks the scope -> purpose reason wins deterministically
+    expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL'], purposes: ['ADMIN'] } }), relationRow({ restrictions: { familyScope: ['PAY'] } })], pair())).toMatchObject({ allowed: false, reasonCodes: ['PURPOSE_NOT_PERMITTED'] });
+  });
+
+  it('owner-side re-checks ignore a delegate that returns rows outside the requested pair', async () => {
+    const hostile = { findMany: jest.fn(async () => [relationRow({ sourceId: OTHER }), relationRow({ targetId: OTHER }), relationRow({ type: 'MEMBER_OF' })]) } as never;
+    const { delegationDecision } = await loadDecision();
+    expect(await delegationDecision(hostile, pair(), NOW)).toMatchObject({ allowed: false, reasonCodes: ['NOT_DELEGATED'] });
+  });
+
+  it('closed input: invalid shapes, extra/missing keys, bad scope/purpose/ids and hostile getters/Proxies refuse 400 INVALID_INPUT before any read', async () => {
+    const good = pair();
+    const bad: unknown[] = [
+      null, [], 'x', {}, { sub: SUB, principalSub: PRINCIPAL, scope: 'CLINICAL' }, { ...good, extra: 1 }, { ...good, scope: 'HEALTH' }, { ...good, purpose: 'PERSONAL' },
+      { ...good, sub: '' }, { ...good, sub: 7 }, { ...good, sub: CANARY + ' '.repeat(140) }, { ...good, sub: 'bad id' }, { ...good, principalSub: 'bad id' },
+      { ...good, scope: 1 }, { ...good, purpose: null }, { ...good, sub: CANARY + 'x'.repeat(200) },
+    ];
+    const throwing = new Proxy({}, { get() { throw new Error(CANARY); }, ownKeys() { throw new Error(CANARY); } });
+    bad.push(throwing);
+    for (const b of bad) {
+      const d = makeDb([relationRow()]);
+      const { delegationDecision } = await loadDecision();
+      const r = await refusal(() => delegationDecision(d.db, b as never, NOW));
+      expect(r.status).toBe(400);
+      expect(r.code).toBe('INVALID_INPUT');
+      expect(r.msg).not.toContain(CANARY);
+      expect(d.findMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it('source or hostile-row failures become the fixed 503 RELATIONSHIP_OWNER_READ_UNAVAILABLE with no cause or value', async () => {
+    const { delegationDecision } = await loadDecision();
+    const failing = { findMany: jest.fn(async () => { throw new Error(`db down ${CANARY}`); }) } as never;
+    const r1 = await refusal(() => delegationDecision(failing, pair(), NOW));
+    expect(r1.status).toBe(503);
+    expect(r1.code).toBe('RELATIONSHIP_OWNER_READ_UNAVAILABLE');
+    expect(r1.msg).not.toContain(CANARY);
+    const hostileRow = { get type() { throw new Error(CANARY); } } as unknown as Row;
+    const r2 = await refusal(() => delegationDecision({ findMany: jest.fn(async () => [hostileRow]) } as never, pair(), NOW));
+    expect(r2.status).toBe(503);
+    expect(r2.code).toBe('RELATIONSHIP_OWNER_READ_UNAVAILABLE');
+    expect(r2.msg).not.toContain(CANARY);
+    // a revoked Proxy thrown by the source is not a raw error either
+    const rev = Proxy.revocable({}, {}); rev.revoke();
+    const r3 = await refusal(() => delegationDecision({ findMany: jest.fn(async () => [rev.proxy]) } as never, pair(), NOW));
+    expect(r3.status).toBe(503);
+  });
+});
+
+describe('Q-718 F4 relationshipReviewerProjection: scoped reviewer/legal fields, permissions checked at the owner', () => {
+  const fullRow = (over: Row = {}): Row => ({
+    id: REL_ID, type: 'DELEGATED_ACCESS', sourceKind: 'ACCOUNT', sourceId: SUB, targetKind: 'ACCOUNT', targetId: PRINCIPAL,
+    branchId: null, allBranches: false, permissions: ['VIEW_ORG', 'SCHEDULE'], restrictions: { familyScope: ['CLINICAL'], purposes: ['CARE'] },
+    status: 'ACTIVE', validFrom: new Date('2026-12-01T00:00:00.000Z'), validTo: new Date(VALID), evidenceRef: 'evref-1',
+    agreementRef: 'agref-1', reason: 'reviewed reason', requestedBy: 'sub-requester', requestedSide: 'SOURCE', decidedBy: 'sub-decider',
+    decidedAt: new Date('2026-12-02T00:00:00.000Z'), suspendedBy: null, version: 3,
+    market: CANARY, createdAt: new Date('2026-12-01T00:00:00.000Z'), updatedAt: new Date('2026-12-02T00:00:00.000Z'), unknownSecret: CANARY,
+    ...over,
+  });
+  const PROJECTION_KEYS = ['agreementRef', 'allBranches', 'branchId', 'decidedAt', 'decidedBy', 'evidenceRef', 'id', 'permissions', 'reason', 'requestedBy', 'requestedSide', 'restrictions', 'sourceId', 'sourceKind', 'status', 'suspendedBy', 'targetId', 'targetKind', 'type', 'validFrom', 'validTo', 'version'];
+  const REVIEWER_LOOKUP = { passportSub: SUB, status: 'ACTIVE', offboardedAt: null };
+
+  function makeReviewerDb(opts: { staff?: Row | null; delegation?: Row | null; relationship?: Row | null; staffThrows?: boolean; relThrows?: boolean } = {}) {
+    const staff = opts.staff === undefined ? { roles: ['identity_org_steward'] } : opts.staff;
+    const delegation = opts.delegation ?? null;
+    const relationship = opts.relationship === undefined ? fullRow() : opts.relationship;
+    const order: string[] = [];
+    const identityRelationship = {
+      findUnique: jest.fn(async (args: { where: Row; select: Row }) => {
+        order.push('relationship');
+        if (opts.relThrows) throw new Error(`rel down ${CANARY}`);
+        if (!relationship || relationship.id !== args.where.id) return null;
+        return Object.fromEntries(Object.keys(args.select).filter((k) => args.select[k]).map((k) => [k, relationship[k]]));
+      }),
+    };
+    const internalStaffMember = {
+      findFirst: jest.fn(async (args: { where: Row; select: Row }) => {
+        order.push('staff');
+        if (opts.staffThrows) throw new Error(`staff down ${CANARY}`);
+        return staff;
+      }),
+    };
+    const controlCenterRoleDelegation = {
+      findFirst: jest.fn(async (args: { where: Row; select: Row }) => { order.push('delegation'); return delegation; }),
+    };
+    return { db: { identityRelationship, internalStaffMember, controlCenterRoleDelegation } as never, order, identityRelationship, internalStaffMember, controlCenterRoleDelegation };
+  }
+  const call = async (db: unknown, input: unknown = { sub: SUB, relationshipId: REL_ID }) => {
+    const { relationshipReviewerProjection } = await loadDecision();
+    return relationshipReviewerProjection(db as never, input, NOW) as Promise<Record<string, any>>;
+  };
+
+  it('active identity steward staff gets the scoped 22-field projection with ISO dates; never market/createdAt/updatedAt/unknown columns', async () => {
+    const h = makeReviewerDb();
+    const a = await call(h.db);
+    expect(a.found).toBe(true);
+    expect(a.reasonCodes).toEqual(['REVIEWER_PROJECTION']);
+    expect(Object.keys(a).sort()).toEqual(['found', 'projection', 'reasonCodes']);
+    const p = a.projection;
+    expect(Object.keys(p).sort()).toEqual([...PROJECTION_KEYS].sort());
+    expect(p).toEqual({
+      id: REL_ID, type: 'DELEGATED_ACCESS', sourceKind: 'ACCOUNT', sourceId: SUB, targetKind: 'ACCOUNT', targetId: PRINCIPAL,
+      branchId: null, allBranches: false, permissions: ['VIEW_ORG', 'SCHEDULE'], restrictions: { familyScope: ['CLINICAL'], purposes: ['CARE'] },
+      status: 'ACTIVE', validFrom: '2026-12-01T00:00:00.000Z', validTo: VALID, evidenceRef: 'evref-1', agreementRef: 'agref-1', reason: 'reviewed reason',
+      requestedBy: 'sub-requester', requestedSide: 'SOURCE', decidedBy: 'sub-decider', decidedAt: '2026-12-02T00:00:00.000Z', suspendedBy: null, version: 3,
+    });
+    const s = JSON.stringify(a);
+    for (const forbidden of ['market', 'createdAt', 'updatedAt', 'unknownSecret', CANARY]) expect(s).not.toContain(forbidden);
+    expect(h.identityRelationship.findUnique).toHaveBeenCalledTimes(1);
+    expect(Object.keys(h.identityRelationship.findUnique.mock.calls[0][0].select).sort()).toEqual([...PROJECTION_KEYS].sort());
+    expect(h.order[0]).toBe('staff');
+    expect(h.order.indexOf('relationship')).toBeGreaterThan(h.order.indexOf('staff'));
+    expect(h.internalStaffMember.findFirst.mock.calls[0][0].where).toEqual(REVIEWER_LOOKUP);
+    expect(h.controlCenterRoleDelegation.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('a non-reviewer staff member or an offboarded/inactive one answers NOT_AVAILABLE and never reads the relationship (no existence oracle)', async () => {
+    for (const staff of [{ roles: ['support'] }, { roles: [] }, { roles: null }, { roles: ['kiorly_legal'] }]) {
+      const h = makeReviewerDb({ staff });
+      expect(await call(h.db)).toEqual({ found: false, reasonCodes: ['RELATIONSHIP_NOT_AVAILABLE'] });
+      expect(h.identityRelationship.findUnique).not.toHaveBeenCalled();
+      expect(h.controlCenterRoleDelegation.findFirst).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('a live active identity role delegation authorises the reviewer; role-delegation lookup requires ACTIVE, unrevoked and inside its window', async () => {
+    const h = makeReviewerDb({ staff: null, delegation: { id: 'kx_ccrd_1' } });
+    const a = await call(h.db);
+    expect(a.found).toBe(true);
+    const where = h.controlCenterRoleDelegation.findFirst.mock.calls[0][0].where;
+    expect(where).toEqual({
+      delegateSub: SUB, role: { in: ['identity_provider_steward', 'identity_org_steward', 'identity_workforce_steward'] },
+      status: 'ACTIVE', revokedAt: null, effectiveFrom: { lte: NOW }, effectiveUntil: { gt: NOW },
+    });
+    expect(h.controlCenterRoleDelegation.findFirst.mock.calls[0][0].select).toEqual({ id: true });
+    // expired/revoked delegation = no row returned by the owner query -> unavailable, no relationship read
+    const h2 = makeReviewerDb({ staff: null, delegation: null });
+    expect(await call(h2.db)).toEqual({ found: false, reasonCodes: ['RELATIONSHIP_NOT_AVAILABLE'] });
+    expect(h2.identityRelationship.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('reviewer with an unknown relationship answers the same not-available shape; missing relationship never leaks a difference', async () => {
+    const h = makeReviewerDb({ relationship: null });
+    expect(await call(h.db, { sub: SUB, relationshipId: 'rel-missing' })).toEqual({ found: false, reasonCodes: ['RELATIONSHIP_NOT_AVAILABLE'] });
+  });
+
+  it('null restrictions/validTo and absent legal fields project as nulls without inventing values', async () => {
+    const row = fullRow({ restrictions: null, validTo: null, agreementRef: null, reason: null, requestedBy: null, requestedSide: null, decidedBy: null, decidedAt: null, suspendedBy: null, version: 1 });
+    const h = makeReviewerDb({ relationship: row });
+    const p = (await call(h.db)).projection;
+    expect(p.restrictions).toBeNull();
+    expect(p.validTo).toBeNull();
+    expect(p.agreementRef).toBeNull();
+    expect(p.decidedAt).toBeNull();
+    expect(p.version).toBe(1);
+  });
+
+  it('malformed or hostile rows fail closed: wrong id, unusable required fields and throwing getters never answer a projection', async () => {
+    for (const row of [{ id: 'other' }, { id: REL_ID }, { id: REL_ID, type: 'OWNS' }, null]) {
+      const h = makeReviewerDb({ relationship: row as Row });
+      const a = await call(h.db);
+      expect(a).toEqual({ found: false, reasonCodes: ['RELATIONSHIP_NOT_AVAILABLE'] });
+    }
+    const hostile = { get id() { return REL_ID; }, get type() { throw new Error(CANARY); } } as unknown as Row;
+    const h = makeReviewerDb({ relationship: hostile });
+    const r = await refusal(() => call(h.db));
+    expect(r.status).toBe(503);
+    expect(r.code).toBe('RELATIONSHIP_OWNER_READ_UNAVAILABLE');
+    expect(r.msg).not.toContain(CANARY);
+  });
+
+  it('staff lookup failure is a typed 503 and never falls through to the relationship read or an allow answer', async () => {
+    const h = makeReviewerDb({ staffThrows: true });
+    const r = await refusal(() => call(h.db));
+    expect(r.status).toBe(503);
+    expect(r.code).toBe('RELATIONSHIP_OWNER_READ_UNAVAILABLE');
+    expect(r.msg).not.toContain(CANARY);
+    expect(h.identityRelationship.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('closed input: invalid shapes, extra/missing keys and hostile getters refuse 400 INVALID_INPUT before any lookup', async () => {
+    const bad: unknown[] = [null, [], 'x', {}, { sub: SUB }, { relationshipId: REL_ID }, { sub: SUB, relationshipId: REL_ID, extra: 1 }, { sub: '', relationshipId: REL_ID }, { sub: 1, relationshipId: REL_ID }, { sub: SUB, relationshipId: 'bad id' }, { sub: SUB, relationshipId: CANARY + ' '.repeat(140) }];
+    bad.push(new Proxy({}, { get() { throw new Error(CANARY); }, ownKeys() { throw new Error(CANARY); } }));
+    for (const b of bad) {
+      const h = makeReviewerDb();
+      const r = await refusal(() => call(h.db, b));
+      expect(r.status).toBe(400);
+      expect(r.code).toBe('INVALID_INPUT');
+      expect(r.msg).not.toContain(CANARY);
+      expect(h.internalStaffMember.findFirst).not.toHaveBeenCalled();
+      expect(h.identityRelationship.findUnique).not.toHaveBeenCalled();
+    }
+  });
+
+  it('reviewer role sets are pinned to the owner identity roles and exclude break-glass roles from delegation', async () => {
+    const { RELATIONSHIP_REVIEWER_ROLES, RELATIONSHIP_REVIEWER_DELEGABLE_ROLES } = await loadDecision();
+    expect([...RELATIONSHIP_REVIEWER_ROLES].sort()).toEqual([...IDENTITY_ROLES].sort());
+    expect([...RELATIONSHIP_REVIEWER_DELEGABLE_ROLES].sort()).toEqual([...IDENTITY_ROLES].filter((r) => r !== 'super_admin').sort());
+  });
+
+  it('wiring serves both ops through the registry with a PrismaService-shaped binding', async () => {
+    const { RelationshipOwnerPortWiring } = await loadWiring();
+    const h = makeReviewerDb({ relationship: relationRow({ restrictions: { familyScope: ['CLINICAL'], purposes: ['CARE'] } }), staff: { roles: ['super_admin'] } });
+    const prisma = { ...(h.db as Row), auditLog: { findFirst: jest.fn(), create: jest.fn() } };
+    const registry = new PortRegistry();
+    new RelationshipOwnerPortWiring(registry, prisma as never).onModuleInit();
+    const dec = await (registry.get('patient-identity' as never, 'delegationDecision') as any)(pair(), { port: 'patient-identity', op: 'delegationDecision', remote: false });
+    expect(dec).toMatchObject({ allowed: true, scope: 'CLINICAL', purpose: 'CARE' });
+    const proj = await (registry.get('patient-identity' as never, 'relationshipReviewerProjection') as any)({ sub: SUB, relationshipId: REL_ID }, { port: 'patient-identity', op: 'relationshipReviewerProjection', remote: false });
+    expect(proj.found).toBe(true);
+    expect(proj.projection.id).toBe(REL_ID);
+  });
+});
