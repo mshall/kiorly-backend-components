@@ -335,7 +335,9 @@
     "control-plane/ai-flags.unit.spec.ts",
     "entry/ai.ts",
     "patient/consent/consent-tristate.ts",
-    "service-ports/patient-consent-tristate-op.unit.spec.ts"
+    "service-ports/patient-consent-tristate-op.unit.spec.ts",
+    "patient/consent/consent-change-feed.ts",
+    "service-ports/patient-consent-change-feed-op.unit.spec.ts"
   ],
   "skip": [
     "prisma/data-split/model-databases.generated.ts",
