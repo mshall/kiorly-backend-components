@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const START = '<!-- reservations:start -->';
 const END = '<!-- reservations:end -->';
 const SEMVER = /^\d+\.\d+\.\d+$/;
+const PACKAGE = /^(@[a-z0-9-]+\/)?[a-z0-9][a-z0-9._-]*$/;
 const BUMPS = new Set(['patch', 'minor', 'major']);
 
 export function parseReservations(text) {
@@ -19,10 +20,15 @@ export function parseReservations(text) {
   // A typo in a marker must not turn into an empty (passing) table.
   if (s < 0 || e < s) throw new Error('reservation markers missing or out of order');
   const rows = [];
-  for (const line of text.slice(s + START.length, e).split('\n')) {
+  for (const raw of text.slice(s + START.length, e).split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
     const cells = line.split('|').map((c) => c.trim());
-    if (cells.length < 6 || cells[0] !== '' || /^-+$/.test(cells[1]) || cells[1] === 'package') continue;
+    // Anything other than a full four-cell row is an error: a skipped row would hide a duplicate.
+    if (cells.length !== 6 || cells[0] !== '' || cells[5] !== '') throw new Error(`unreadable reservation row: "${line}"`);
+    if (/^:?-+:?$/.test(cells[1]) || cells[1] === 'package') continue;
     const [, pkg, version, holder, status] = cells;
+    if (!PACKAGE.test(pkg) || !holder || !status) throw new Error(`unreadable reservation row: "${line}"`);
     if (!SEMVER.test(version)) throw new Error(`reservation for ${pkg}: "${version}" is not semver (x.y.z)`);
     rows.push({ pkg, version, holder, status });
   }
@@ -78,6 +84,9 @@ function openPrSources() {
 }
 
 function main(argv) {
+  const sourcesAt = argv.indexOf('--sources');
+  const unknown = argv.filter((a, n) => a !== '--open-prs' && a !== '--sources' && (a.startsWith('-') || sourcesAt < 0 || n < sourcesAt));
+  if (unknown.length) throw new Error(`unknown argument: ${unknown.join(' ')}`);
   const sources = [];
   const i = argv.indexOf('--sources');
   if (i >= 0) {

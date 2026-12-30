@@ -106,3 +106,24 @@ test('--sources with no file fails', () => {
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /at least one file/);
 });
+
+// B4: a row the parser cannot read must fail the check, never be skipped.
+test('unreadable reservation rows throw instead of being skipped', () => {
+  for (const row of [
+    '| @kiorly/platform | 0.111.0 | PR 2 | RESERVED',
+    '@kiorly/platform | 0.111.0 | PR 2 | RESERVED |',
+    '| `@kiorly/platform` | 0.111.0 | PR 2 | RESERVED |',
+    '| @Kiorly/Platform | 0.111.0 | PR 2 | RESERVED |',
+    '| @kiorly/platform | 0.111.0 |  | RESERVED |',
+    '| @kiorly/platform | 0.111.0 | PR 2 | RESERVED | extra |',
+    '- @kiorly/platform 0.111.0',
+  ]) {
+    assert.throws(() => parseReservations(table([row])), /reservation/, row);
+  }
+});
+
+test('an unknown flag fails instead of silently checking less', () => {
+  const r = run(['--open-pr']);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /unknown argument/);
+});
