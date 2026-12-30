@@ -2,11 +2,13 @@ import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { ApiError } from '../common/errors';
 import { growthKey } from '../common/privacy-hash';
 import { PrismaService } from '../prisma/prisma.service';
-import { PatientService } from '../patient/patient.service';
-import { runOwnerBookingIdentity, requestOwnerDsarExport, statusOwnerDsarExport, type OwnerDsarDeps } from '../patient/owner-privacy-ops';
-import { runOwnerPassportRedeem, type CleanRedeemInput } from '../passport/passport-owner-redeem';
-import { PassportPartnerAuthService, type PassportPartnerReq } from '../passport/passport-partner-auth.service';
-import { PassportRedeemService, type RedeemInput } from '../passport/passport-redeem.service';
+import {
+  PatientService, runOwnerBookingIdentity, requestOwnerDsarExport, statusOwnerDsarExport, type OwnerDsarDeps,
+} from '../patient/patient-public';
+import {
+  PassportPartnerAuthService, PassportRedeemService, runOwnerPassportRedeem,
+  type PassportPartnerAuth, type PassportPartnerReq, type CleanRedeemInput, type RedeemInput,
+} from '../passport/passport-public';
 import { PortRegistry } from './port-registry';
 
 /**
@@ -55,7 +57,7 @@ export class OwnerPrivacyPortWiring implements OnModuleInit {
     this.registry.register('patient-identity', 'passportRedeemComplete', async (input: unknown) => {
       if (!this.partnerAuth || !this.passportRedeem) this.unavailable();
       const pa = this.partnerAuth!; const pr = this.passportRedeem!;
-      return runOwnerPassportRedeem<import('../passport/passport-partner-auth.service').PassportPartnerAuth>(
+      return runOwnerPassportRedeem<PassportPartnerAuth>(
         {
           authenticate: (req) => pa.authenticate(req as PassportPartnerReq),
           executeRedeem: (a, clean: CleanRedeemInput) => pr.redeem(a, clean as RedeemInput),

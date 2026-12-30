@@ -12,7 +12,33 @@
  */
 import { badRequest, ApiError } from '../common/errors';
 import { PASSPORT_FIELDS, PASSPORT_PRODUCTS } from './passport-core';
-import { readClosedFields, toSafeApiError } from '../patient/owner-privacy-ops';
+const SAFE_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+const isPlainObj = (v: unknown): v is Record<string, unknown> => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+function readClosedFields(x: unknown, required: readonly string[], optional: readonly string[] = []): Record<string, unknown> | null {
+  try {
+    if (!isPlainObj(x)) return null;
+    const ks = Object.keys(x);
+    if (ks.length < required.length || ks.length > required.length + optional.length) return null;
+    if (!required.every((k) => ks.includes(k)) || !ks.every((k) => required.includes(k) || optional.includes(k))) return null;
+    const out: Record<string, unknown> = {};
+    for (const k of [...required, ...optional]) if (ks.includes(k)) out[k] = x[k];
+    return out;
+  } catch { return null; }
+}
+function toSafeApiError(e: unknown, fallbackStatus: number, fallbackCode: string, fixedMessage: string): ApiError {
+  try {
+    if (e instanceof ApiError) {
+      const st = e.getStatus();
+      const code = typeof e.code === 'string' && SAFE_CODE_RE.test(e.code) ? e.code : fallbackCode;
+      if (Number.isInteger(st) && st >= 400 && st < 600) return new ApiError(st, code, fixedMessage);
+    }
+  } catch { /* fixed fallback */ }
+  return new ApiError(fallbackStatus, fallbackCode, fixedMessage);
+}
 
 const SAFE_RELEASED_FIELDS = ['name', 'dob', 'sex', 'phone'] as const;
 const KNOWN_STATUSES = new Set(['GRANTED', 'PENDING_PATIENT_APPROVAL', 'DENIED', 'EXPIRED', 'REVOKED', 'ALREADY_DELIVERED']);

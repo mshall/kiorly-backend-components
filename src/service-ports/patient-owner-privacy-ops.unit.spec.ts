@@ -114,15 +114,15 @@ function makeDsarDeps(over: Row = {}) {
   };
   const deps = {
     findSession: async (sid: string) => { state.calls.push({ kind: 'session', sid }); return state.sessions.get(sid) ?? null; },
-    upsertExport: async (args: Row): Promise<{ id: string; result?: unknown }> => {
+    upsertExport: async (args: Row): Promise<{ id: string; requestedAt?: Date | string; result?: unknown }> => {
       state.calls.push({ kind: 'upsert', args });
       const prev = state.rows.get(args.id);
-      if (prev) return prev;
+      if (prev) return prev as { id: string; requestedAt?: Date | string; result?: unknown };
       const row = { id: args.id, sub: args.sub, kind: 'EXPORT', status: 'COMPLETED', result: args.result, requestedAt: args.now, completedAt: args.now };
       state.rows.set(args.id, row);
       return row;
     },
-    findExport: async (id: string) => { state.calls.push({ kind: 'find', id }); return state.rows.get(id) ?? null; },
+    findExport: async (id: string): Promise<import('../patient/patient-public').DataRequestRowLike | null> => { state.calls.push({ kind: 'find', id }); return (state.rows.get(id) as import('../patient/patient-public').DataRequestRowLike | undefined) ?? null; },
     audit: async (ev: Row) => { state.calls.push({ kind: 'audit', ev }); if (state.failAudit) throw new Error('audit db down CANARY_AUDIT_FAIL'); state.audits.push(ev); },
     buildExport: async (sub: string) => { state.calls.push({ kind: 'build', sub }); if (over.buildThrows) throw new Error(`build failed with ${NID}`); return rawExport; },
   };
