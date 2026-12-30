@@ -44,6 +44,7 @@ class ConsentBody {
   @IsOptional() @IsString() @MaxLength(64) evidence?: string;
 }
 class DeleteBody { @IsBoolean() confirm!: boolean; @IsOptional() @IsBoolean() includeExport?: boolean }
+class ExportDeliverBody { @IsString() @MaxLength(80) requestId!: string; @IsString() @MaxLength(120) deliveryRef!: string; }
 
 @ApiTags('patient')
 @Controller('me')
@@ -97,6 +98,8 @@ export class PatientController {
 
   @Post('export') @HttpCode(200) @ApiOperation({ summary: 'KXM-AC-06 data export' })
   export(@CurrentUser() u: AuthUser) { return this.svc.requestExport(u.sub); }
+  @ApiOperation({ summary: 'Q-749 owner-internal DSAR export delivery by session + time-limited ticket (audited; PENDING_PROFESSIONAL_VALIDATION)' })
+  @Post('export/deliver') @HttpCode(200) deliverExport(@CurrentUser() u: AuthUser, @Body() b: ExportDeliverBody) { return this.svc.deliverOwnerDsarExportForSession(u.sub, u.sid, b); }
   @ApiOkResponse({ type: DeletionResultDto })
   @Post('deletion') @HttpCode(200) @ApiOperation({ summary: 'KXM-AC-06 in-app account deletion with optional export' })
   async deletion(@CurrentUser() u: AuthUser, @Body() b: DeleteBody) {
