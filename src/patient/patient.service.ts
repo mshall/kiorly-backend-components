@@ -389,7 +389,7 @@ export class PatientService implements OnModuleInit {
   }
   /** Optional additive hook injection (distributed `RateLimiter` such as PgRateLimiter, audit sink, test clock). Constructor is unchanged. Default is per-instance in-memory fixed-window limiter + no-op audit. */
   configureIdentityPhoneOps(opts: IdentityPhoneOwnerOpsOptions): void { this.identityPhoneOpsOpts = opts; this.identityPhoneOpsBundle = undefined; }
-  displayNameProjection(input: unknown): Promise<DisplayNameProjectionAnswer> { return this.phoneOwnerOps().displayNameProjection(input); }
+  displayNameProjection(input: unknown, caller?: string): Promise<DisplayNameProjectionAnswer> { return this.phoneOwnerOps().displayNameProjection(input, caller); }
   resolveSubByPhone(input: unknown, caller?: string): Promise<ResolveSubByPhoneAnswer> { return this.phoneOwnerOps().resolveSubByPhone(input, caller); }
   confirmAddressPhone(input: unknown, caller?: string): Promise<ConfirmAddressPhoneAnswer> { return this.phoneOwnerOps().confirmAddressPhone(input, caller); }
   // AH-C2 P12-12a (W981): narrow guardian read ops G1 to G4 of the patient-identity port (rule in guardian-read-ops.ts; owner clock; booleans, counts and opaque ids only).

@@ -51,18 +51,18 @@ function projectRow(r: ProfileFixture, select?: Record<string, boolean>) {
 
 function makeDb(profiles: ProfileFixture[]) {
   const findUniqueCalls: Row[] = [];
-  const findFirstCalls: Row[] = [];
+  const findManyCalls: Row[] = [];
   const findUnique = jest.fn(async (args: { where: { sub?: string }; select?: Record<string, boolean> }) => {
     findUniqueCalls.push(args);
     const r = profiles.find((p) => p.sub === args.where.sub);
     return r ? projectRow(r, args.select) : null;
   });
-  const findFirst = jest.fn(async (args: { where: { phone?: string; deletedAt?: null }; select?: Record<string, boolean> }) => {
-    findFirstCalls.push(args);
-    const r = profiles.find((p) => p.phone === args.where.phone && (args.where.deletedAt !== null || p.deletedAt === null));
-    return r ? projectRow(r, args.select) : null;
+  const findMany = jest.fn(async (args: { where: { phone?: string; deletedAt?: null }; take?: number; select?: Record<string, boolean> }) => {
+    findManyCalls.push(args);
+    const list = profiles.filter((p) => p.phone === args.where.phone && (args.where.deletedAt !== null || p.deletedAt === null));
+    return list.slice(0, args.take ?? 2).map((r) => projectRow(r, args.select));
   });
-  return { prisma: { patientProfile: { findUnique, findFirst } }, findUnique, findFirst, findUniqueCalls, findFirstCalls };
+  return { prisma: { patientProfile: { findUnique, findMany } }, findUnique, findMany, findUniqueCalls, findManyCalls };
 }
 
 function makeHarness(profiles: ProfileFixture[] = [profile(SUB_A, P1, 'SynthAlpha Beta Gamma')]) {
@@ -194,9 +194,10 @@ describe('Q-717 resolveSubByPhone non-disclosure and strict input', () => {
     expect(ok).toEqual({ sub: SUB_A });
     expect(Object.keys(ok)).toEqual(['sub']);
     expect(JSON.stringify(ok)).not.toContain(P1);
-    expect(db.findFirstCalls).toHaveLength(1);
-    expect(db.findFirstCalls[0].where).toEqual({ phone: P1, deletedAt: null });
-    expect(Object.keys(db.findFirstCalls[0].select).sort()).toEqual(['phone', 'sub']);
+    expect(db.findManyCalls).toHaveLength(1);
+    expect(db.findManyCalls[0].where).toEqual({ phone: P1, deletedAt: null });
+    expect(db.findManyCalls[0].take).toBe(2);
+    expect(Object.keys(db.findManyCalls[0].select).sort()).toEqual(['phone', 'sub']);
 
     // Soft-deleted phone row is not resolved (callers R1/R3/R33 all use deletedAt: null)
     expect(await factory.resolveSubByPhone({ phone: P3, purpose: lookupPurpose })).toEqual({ sub: null });
@@ -233,7 +234,7 @@ describe('Q-717 resolveSubByPhone non-disclosure and strict input', () => {
       expect(JSON.stringify(ans)).not.toContain(P1);
     }
     // Invalid E.164 shapes and wrong key sets never query DB for the attacker phone string (uses dummy lookup or refuses)
-    for (const arg of db.findFirstCalls) expect(arg.where.phone).not.toContain(CANARY);
+    for (const arg of db.findManyCalls) expect(arg.where.phone).not.toContain(CANARY);
   });
 
   it('reads phone and purpose ONCE (flip-flopping getters cannot change validated inputs)', async () => {
@@ -338,15 +339,16 @@ describe('Q-717 rate limits: exact boundary, reset, bucket scope and fail-closed
     const m = await loadOpsModule();
     const db = makeDb(baseProfiles());
     const hits: string[] = [];
+    let primaryHits = 0;
     const limiter: RateLimiter = {
-      hit: async (key: string, limit: number, windowMs: number) => { hits.push(key); expect(limit).toBe(5); expect(windowMs).toBe(1000); return { ok: hits.length <= 1, retryAfterSec: 0 }; },
+      hit: async (key: string, limit: number, windowMs: number) => { hits.push(key); expect(limit === 5 || limit === m.PHONE_LOOKUP_SERVICE_CEILING.limit).toBe(true); expect(windowMs).toBe(1000); if (limit === 5) primaryHits += 1; return { ok: primaryHits <= 1, retryAfterSec: 0 }; },
       blocked: () => ({ ok: true, retryAfterSec: 0 }),
-      reset: () => { hits.length = 0; },
+      reset: () => { hits.length = 0; primaryHits = 0; },
     };
     const factory = m.createIdentityPhoneOwnerOps({ patientProfile: db.prisma.patientProfile } as never, { limiter, rate: { phoneLookupLimit: 5, phoneLookupWindowMs: 1000 } });
     expect(await factory.resolveSubByPhone({ phone: P1, purpose: lookupPurpose })).toEqual({ sub: SUB_A });
     expect(await factory.resolveSubByPhone({ phone: P1, purpose: lookupPurpose })).toEqual({ sub: null });
-    expect(hits[0]).not.toContain(P1); // rate limiter key never carries raw phone
+    for (const h of hits) expect(h).not.toContain(P1); // rate limiter key never carries raw phone
 
     const brokenLimiter: RateLimiter = {
       hit: async () => { throw new Error(`${CANARY} pg down`); },
@@ -365,7 +367,7 @@ describe('Q-717 rate limits: exact boundary, reset, bucket scope and fail-closed
     const m = await loadOpsModule();
     const failingDelegate = {
       findUnique: async () => { throw new Error(`${CANARY} db error`); },
-      findFirst: async () => { throw new Error(`${CANARY} db error`); },
+      findMany: async () => { throw new Error(`${CANARY} db error`); },
     };
     const factory = m.createIdentityPhoneOwnerOps({ patientProfile: failingDelegate } as never);
     expect(await factory.resolveSubByPhone({ phone: P1, purpose: lookupPurpose })).toEqual({ sub: null });
@@ -463,10 +465,10 @@ describe('Q-717 enumeration/oracle response equivalence and deterministic work-s
     const stepRuns = [a.steps, b.steps, c.steps, d.steps];
     for (const s of stepRuns) expect(s).toEqual(a.steps);
     expect(a.steps.length).toBeGreaterThanOrEqual(4);
-    expect(a.db.findFirst.mock.calls.length).toBe(1);
-    expect(b.db.findFirst.mock.calls.length).toBe(1);
-    expect(c.db.findFirst.mock.calls.length).toBe(1);
-    expect(d.db.findFirst.mock.calls.length).toBe(1);
+    expect(a.db.findMany.mock.calls.length).toBe(1);
+    expect(b.db.findMany.mock.calls.length).toBe(1);
+    expect(c.db.findMany.mock.calls.length).toBe(1);
+    expect(d.db.findMany.mock.calls.length).toBe(1);
 
     // confirmAddressPhone match vs mismatch also execute identical step sequence and 1 lookup each
     const ca: string[] = [], cb: string[] = [];
@@ -477,6 +479,145 @@ describe('Q-717 enumeration/oracle response equivalence and deterministic work-s
     expect(okC).toEqual({ confirmed: true });
     expect(noC).toEqual({ confirmed: false });
     expect(ca).toEqual(cb);
+  });
+});
+
+describe('Q-717 code-pass review fixes (F1 two-tier rate scope, F2 ambiguity, F3 exact phone compare, display rate/audit)', () => {
+  const lookupPurpose = 'whatsapp-booking';
+
+  it('F2: phone shared by two live profiles fails closed to uniform { sub: null } (never an arbitrary subject); soft-deleted duplicate ignored', async () => {
+    const m = await loadOpsModule();
+    const twoLive = [profile(SUB_A, P1, 'First Person'), profile('sub-shared-second', P1, 'Second Person')];
+    const db = makeDb(twoLive);
+    const f = m.createIdentityPhoneOwnerOps({ patientProfile: db.prisma.patientProfile } as never);
+    const amb = await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose });
+    expect(amb).toEqual({ sub: null });
+    expect(JSON.stringify(amb)).not.toContain(SUB_A);
+    expect(JSON.stringify(amb)).not.toContain('sub-shared-second');
+    expect(db.findManyCalls).toHaveLength(1);
+    expect(db.findManyCalls[0].take).toBe(2);
+
+    // One live row and one soft-deleted row with same phone: delegate returns only non-deleted row -> resolves live subject
+    const livePlusDeleted = [profile(SUB_A, P2, 'Live Person'), profile('sub-del-shared', P2, 'Deleted Copy', { deletedAt: new Date('2026-11-01T00:00:00.000Z') })];
+    const f2 = m.createIdentityPhoneOwnerOps({ patientProfile: makeDb(livePlusDeleted).prisma.patientProfile } as never);
+    expect(await f2.resolveSubByPhone({ phone: P2, purpose: lookupPurpose })).toEqual({ sub: SUB_A });
+  });
+
+  it('F1: optional requesterKey scopes per-requester limits with hashed key material; users do not starve each other', async () => {
+    const m = await loadOpsModule();
+    const keys: string[] = [];
+    const audits: Row[] = [];
+    const inner = m.createIdentityPhoneOwnerOps;
+    void inner;
+    const customLimiter: RateLimiter = {
+      hit: async (key: string, limit: number) => {
+        keys.push(key);
+        // delegate to deterministic counter map by key for test of module's key structure via in-memory fallback? use module default limiter instead for behavior
+        return { ok: true, retryAfterSec: 0 };
+      },
+      blocked: () => ({ ok: true, retryAfterSec: 0 }),
+      reset: () => { keys.length = 0; },
+    };
+    void customLimiter;
+    // Use a wrapped default factory limiter via opts.limiter that counts per key and records keys
+    const counts = new Map<string, number>();
+    const recLimiter: RateLimiter = {
+      hit: async (key: string, limit: number, windowMs: number) => {
+        void windowMs;
+        keys.push(key);
+        const n = (counts.get(key) ?? 0) + 1; counts.set(key, n);
+        return { ok: n <= limit, retryAfterSec: 0 };
+      },
+      blocked: () => ({ ok: true, retryAfterSec: 0 }),
+      reset: () => { counts.clear(); },
+    };
+    const f = m.createIdentityPhoneOwnerOps({ patientProfile: makeDb(baseProfiles()).prisma.patientProfile } as never, { limiter: recLimiter, audit: (e: Row) => { audits.push(e); }, rate: { phoneLookupLimit: 2, phoneLookupWindowMs: 60_000 } });
+    expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: 'user-alpha-key' })).toEqual({ sub: SUB_A });
+    expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: 'user-alpha-key' })).toEqual({ sub: SUB_A });
+    expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: 'user-alpha-key' })).toEqual({ sub: null }); // alpha exhausted
+    expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: 'user-beta-key' })).toEqual({ sub: SUB_A }); // beta unaffected
+    const blob = JSON.stringify(keys) + JSON.stringify(audits);
+    expect(blob).not.toContain('user-alpha-key');
+    expect(blob).not.toContain('user-beta-key');
+  });
+
+  it('F1: documented shared-bucket consequence when requesterKey omitted (explicit test) and escape via distinct requesterKey', async () => {
+    const m = await loadOpsModule();
+    const f = m.createIdentityPhoneOwnerOps({ patientProfile: makeDb(baseProfiles()).prisma.patientProfile } as never, { rate: { phoneLookupLimit: 2, phoneLookupWindowMs: 60_000 } });
+    expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose })).toEqual({ sub: SUB_A });
+    expect(await f.resolveSubByPhone({ phone: P2, purpose: lookupPurpose })).toEqual({ sub: SUB_B }); // different phone same shared bucket -> consumes shared budget
+    expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose })).toEqual({ sub: null }); // known phone refused once shared budget used
+    expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: 'distinct-req-1' })).toEqual({ sub: SUB_A }); // distinct requester bucket unaffected
+  });
+
+  it('F1: service ceiling still blocks mass requesterKey rotation attacks', async () => {
+    const m = await loadOpsModule();
+    const f = m.createIdentityPhoneOwnerOps({ patientProfile: makeDb(baseProfiles()).prisma.patientProfile } as never, { rate: { phoneLookupLimit: 2, phoneLookupCeilingLimit: 3, phoneLookupWindowMs: 60_000 } });
+    for (const rk of ['rotate-1', 'rotate-2', 'rotate-3']) expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: rk })).toEqual({ sub: SUB_A });
+    expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: 'rotate-4-fresh' })).toEqual({ sub: null });
+  });
+
+  it('F1: invalid requesterKey shapes fail closed uniformly with fixed rate-admitted step sequence and no display DB read', async () => {
+    const m = await loadOpsModule();
+    const stepsA: string[] = [], stepsB: string[] = [];
+    const fA = m.createIdentityPhoneOwnerOps({ patientProfile: makeDb(baseProfiles()).prisma.patientProfile } as never, { onStep: (s: string) => stepsA.push(s) });
+    const dbB = makeDb(baseProfiles());
+    const fB = m.createIdentityPhoneOwnerOps({ patientProfile: dbB.prisma.patientProfile } as never, { onStep: (s: string) => stepsB.push(s) });
+    expect(await fA.resolveSubByPhone({ phone: P1, purpose: lookupPurpose })).toEqual({ sub: SUB_A });
+    for (const rk of ['bad key with spaces', 'x'.repeat(129), 123]) {
+      expect(await fB.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: rk })).toEqual({ sub: null });
+    }
+    expect(stepsB).toEqual([...stepsA, ...stepsA, ...stepsA]); // all 3 rate-admitted calls run identical lookup/compare/audit steps
+    const before = dbB.findUniqueCalls.length;
+    expect(await fB.displayNameProjection({ sub: SUB_A, purpose: 'clinic-booking', requesterKey: 'bad key' })).toEqual({ name: null });
+    expect(dbB.findUniqueCalls.length).toBe(before);
+  });
+
+  it('F3: exact raw string phone comparison (no hyphen/format normalisation widening) and deliberate null-stored-phone strictness', async () => {
+    const m = await loadOpsModule();
+    const formattedStored = [profile(SUB_A, '+1-202-555-0101', 'Alpha')]; // stored formatting differs from canonical E.164 input
+    const f = m.createIdentityPhoneOwnerOps({ patientProfile: makeDb(formattedStored).prisma.patientProfile } as never);
+    expect(await f.confirmAddressPhone({ sub: SUB_A, phone: P1, purpose: 'address-confirmation' })).toEqual({ confirmed: false }); // addressHash normalisation would have matched; exact string compare refuses
+    const fNull = m.createIdentityPhoneOwnerOps({ patientProfile: makeDb(baseProfiles()).prisma.patientProfile } as never);
+    expect(await fNull.confirmAddressPhone({ sub: SUB_D, phone: P1, purpose: 'address-confirmation' })).toEqual({ confirmed: false }); // deliberate strictness on null stored phone
+    expect(await fNull.confirmAddressPhone({ sub: SUB_A, phone: P1, purpose: 'address-confirmation' })).toEqual({ confirmed: true }); // exact match confirms
+  });
+
+  it('displayNameProjection has rate limits and uniform audit without leaking inputs, and code-point-safe given-name slice', async () => {
+    const m = await loadOpsModule();
+    const audits: Row[] = [];
+    const f = m.createIdentityPhoneOwnerOps(
+      { patientProfile: makeDb(baseProfiles()).prisma.patientProfile } as never,
+      { audit: (e: Row) => { audits.push(e); }, rate: { displayNameLimit: 2, displayNameWindowMs: 60_000 } },
+    );
+    expect(await f.displayNameProjection({ sub: SUB_A, purpose: 'clinic-booking', requesterKey: 'disp-user-1' })).toEqual({ name: 'SynthAlpha' });
+    expect(await f.displayNameProjection({ sub: SUB_A, purpose: 'clinic-booking', requesterKey: 'disp-user-1' })).toEqual({ name: 'SynthAlpha' });
+    expect(await f.displayNameProjection({ sub: SUB_A, purpose: 'clinic-booking', requesterKey: 'disp-user-1' })).toEqual({ name: null }); // rate-limited display
+    expect(audits).toHaveLength(3);
+    for (const e of audits) {
+      expect(e.op).toBe('displayNameProjection');
+      expect(e.outcome).toBe('OK');
+      expect(Object.keys(e).sort()).toEqual(['op', 'outcome', 'purpose', 'rateKeyHash']);
+      expect(e.rateKeyHash).toMatch(/^[0-9a-f]{64}$/);
+    }
+    expect(JSON.stringify(audits)).not.toContain('disp-user-1');
+
+    // Surrogate-safe slice: 79 ASCII chars + astral emoji at code-point position 80 (81 code units) must not cut emoji in half
+    const emojiName = profile('sub-emoji', P2, 'A'.repeat(79) + '\uD83D\uDE00' + 'Z');
+    const fEm = m.createIdentityPhoneOwnerOps({ patientProfile: makeDb([emojiName]).prisma.patientProfile } as never);
+    const em = await fEm.displayNameProjection({ sub: 'sub-emoji', purpose: 'clinic-booking' });
+    expect(Array.from(em.name!).length).toBe(80);
+    expect(em.name!.endsWith('\uD83D\uDE00')).toBe(true);
+    expect(/[\uD800-\uDBFF]$/.test(em.name!)).toBe(false);
+    expect(m.parseDisplayNameProjectionAnswer(em)).toEqual(em);
+  });
+
+  it('exports new rate and ceiling constants through module and patient-public barrel', async () => {
+    const m = await loadOpsModule();
+    for (const k of ['DISPLAY_NAME_RATE', 'PHONE_LOOKUP_SERVICE_CEILING', 'ADDRESS_CONFIRM_SERVICE_CEILING', 'DISPLAY_NAME_SERVICE_CEILING']) {
+      expect((m as Row)[k]).toBeDefined();
+      expect((patientPublic as Row)[k]).toEqual((m as Row)[k]);
+    }
   });
 });
 

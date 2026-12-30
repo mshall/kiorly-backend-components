@@ -9,6 +9,7 @@ export { identityDowngradedRead, identityDowngradedForSubject, assessWithRead, t
 export {
   DISPLAY_NAME_PROJECTION_PORT, RESOLVE_SUB_BY_PHONE_PORT, CONFIRM_ADDRESS_PHONE_PORT,
   DISPLAY_NAME_PURPOSES, DISPLAY_NAME_POLICIES, PHONE_LOOKUP_PURPOSES, ADDRESS_CONFIRM_PURPOSES, PHONE_LOOKUP_RATE, ADDRESS_CONFIRM_RATE,
+  DISPLAY_NAME_RATE, PHONE_LOOKUP_SERVICE_CEILING, ADDRESS_CONFIRM_SERVICE_CEILING, DISPLAY_NAME_SERVICE_CEILING,
   isValidE164Phone, createIdentityPhoneOwnerOps, parseDisplayNameProjectionAnswer, parseResolveSubByPhoneAnswer, parseConfirmAddressPhoneAnswer,
 } from './identity-phone-owner-ops';
 export type {
