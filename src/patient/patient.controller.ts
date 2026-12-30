@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Put, Req } from '@nestjs/common';
 import { ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsBoolean, IsDateString, IsEmail, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { CONSENT_SOURCES } from './consent/consent.service';
@@ -99,7 +99,11 @@ export class PatientController {
   @Post('export') @HttpCode(200) @ApiOperation({ summary: 'KXM-AC-06 data export' })
   export(@CurrentUser() u: AuthUser) { return this.svc.requestExport(u.sub); }
   @ApiOperation({ summary: 'Q-749 owner-internal DSAR export delivery by session + time-limited ticket (audited; PENDING_PROFESSIONAL_VALIDATION)' })
-  @Post('export/deliver') @HttpCode(200) deliverExport(@CurrentUser() u: AuthUser, @Body() b: ExportDeliverBody) { return this.svc.deliverOwnerDsarExportForSession(u.sub, u.sid, b); }
+  @Header('Cache-Control', 'private, no-store')
+  @Post('export/deliver') @HttpCode(200) deliverExport(@CurrentUser() u: AuthUser, @Body() b: ExportDeliverBody) {
+    // Global StrictOpsValidationPipe passes an ExportDeliverBody class instance; hand service a plain Object.prototype literal.
+    return this.svc.deliverOwnerDsarExportForSession(u.sub, u.sid, { requestId: b.requestId, deliveryRef: b.deliveryRef });
+  }
   @ApiOkResponse({ type: DeletionResultDto })
   @Post('deletion') @HttpCode(200) @ApiOperation({ summary: 'KXM-AC-06 in-app account deletion with optional export' })
   async deletion(@CurrentUser() u: AuthUser, @Body() b: DeleteBody) {
