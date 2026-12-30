@@ -66,6 +66,75 @@ export const portSecrets = (env: Env = process.env) => [env.SEPARATION_PORT_SECR
 /** Optional caller allow-list of a SERVING process (SEPARATION_PORT_ALLOWED_CALLERS, comma separated, e.g. `marketplace`). Unset or empty keeps today's behaviour (any holder of the pair secret); set, a signed call from any other caller name is refused with 403 CALLER_NOT_ALLOWED. */
 export const allowedCallers = (env: Env = process.env): string[] => (env.SEPARATION_PORT_ALLOWED_CALLERS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 export const callerName = (env: Env = process.env) => (env.SEPARATION_PORT_CALLER ?? env.KIORLY_SERVICE_ROLE ?? 'all').trim() || 'all';
+/**
+ * Q-807 caller authorization: per-operation caller scope. `SEPARATION_PORT_OP_ALLOWED_CALLERS` is a JSON object mapping "<port>.<op>" to a list of caller
+ * names (names only, never secrets), e.g. `{"patient-identity.offboardingRevokeAccess":["marketplace"]}`. An op without a key has no per-op scope; an
+ * entry for a non-scoped op restricts that op to the intersection with the global allow-list (an empty entry allows nobody). Malformed configuration is a
+ * start-up error and a 403 at request time (fail closed); messages name the variable and key only, never a value.
+ */
+export const OP_ALLOWED_CALLERS_FLAG = 'SEPARATION_PORT_OP_ALLOWED_CALLERS';
+/**
+ * Ops whose caller scope is MANDATORY: while the port is served, the process must configure a non-empty global `SEPARATION_PORT_ALLOWED_CALLERS` AND a
+ * non-empty per-op entry below, and the verified caller must be on both lists. Used for the account-lockout lever
+ * `patient-identity.offboardingRevokeAccess` (Q-807 / S2) so an empty or missing allow-list can never open the revoke op to every holder of the pair
+ * secret. Other ops keep the existing optional allow-list behaviour.
+ */
+export const CALLER_SCOPED_OPS: Readonly<Record<string, readonly string[]>> = Object.freeze({ 'patient-identity': Object.freeze(['offboardingRevokeAccess']) });
+const parseOpAllowedCallers = (env: Env): Record<string, string[]> => {
+  const raw = (env[OP_ALLOWED_CALLERS_FLAG] ?? '').trim();
+  if (!raw) return {};
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error(`${OP_ALLOWED_CALLERS_FLAG} must be a JSON object {"<port>.<op>": ["caller", ...]}`); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${OP_ALLOWED_CALLERS_FLAG} must be a JSON object {"<port>.<op>": ["caller", ...]}`);
+  const out: Record<string, string[]> = {};
+  for (const [key, v] of Object.entries(parsed as Record<string, unknown>)) {
+    const dot = key.indexOf('.');
+    const port = dot > 0 ? key.slice(0, dot) : '';
+    const op = dot > 0 ? key.slice(dot + 1) : '';
+    const def = Object.prototype.hasOwnProperty.call(PORT_DEFS, port) ? PORT_DEFS[port as PortName] : undefined;
+    if (!def || !Object.prototype.hasOwnProperty.call(def.ops, op)) throw new Error(`${OP_ALLOWED_CALLERS_FLAG} key "${key}" is not a known "<port>.<op>"`);
+    if (!Array.isArray(v) || !v.every((s) => typeof s === 'string' && s.trim().length > 0)) throw new Error(`${OP_ALLOWED_CALLERS_FLAG} entry "${key}" must be an array of non-empty caller names`);
+    out[key] = v.map((s) => (s as string).trim());
+  }
+  return out;
+};
+/** Per-operation caller allow-list from `SEPARATION_PORT_OP_ALLOWED_CALLERS`: null when the op has no entry; [] when its entry is empty (allows nobody); throws on malformed configuration. */
+export const opAllowedCallers = (port: PortName, op: string, env: Env = process.env): string[] | null => parseOpAllowedCallers(env)[`${port}.${op}`] ?? null;
+/**
+ * Caller decision of the port server for one verified caller and op. Scoped ops (CALLER_SCOPED_OPS) fail closed: both the global allow-list and a
+ * non-empty per-op entry are required and the caller must be on both. Every other op keeps today's rule (an unset/empty global list accepts any holder
+ * of the pair secret; a set list restricts to its callers) and, when it has a per-op entry, is restricted to the intersection (an empty entry allows
+ * nobody). Throws on malformed `SEPARATION_PORT_OP_ALLOWED_CALLERS`; the port server maps that to 403 CALLER_NOT_ALLOWED.
+ */
+export function callerAllowedForOp(port: PortName, op: string, caller: string, env: Env = process.env): boolean {
+  const global = allowedCallers(env);
+  const perOp = opAllowedCallers(port, op, env);
+  const scoped = (CALLER_SCOPED_OPS[port] ?? []).includes(op);
+  const allowedByGlobal = scoped ? global.length > 0 && global.includes(caller) : !global.length || global.includes(caller);
+  if (!allowedByGlobal) return false;
+  if (scoped) return perOp !== null && perOp.length > 0 && perOp.includes(caller);
+  return perOp === null || perOp.includes(caller);
+}
+/**
+ * Start-up check of the caller policy (fail closed; called from `assertPortTransportConfig`): the op map is validated whenever it is set, and every
+ * scoped op on a SERVED port requires a non-empty global allow-list, a non-empty per-op entry and at least one caller on both lists. Throws one error
+ * naming the settings only, never their values.
+ */
+export function assertPortCallerPolicy(env: Env = process.env): void {
+  const map = parseOpAllowedCallers(env);
+  const global = allowedCallers(env);
+  for (const [port, ops] of Object.entries(CALLER_SCOPED_OPS)) {
+    if (!isPortServed(port as PortName, env)) continue;
+    const missing: string[] = [];
+    if (!global.length) missing.push('SEPARATION_PORT_ALLOWED_CALLERS (non-empty caller allow-list)');
+    for (const op of ops) {
+      const list = map[`${port}.${op}`];
+      if (!list || !list.length) missing.push(`${OP_ALLOWED_CALLERS_FLAG} entry "${port}.${op}" (non-empty caller list)`);
+      else if (global.length && !list.some((c) => global.includes(c))) missing.push(`${OP_ALLOWED_CALLERS_FLAG} entry "${port}.${op}" shares no caller with SEPARATION_PORT_ALLOWED_CALLERS`);
+    }
+    if (missing.length) throw new Error(`${port} is served but its caller scope is not configured: ${missing.join(', ')}`);
+  }
+}
 
 /**
  * Start-up check of a service (fail closed): the transport value is valid, and every port that will go over HTTP has a peer URL for its callee zone, and the pair
@@ -73,6 +142,7 @@ export const callerName = (env: Env = process.env) => (env.SEPARATION_PORT_CALLE
  * remote ports. Throws one error naming the missing settings, never their values. The monolith (role all) with the http mode is refused: it has no peers.
  */
 export function assertPortTransportConfig(env: Env = process.env): PortName[] {
+  assertPortCallerPolicy(env); // Q-807: caller policy of a serving process (op map validation + mandatory scope for scoped ops)
   const mode = portTransportMode(env);
   const names = Object.keys(PORT_DEFS) as PortName[];
   const remoteOps = Object.entries(OP_REMOTE_FLAGS).filter(([k, flag]) => opFlag(flag, env) && (k.split('.')[0] as string)); // also validates every op flag (a typo is a start-up error)
