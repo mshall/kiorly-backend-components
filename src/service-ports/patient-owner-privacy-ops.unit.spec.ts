@@ -79,6 +79,7 @@ function makePartnerDeps(over: Row = {}) {
   const principal = { orgRef: 'org-synth-1', product: 'CLINIC', clientKey: 'ck-synth-1' };
   return {
     calls,
+    assertFlagEnabled: async () => {},
     authenticate: async (req: Row) => {
       calls.push({ kind: 'auth', req });
       return principal;
@@ -494,3 +495,136 @@ describe('Q-716 wiring on real PortRegistry and local PortClients transport', ()
     for (const op of [OP_F2, OP_F3_ST]) expect(ops[op].mutating).toBe(false);
   });
 });
+
+describe('Q-716 IR review blockers at c755f67f (B1 field filter empty-refusal, B2 health_passport flag, B3 idempotency storage, path pin, 429 retry)', () => {
+  it('B1: nationalIdFull-only request fails 400 PASSPORT_FIELDS_EMPTY BEFORE executeRedeem (token kept, no default release), and nationalIdLast4 is explicit', async () => {
+    const { runOwnerPassportRedeem } = await loadRedeem();
+    for (const rf of [['nationalIdFull'], ['nationalIdFull', 'nationalIdFull']]) {
+      const d = makePartnerDeps();
+      let err: any = null;
+      try { await runOwnerPassportRedeem(d, redeemOpInput({ requestedFields: rf })); } catch (e) { err = e; }
+      expect(err).not.toBeNull();
+      expect(err.status).toBe(400);
+      expect(err.code).toBe('PASSPORT_FIELDS_EMPTY');
+      expect(d.calls.filter((c) => c.kind === 'redeem')).toHaveLength(0);
+      expect(JSON.stringify(err.getResponse ? err.getResponse() : err)).not.toContain(NID);
+    }
+    // nationalIdFull + name passes ONLY ['name'] to redeem (never undefined), marks nationalIdFull withheld as code only
+    const d2 = makePartnerDeps({ leakNationalId: true });
+    const r2 = await runOwnerPassportRedeem(d2, redeemOpInput({ requestedFields: ['nationalIdFull', 'name'] }));
+    expect(d2.calls.find((c) => c.kind === 'redeem').i.requestedFields).toEqual(['name']);
+    expect(r2.body.withheldFields).toEqual(expect.arrayContaining(['nationalIdFull']));
+    expect(r2.body.fields).toEqual({ name: { ar: null, en: 'Sami Alpha Beta' } });
+    expect(JSON.stringify(r2)).not.toContain(NID);
+
+    // nationalIdLast4 alone is explicit: passed as ['nationalIdLast4'], returned only as exact 4 digits (never full 14-digit value even if upstream misbehaves)
+    const d3 = makePartnerDeps({ leakNationalId: true });
+    d3.executeRedeem = async () => ({ http: 200, body: { status: 'GRANTED', fields: { nationalIdLast4: '7890' }, grantedFields: ['nationalIdLast4'], nationalIdLast4: NID } });
+    const r3 = await runOwnerPassportRedeem(d3, redeemOpInput({ requestedFields: ['nationalIdLast4'] }));
+    expect(d3.calls.find((c) => c.kind === 'redeem').i.requestedFields).toEqual(['nationalIdLast4']);
+    expect(r3.body.withheldFields).not.toContain('nationalIdLast4');
+    expect(r3.body.withheldFields).not.toContain('nationalIdFull');
+    expect(r3.body.fields).toEqual({ nationalIdLast4: '7890' });
+    expect(JSON.stringify(r3)).not.toContain(NID);
+    // hostile upstream returning 14 digits under nationalIdLast4 key is dropped by shape check
+    d3.executeRedeem = async () => ({ http: 200, body: { status: 'GRANTED', fields: { nationalIdLast4: NID }, grantedFields: ['nationalIdLast4'] } });
+    const r4 = await runOwnerPassportRedeem(d3, redeemOpInput({ requestedFields: ['nationalIdLast4'] }));
+    expect(r4.body.fields).toEqual({});
+    expect(JSON.stringify(r4)).not.toContain(NID);
+
+    // omitted requestedFields passes explicit safe defaults to redeem, never undefined
+    const d5 = makePartnerDeps();
+    await runOwnerPassportRedeem(d5, redeemOpInput({ requestedFields: undefined }));
+    expect(d5.calls.find((c) => c.kind === 'redeem').i.requestedFields).toEqual(['name', 'dob', 'sex', 'phone']);
+  });
+
+  it('B2: kiorly.health_passport kill switch checked first with exact key; OFF, throwing source, or ABSENT flag source all fail closed without auth or redeem', async () => {
+    const { runOwnerPassportRedeem } = await loadRedeem();
+    const d1 = makePartnerDeps({ extra: { assertFlagEnabled: async (k: string) => { expect(k).toBe('kiorly.health_passport'); throw new ApiError(403, 'FEATURE_DISABLED', 'off CANARY_RAW'); } } });
+    await expect(runOwnerPassportRedeem(d1, redeemOpInput())).rejects.toMatchObject({ status: 403, code: 'FEATURE_DISABLED' });
+    expect(d1.calls).toHaveLength(0); // neither authenticate nor redeem ran when flag off
+
+    const d2 = makePartnerDeps({ extra: { assertFlagEnabled: async () => { throw new Error('flag db down ' + NID); } } });
+    let e2: any = null;
+    try { await runOwnerPassportRedeem(d2, redeemOpInput()); } catch (e) { e2 = e; }
+    expect(e2).not.toBeNull();
+    expect([403, 503]).toContain(e2.status);
+    expect(String(e2.message)).not.toContain(NID);
+    expect(d2.calls).toHaveLength(0);
+
+    const d3 = makePartnerDeps(); delete (d3 as any).assertFlagEnabled;
+    await expect(runOwnerPassportRedeem(d3, redeemOpInput())).rejects.toMatchObject({ status: 403, code: 'FEATURE_DISABLED' });
+    expect(d3.calls).toHaveLength(0);
+
+    // wiring level: FlagsService resolved via ModuleRef must run assertEnabled('kiorly.health_passport'); absent provider in ModuleRef fails closed
+    const { OwnerPrivacyPortWiring } = await loadWiring();
+    const seenKeys: string[] = [];
+    const moduleRefOff = { get: () => ({ assertEnabled: async (k: string) => { seenKeys.push(k); throw new ApiError(403, 'FEATURE_DISABLED', 'flag off'); } }) };
+    const reg1 = new PortRegistry();
+    new OwnerPrivacyPortWiring(reg1, undefined, undefined, { authenticate: async () => ({ orgRef: 'o', product: 'CLINIC' }) } as never, { redeem: jest.fn() } as never, moduleRefOff as never).onModuleInit();
+    await expect(reg1.get('patient-identity' as never, OP_F1)(redeemOpInput(), { port: 'patient-identity' as never, op: OP_F1, remote: false })).rejects.toMatchObject({ status: 403, code: 'FEATURE_DISABLED' });
+    expect(seenKeys).toEqual(['kiorly.health_passport']);
+
+    const moduleRefMissing = { get: () => { throw new Error('UnknownElementException: FlagsService not found'); } };
+    const reg2 = new PortRegistry();
+    new OwnerPrivacyPortWiring(reg2, undefined, undefined, { authenticate: async () => ({ orgRef: 'o', product: 'CLINIC' }) } as never, { redeem: jest.fn() } as never, moduleRefMissing as never).onModuleInit();
+    await expect(reg2.get('patient-identity' as never, OP_F1)(redeemOpInput(), { port: 'patient-identity' as never, op: OP_F1, remote: false })).rejects.toMatchObject({ status: 403, code: 'FEATURE_DISABLED' });
+  });
+
+  it('B3: stored idempotency copy and replay answer carry ZERO personal fields / patient ref and short ttlMs (<=60s), first call still full clean answer', async () => {
+    const { OwnerPrivacyPortWiring } = await loadWiring();
+    const moduleRefOn = { get: () => ({ assertEnabled: async () => {} }) };
+    const reg = new PortRegistry();
+    const fullName = 'Sami Alpha Beta';
+    new OwnerPrivacyPortWiring(reg, undefined, undefined, { authenticate: async () => ({ orgRef: 'o', product: 'CLINIC' }) } as never, {
+      redeem: async () => ({ http: 200, body: { status: 'GRANTED', kiorlyPatientRef: 'kxpr_abcdefghijklmnopqrstuvwxyz012345', grantedFields: ['name', 'phone'], fields: { name: { ar: null, en: fullName }, phone: '+201000000111' } } }),
+    } as never, moduleRefOn as never).onModuleInit();
+
+    const store = new MemoryPortStateStore();
+    const writes: Row[] = [];
+    const origWrite = (store as any).write.bind(store);
+    (store as any).write = async (k: string, v: Row, ttl: number) => { writes.push({ k, v, ttl }); return origWrite(k, v, ttl); };
+    const clients = new PortClients(reg, store, {} as never);
+    clients.env = { ...process.env, SEPARATION_PORT_PATIENT_IDENTITY_REMOTE: 'false' };
+    const input = redeemOpInput({ requestedFields: ['name', 'phone'] });
+    const first = await clients.call('patient-identity' as never, OP_F1, input, { idempotencyKey: 'idem-f1-b3-key' });
+    expect(JSON.stringify(first)).toContain(fullName); // first caller gets its fresh answer
+
+    expect(writes.length).toBeGreaterThan(0);
+    const doneWrites = writes.filter((w) => w.v?.state === 'DONE');
+    expect(doneWrites.length).toBe(1);
+    expect(JSON.stringify(doneWrites[0].v)).not.toContain(fullName);
+    expect(JSON.stringify(doneWrites[0].v)).not.toContain('+201000000111');
+    expect(JSON.stringify(doneWrites[0].v)).not.toContain('kxpr_abcdefghijklmnopqrstuvwxyz012345');
+    expect(doneWrites[0].ttl).toBeLessThanOrEqual(60_000);
+
+    const second = await clients.call('patient-identity' as never, OP_F1, input, { idempotencyKey: 'idem-f1-b3-key' });
+    expect(JSON.stringify(second)).not.toContain(fullName);
+    expect(JSON.stringify(second)).not.toContain('+201000000111');
+    expect(JSON.stringify(second)).not.toContain('kxpr_');
+    expect((second as Row).fields).toBeUndefined();
+    expect((second as Row).body?.fields).toBeUndefined();
+  });
+
+  it('Non-blocking: originalUrl path pinned to /api/v1/partner/passport/redeem and 429 retryAfterSec preserved safely without raw message', async () => {
+    const { runOwnerPassportRedeem } = await loadRedeem();
+    for (const u of ['/api/v1/partner/passport/revoke', '/api/v1/partner/other', '/partner/passport/redeem?x=/other']) {
+      const d = makePartnerDeps();
+      let err: any = null;
+      try { await runOwnerPassportRedeem(d, redeemOpInput({}, { originalUrl: u })); } catch (e) { err = e; }
+      expect(err).not.toBeNull();
+      expect(err.status).toBe(400);
+      expect(d.calls).toHaveLength(0); // refused before authenticate/redeem
+    }
+    const d2 = makePartnerDeps({ extra: { authenticate: async () => { throw new ApiError(429, 'RATE_LIMITED', 'raw cause ' + NID, { retryAfterSec: 17 }); } } });
+    let e429: any = null;
+    try { await runOwnerPassportRedeem(d2, redeemOpInput()); } catch (e) { e429 = e; }
+    expect(e429).not.toBeNull();
+    expect(e429.status).toBe(429);
+    expect(e429.code).toBe('RATE_LIMITED');
+    const resp = typeof e429.getResponse === 'function' ? e429.getResponse() : {};
+    expect(resp.retryAfterSec).toBe(17);
+    expect(JSON.stringify(resp)).not.toContain(NID);
+  });
+});
+
