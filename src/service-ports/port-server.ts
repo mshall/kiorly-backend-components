@@ -2,7 +2,7 @@ import { Controller, Param, Post, Req, Res } from '@nestjs/common';
 import { Public } from '../common/auth';
 import { PORT_DEFS } from './port-definitions';
 import { PORT_DEADLINE_HEADER, PortError, portDeadlineAt, toPortError, wire, type PortName } from './port-contract';
-import { allowedCallers, isPortServed, portSecrets } from './port-config';
+import { callerAllowedForOp, isPortServed, portSecrets } from './port-config';
 import { PortRegistry } from './port-registry';
 import { PortStateStore } from './port-state-store';
 import { execIdempotent } from './idempotent-exec';
@@ -10,8 +10,10 @@ import { IDEMPOTENCY_HEADER, PORT_MAX_SKEW_MS, bodyHash, verifyPortRequest } fro
 
 /**
  * Callee side of every port: POST /api/v1/internal/ports/:port/:op. Order of checks: port known and SERVED flag on (else 404, so a service with the flag
- * OFF is indistinguishable from one without the route), signature and timestamp skew (401), nonce claimed once (409 REPLAYED), idempotency key for
- * mutating ops, then the registered handler. No bearer auth: the HMAC is the authentication; the caller name is never trusted for authorisation beyond that.
+ * OFF is indistinguishable from one without the route), signature and timestamp skew (401), caller policy (403 CALLER_NOT_ALLOWED), nonce claimed once
+ * (409 REPLAYED), idempotency key for mutating ops, then the registered handler. No bearer auth: the HMAC is the authentication; the caller name is
+ * verified by the signature and authorised by `SEPARATION_PORT_ALLOWED_CALLERS` (+ per-op `SEPARATION_PORT_OP_ALLOWED_CALLERS`, Q-807: the scoped
+ * `patient-identity.offboardingRevokeAccess` fails closed unless both lists are non-empty and contain the caller; malformed config is also 403).
  */
 @Controller('internal/ports')
 export class PortServerController {
@@ -29,7 +31,7 @@ export class PortServerController {
     const secrets = portSecrets();
     const v = verifyPortRequest({ headers: req.headers, method: 'POST', path, body: raw, secrets });
     if (!v.ok) return send(401, { code: v.reason === 'stale_timestamp' ? 'STALE_TIMESTAMP' : 'BAD_SIGNATURE' });
-    { const allow = allowedCallers(); if (allow.length && !allow.includes(v.caller)) return send(403, { code: 'CALLER_NOT_ALLOWED' }); }
+    { let allowed = false; try { allowed = callerAllowedForOp(port as PortName, op, v.caller); } catch { allowed = false; } if (!allowed) return send(403, { code: 'CALLER_NOT_ALLOWED' }); }
     if (!(await this.store.claim(`nonce:${v.nonce}`, PORT_MAX_SKEW_MS * 2 + 5000, { state: 'DONE', bodyHash: '', status: 200, body: null }))) return send(409, { code: 'REPLAYED' });
     const keyHeader = req.headers[IDEMPOTENCY_HEADER];
     const key = (Array.isArray(keyHeader) ? keyHeader[0] : keyHeader)?.toString().trim() || undefined;

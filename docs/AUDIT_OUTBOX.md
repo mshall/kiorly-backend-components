@@ -211,3 +211,31 @@ Plan: Q-715 row (AH-C2-P12-19-AUDIT-DEAD / OUTBOX-PURGE, founder batch 30 Dec; c
 - **Follow-ups carried in:** `executive-intelligence.ts` / `executive-dashboard.service.ts` formula and note text count `status ∈ {DEAD,QUARANTINED}` (no longer DEAD-only); the `src/audit-outbox` outbox-db harness pools get a `pg` `'error'` listener for a terminated idle connection (57P01, coordinator ORDER `20261230T0311Z`; real query errors still reject); split-mode ops `replay` on an audit row with no local handler still records one FAILED attempt and waits for the relay (unchanged, documented; no row is lost).
 - **Not in this PR:** no schema, migration, flag, retention or purge change; nothing is deleted; version bump/CHANGELOG release heading waits for the coordinator slot.
 
+
+## Q-811 — owner F2/F4 relationship audit rows (unreleased, slot pending)
+
+`patient-identity.delegationDecision` (F2) and `patient-identity.relationshipReviewerProjection` (F4) now write **one append-only `AuditLog` row per
+call** at the port boundary (`RelationshipOwnerPortWiring`; the pure ops in `relationship-owner-decision-ops.ts` emit the audit event and stay
+unit-testable without a sink).
+
+| Field | Value |
+|---|---|
+| `actor` | `svc:<verified port caller>` (the calling service; `svc:local` when no caller) |
+| `action` | `identity.delegation_decision` (F2) / `identity.relationship_reviewer_read` (F4) |
+| `resource` | `IdentityRelationship` (`resourceId` is not set; the relationship id is carried as a digest) |
+| `metadata` | `{ actor, op: 'F2'\|'F4', outcome, reasonCode?, subjectDigest?, initiatorDigest?, relationshipDigest? }` |
+
+- **Outcomes (enumerated only):** F2 `ALLOWED` / `DENIED` + `reasonCode` (from the closed F2 reason codes); F4 `FOUND` / `NOT_FOUND` / `UNAUTHORISED`;
+  both `UNAVAILABLE` on a source failure. F4 `FOUND` also records `subjectDigest` of the relationship subject; `NOT_FOUND` and `UNAUTHORISED` do not.
+- **Digests:** domain-separated sha256 (`sha256("<kind>\n<id>")` for `subject`, `initiator`, `relationship`); raw subject, principal, relationship or
+  legal-field values and any free text never enter the audit row. The human initiator is the authenticated human identity in the closed input
+  (`principalSub` for F2; reviewer `sub` for F4); the closed input has no separate initiator field, and the calling service is the verified port caller.
+- **Fail closed:** an audit write failure returns 503 `RELATIONSHIP_OWNER_PORT_UNAVAILABLE` and no decision/projection; an F2/F4 source failure keeps the
+  fixed 503 `RELATIONSHIP_OWNER_READ_UNAVAILABLE` and still writes an `UNAVAILABLE` audit row (best effort; it never masks the original failure).
+- **Invalid input:** refused 400 `INVALID_INPUT` before any read or audit row (no usable subject and no decision was made).
+- **P6 retention rule:** these rows are append-only owner `AuditLog` records. This code never updates or deletes them and sets no TTL. They are retained
+  under the owner AuditLog retention policy; any purge requires an approved retention policy (`validateAuditRetentionPolicy`: approver, authority
+  reference, approval instant, `retentionDays`, legal-hold check) and runs outside this operation. Until such a policy is approved and recorded, rows are
+  retained (no automatic deletion). No retention period is invented here.
+- **Not in this PR:** free-text legal-field redaction and purposes allow-list (Q-810), H2/P4 blast-radius predicate or acceptance (Q-808), CLINICAL
+  writer-side binding (Q-809); no schema, migration, flag, secret, consumer wiring or deploy.
