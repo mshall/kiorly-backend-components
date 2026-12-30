@@ -349,6 +349,7 @@
     "control-plane/flag-snapshot-owner.module.ts",
     "control-plane/flag-snapshot-owner.controller.ts",
     "control-plane/flag-snapshot-owner.unit.spec.ts",
+    "control-plane/control-plane-entry-composition.unit.spec.ts",
     "service-ports/patient-dependant-authority-op.unit.spec.ts",
     "audit-outbox/audit-durability-policy.ts",
     "audit-outbox/audit-durability-policy.unit.spec.ts",
