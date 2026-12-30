@@ -135,7 +135,8 @@ function dsarGenInput(over: Row = {}): Row { return { sub: SUB, sessionSid: SESS
 describe('Q-716 port registration and module wiring metadata', () => {
   it('defines 4 additive ops on patient-identity with exact mutating/timeout/retry contract and zero retries on state-changing ops', async () => {
     const ops = (PORT_DEFS['patient-identity'] as Row).ops;
-    expect(ops[OP_F1]).toEqual({ mutating: true, timeoutMs: 8000, retries: 0 });
+    expect(ops[OP_F1]).toMatchObject({ mutating: true, timeoutMs: 8000, retries: 0 });
+    expect(typeof ops[OP_F1].idempotency).toBe('function');
     expect(ops[OP_F2]).toEqual({ mutating: false, timeoutMs: 3000 });
     expect(ops[OP_F3_GEN]).toEqual({ mutating: true, timeoutMs: 15000, retries: 0 });
     expect(ops[OP_F3_ST]).toEqual({ mutating: false, timeoutMs: 3000 });
@@ -371,7 +372,7 @@ describe('Q-716 F3 DSAR export: session requester verification, national-id scru
       expect(err.status).toBe(403);
       expect(err.code).toBe('DSAR_REQUESTER_UNAUTHORIZED');
       expect(String(err.message)).not.toContain(NID);
-      expect(state.calls.filter((c) => c.kind === 'build')).toHaveLength(0); // export never built for unverified requester
+      expect(state.calls.filter((c: Row) => c.kind === 'build')).toHaveLength(0); // export never built for unverified requester
       expect(state.rows.size).toBe(0);
       expect(state.audits.some((a) => a.action === 'dsar.export_refused')).toBe(true);
     }
@@ -506,28 +507,28 @@ describe('Q-716 IR review blockers at c755f67f (B1 field filter empty-refusal, B
       expect(err).not.toBeNull();
       expect(err.status).toBe(400);
       expect(err.code).toBe('PASSPORT_FIELDS_EMPTY');
-      expect(d.calls.filter((c) => c.kind === 'redeem')).toHaveLength(0);
+      expect(d.calls.filter((c: Row) => c.kind === 'redeem')).toHaveLength(0);
       expect(JSON.stringify(err.getResponse ? err.getResponse() : err)).not.toContain(NID);
     }
     // nationalIdFull + name passes ONLY ['name'] to redeem (never undefined), marks nationalIdFull withheld as code only
     const d2 = makePartnerDeps({ leakNationalId: true });
     const r2 = await runOwnerPassportRedeem(d2, redeemOpInput({ requestedFields: ['nationalIdFull', 'name'] }));
-    expect(d2.calls.find((c) => c.kind === 'redeem').i.requestedFields).toEqual(['name']);
+    expect(d2.calls.find((c: Row) => c.kind === 'redeem').i.requestedFields).toEqual(['name']);
     expect(r2.body.withheldFields).toEqual(expect.arrayContaining(['nationalIdFull']));
     expect(r2.body.fields).toEqual({ name: { ar: null, en: 'Sami Alpha Beta' } });
     expect(JSON.stringify(r2)).not.toContain(NID);
 
     // nationalIdLast4 alone is explicit: passed as ['nationalIdLast4'], returned only as exact 4 digits (never full 14-digit value even if upstream misbehaves)
     const d3 = makePartnerDeps({ leakNationalId: true });
-    d3.executeRedeem = async () => ({ http: 200, body: { status: 'GRANTED', fields: { nationalIdLast4: '7890' }, grantedFields: ['nationalIdLast4'], nationalIdLast4: NID } });
+    d3.executeRedeem = async (a: Row, i: Row) => { d3.calls.push({ kind: 'redeem', a, i }); return { http: 200, body: { status: 'GRANTED', fields: { nationalIdLast4: '7890' }, grantedFields: ['nationalIdLast4'], nationalIdLast4: NID } }; };
     const r3 = await runOwnerPassportRedeem(d3, redeemOpInput({ requestedFields: ['nationalIdLast4'] }));
-    expect(d3.calls.find((c) => c.kind === 'redeem').i.requestedFields).toEqual(['nationalIdLast4']);
+    expect(d3.calls.find((c: Row) => c.kind === 'redeem').i.requestedFields).toEqual(['nationalIdLast4']);
     expect(r3.body.withheldFields).not.toContain('nationalIdLast4');
     expect(r3.body.withheldFields).not.toContain('nationalIdFull');
     expect(r3.body.fields).toEqual({ nationalIdLast4: '7890' });
     expect(JSON.stringify(r3)).not.toContain(NID);
     // hostile upstream returning 14 digits under nationalIdLast4 key is dropped by shape check
-    d3.executeRedeem = async () => ({ http: 200, body: { status: 'GRANTED', fields: { nationalIdLast4: NID }, grantedFields: ['nationalIdLast4'] } });
+    d3.executeRedeem = async (a: Row, i: Row) => { d3.calls.push({ kind: 'redeem', a, i }); return { http: 200, body: { status: 'GRANTED', fields: { nationalIdLast4: NID }, grantedFields: ['nationalIdLast4'] } }; };
     const r4 = await runOwnerPassportRedeem(d3, redeemOpInput({ requestedFields: ['nationalIdLast4'] }));
     expect(r4.body.fields).toEqual({});
     expect(JSON.stringify(r4)).not.toContain(NID);
@@ -535,7 +536,7 @@ describe('Q-716 IR review blockers at c755f67f (B1 field filter empty-refusal, B
     // omitted requestedFields passes explicit safe defaults to redeem, never undefined
     const d5 = makePartnerDeps();
     await runOwnerPassportRedeem(d5, redeemOpInput({ requestedFields: undefined }));
-    expect(d5.calls.find((c) => c.kind === 'redeem').i.requestedFields).toEqual(['name', 'dob', 'sex', 'phone']);
+    expect(d5.calls.find((c: Row) => c.kind === 'redeem').i.requestedFields).toEqual(['name', 'dob', 'sex', 'phone']);
   });
 
   it('B2: kiorly.health_passport kill switch checked first with exact key; OFF, throwing source, or ABSENT flag source all fail closed without auth or redeem', async () => {

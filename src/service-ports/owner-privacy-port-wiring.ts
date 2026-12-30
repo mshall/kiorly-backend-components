@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { ApiError } from '../common/errors';
 import { growthKey } from '../common/privacy-hash';
 import { PrismaService } from '../prisma/prisma.service';
@@ -9,6 +10,7 @@ import {
   PassportPartnerAuthService, PassportRedeemService, runOwnerPassportRedeem,
   type PassportPartnerAuth, type PassportPartnerReq, type CleanRedeemInput, type RedeemInput,
 } from '../passport/passport-public';
+import { FlagsService } from '../control-plane/control-plane-public';
 import { PortRegistry } from './port-registry';
 
 /**
@@ -25,6 +27,7 @@ export class OwnerPrivacyPortWiring implements OnModuleInit {
     @Optional() private readonly prisma?: PrismaService,
     @Optional() private readonly partnerAuth?: PassportPartnerAuthService,
     @Optional() private readonly passportRedeem?: PassportRedeemService,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   private unavailable(): never {
@@ -61,6 +64,13 @@ export class OwnerPrivacyPortWiring implements OnModuleInit {
         {
           authenticate: (req) => pa.authenticate(req as PassportPartnerReq),
           executeRedeem: (a, clean: CleanRedeemInput) => pr.redeem(a, clean as RedeemInput),
+          assertFlagEnabled: async (key: string, fctx?: { market?: string }) => {
+            if (!this.moduleRef) throw new ApiError(403, 'FEATURE_DISABLED', 'This capability is temporarily unavailable.');
+            let f: FlagsService | undefined;
+            try { f = this.moduleRef.get<FlagsService>(FlagsService, { strict: false }); } catch { f = undefined; }
+            if (!f || typeof f.assertEnabled !== 'function') throw new ApiError(403, 'FEATURE_DISABLED', 'This capability is temporarily unavailable.');
+            await f.assertEnabled(key, fctx ?? {});
+          },
         },
         input,
       );
