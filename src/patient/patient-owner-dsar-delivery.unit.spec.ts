@@ -9,6 +9,10 @@ import { PatientService } from './patient.service';
 import { PatientController } from './patient.controller';
 import { DSAR_LEGAL_COMPLETENESS_STATUS, requestOwnerDsarExport, type OwnerDsarDeps } from './owner-privacy-ops';
 import { growthKey } from '../common/privacy-hash';
+import { StrictOpsValidationPipe } from '../common/strict-dto';
+import { AllExceptionsFilter } from '../common/errors';
+import { AuthSessionService } from '../auth/auth-public';
+import { Test } from '@nestjs/testing';
 import { PORT_DEFS } from '../common/ports/port-definitions';
 
 type Row = Record<string, any>;
@@ -177,3 +181,71 @@ describe('Q-749 owner-internal DSAR delivery binding on PatientService and Patie
     expect(ops.length).toBe(35);
   });
 });
+
+describe('Q-749 IR B1 regression — global StrictOpsValidationPipe class instance through real HTTP and controller cache header', () => {
+  it('controller handles an ExportDeliverBody class instance (prototype not Object.prototype) by handing service a plain object', async () => {
+    const fake = makeFakePrisma();
+    const g = await generateTicket(fake);
+    const svc = makeService(fake);
+    // build a real DTO class instance shape: simulate pipe transform output with non-Object.prototype prototype
+    const classDto = Object.create({ __dtoMarker: true });
+    classDto.requestId = g.requestId;
+    classDto.deliveryRef = g.deliveryRef;
+    const ctrl: any = new PatientController(svc, { list: async () => [] } as never);
+    const out = await ctrl.deliverExport({ sub: SUB, sid: SID, roles: [] } as never, classDto as never);
+    expect(out.profile.nameEn).toBe('Sami Alpha Beta');
+  });
+
+  it('real Nest HTTP POST /api/v1/me/export/deliver through StrictOpsValidationPipe returns 200 + Cache-Control no-store on valid ticket, 403 on bad ticket, pipe 400 on non-string field with zero delivery audit', async () => {
+    const fake = makeFakePrisma();
+    const g = await generateTicket(fake);
+    const svc = makeService(fake);
+    const mod = await Test.createTestingModule({
+      controllers: [PatientController],
+      providers: [{ provide: PatientService, useValue: svc }, { provide: AuthSessionService, useValue: { list: async () => [] } }],
+    }).compile();
+    const app = mod.createNestApplication({ logger: false });
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(new StrictOpsValidationPipe());
+    app.useGlobalFilters(new AllExceptionsFilter());
+    app.use((req: { user?: unknown }, _res: unknown, next: () => void) => { req.user = { sub: SUB, sid: SID, roles: [] }; next(); });
+    await app.listen(0, '127.0.0.1');
+    const addr = app.getHttpServer().address() as { port: number };
+    const url = `http://127.0.0.1:${addr.port}/api/v1/me/export/deliver`;
+    const post = (body: unknown) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    try {
+      const okRes = await post({ requestId: g.requestId, deliveryRef: g.deliveryRef });
+      const okBody = await okRes.json();
+      expect(okRes.status).toBe(200);
+      expect(okBody.profile?.nameEn).toBe('Sami Alpha Beta');
+      expect(okBody.legalCompletenessStatus).toBe('PENDING_PROFESSIONAL_VALIDATION');
+      expect(JSON.stringify(okBody)).not.toContain(NID);
+      expect(String(okRes.headers.get('cache-control') ?? '')).toContain('no-store');
+
+      const refuseBefore = fake.audits.filter((a) => a.action === 'dsar.export_delivery_refused').length;
+      const badRes = await post({ requestId: g.requestId, deliveryRef: g.deliveryRef.slice(0, -2) + 'zz' });
+      const badBody = await badRes.json();
+      expect(badRes.status).toBe(403);
+      expect(badBody.code).toBe('DSAR_DELIVERY_REFUSED');
+      expect(JSON.stringify(badBody)).not.toContain(NID);
+      expect(fake.audits.filter((a) => a.action === 'dsar.export_delivery_refused').length).toBe(refuseBefore + 1);
+
+      // Under global pipe (whitelist: true, forbidNonWhitelisted: false default): extra body keys are STRIPPED by pipe -> valid delivery succeeds
+      const extraRes = await post({ requestId: g.requestId, deliveryRef: g.deliveryRef, extra: 1 });
+      expect(extraRes.status).toBe(200);
+      await extraRes.json();
+
+      // Missing / non-string field: rejected 400 by the validation pipe BEFORE controller, with ZERO new delivery-refusal audit rows
+      const p400Before = fake.audits.filter((a) => a.action === 'dsar.export_delivery_refused').length;
+      const nonStrRes = await post({ requestId: 123, deliveryRef: g.deliveryRef });
+      const nonStrBody = await nonStrRes.json();
+      expect(nonStrRes.status).toBe(400);
+      expect(nonStrBody.code ?? 'BAD_REQUEST').not.toBe('DSAR_DELIVERY_REFUSED');
+      expect(JSON.stringify(nonStrBody)).not.toContain(NID);
+      expect(fake.audits.filter((a) => a.action === 'dsar.export_delivery_refused').length).toBe(p400Before);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
