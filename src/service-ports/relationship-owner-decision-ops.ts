@@ -23,10 +23,13 @@
  * (break-glass roles cannot be delegated, and the delegation must be global and unscoped). An existing staff record that is offboarded or
  * inactive is refused outright and never falls through to the delegation branch. The role check happens BEFORE the relationship read and an unauthorised caller gets exactly
  * the same `{ found: false }` answer as an unknown id, so the operation is not an existence oracle. `market`, `createdAt` and `updatedAt`
- * never cross. The projected `restrictions` is mapped to the two known keys only: `purposes` as a de-duplicated string list and `familyScope`
- * filtered to the closed `DELEGATION_SCOPES` set; unknown keys and unknown/non-string values are dropped and an empty result is `null`.
- * The free-text legal fields (`reason`, `evidenceRef`, `agreementRef`, `requestedBy`, `decidedBy`, `suspendedBy`) are staff-only by contract and
- * are returned only to an authorised reviewer; free-text redaction remains the declared Q-810 follow-up.
+ * never cross. The projected `restrictions` is mapped to the two known keys only: `purposes` is a closed allow-list (`ADMIN|CARE|FINANCE|OPERATIONS`,
+ * at most `DELEGATION_PURPOSE_MAX_COUNT` = 4 de-duplicated values, each at most `DELEGATION_PURPOSE_MAX_LENGTH` = 16 characters; free text, unknown,
+ * wrong-case, over-long and over-count entries are dropped) and `familyScope` is filtered to the closed `DELEGATION_SCOPES` set; unknown keys and
+ * unknown/non-string values are dropped and an empty result is `null`. The free-text legal fields (`reason`, `evidenceRef`, `agreementRef`,
+ * `requestedBy`, `decidedBy`, `suspendedBy`) are staff-only by contract and are returned only to an authorised reviewer; their redaction/closed value
+ * sets remain the declared Q-810 follow-up pending privacy-counsel input (see Clinic `_docs/governance/Q810_F4_FREE_TEXT_LEGAL_FIELDS_PRIVACY_ANALYSIS_2026-12-30.md`),
+ * and the consumer flag stays off until then. The `purposes` allow-list here is the Q-810 technical part that ships earlier (reduces exposure only).
  *
  * Q-811 audit (P3/S7/P6): the port wiring writes ONE append-only owner AuditLog row per F2 decision and per F4 reviewer read through the optional
  * audit callback. `actor` is `svc:<verified port caller>` (`svc:local` when no caller); metadata carries domain-separated sha256 digests
@@ -49,6 +52,9 @@ export const DELEGATION_PERMISSIONS = ['VIEW_ORG', 'SCHEDULE'] as const;
 /** Purpose vocabulary of the owner decision (same closed set as `PURPOSES` in relationships/relationship-rules.ts; a unit test pins the equality). */
 export const DELEGATION_PURPOSES = ['ADMIN', 'CARE', 'FINANCE', 'OPERATIONS'] as const;
 export type DelegationPurpose = (typeof DELEGATION_PURPOSES)[number];
+/** Q-810 (technical part): bounds of the F4-projected `restrictions.purposes` allow-list (closed set; at most the four values, 16 chars max each). */
+export const DELEGATION_PURPOSE_MAX_LENGTH = 16;
+export const DELEGATION_PURPOSE_MAX_COUNT = 4;
 
 /** Owner identity roles (same set as `IDENTITY_ROLES` in organization-registry/identity-access.ts; a unit test pins the equality). */
 export const RELATIONSHIP_REVIEWER_ROLES = ['super_admin', 'identity_provider_steward', 'identity_org_steward', 'identity_workforce_steward'] as const;
@@ -388,8 +394,14 @@ function projectRestrictions(raw: unknown): { familyScope?: string[]; purposes?:
     if (list.length) out.familyScope = [...new Set(list)];
   }
   if (Array.isArray(raw.purposes)) {
-    const list = raw.purposes.filter((v): v is string => typeof v === 'string');
-    if (list.length) out.purposes = [...new Set(list)];
+    // Q-810 technical part: only the closed purpose vocabulary crosses; bounded length and count, de-duplicated, row order.
+    const list: string[] = [];
+    for (let i = 0; i < raw.purposes.length && list.length < DELEGATION_PURPOSE_MAX_COUNT; i += 1) {
+      const v = raw.purposes[i];
+      if (typeof v !== 'string' || v.length > DELEGATION_PURPOSE_MAX_LENGTH || !(DELEGATION_PURPOSES as readonly string[]).includes(v) || list.includes(v)) continue;
+      list.push(v);
+    }
+    if (list.length) out.purposes = list;
   }
   return Object.keys(out).length ? out : null;
 }
