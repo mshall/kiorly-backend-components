@@ -66,34 +66,51 @@ const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v ==
 async function fromSource<T>(fn: () => Promise<T>): Promise<T> {
   try { return await fn(); } catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(503, 'DEPENDANT_OWNER_READ_UNAVAILABLE', 'Dependant owner read is unavailable'); }
 }
+/** Any hostile row getter/Proxy read error after the source resolves becomes the same fixed 503 (no raw message, no cause). */
+function guardRow<T>(fn: () => T): T {
+  try { return fn(); } catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(503, 'DEPENDANT_OWNER_READ_UNAVAILABLE', 'Dependant owner read is unavailable'); }
+}
 const hasText = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 
 function pairInput(raw: unknown): { sub: string; dependantId: string } {
-  if (!isPlain(raw)) throw badRequest('INVALID_INPUT', 'input must be a plain object');
-  const o = raw;
-  let keys: string[]; let sub: unknown; let dependantId: unknown;
-  try { keys = Object.keys(o); sub = o.sub; dependantId = o.dependantId; } catch { throw badRequest('INVALID_INPUT', 'input is not readable'); }
-  if (keys.length !== 2 || !keys.includes('sub') || !keys.includes('dependantId')) throw badRequest('INVALID_INPUT', 'input keys must be exactly sub and dependantId');
-  if (!hasText(sub, DEPENDANT_SUB_MAX)) throw badRequest('INVALID_INPUT', 'sub is invalid');
-  if (typeof dependantId !== 'string' || !SAFE_ID.test(dependantId)) throw badRequest('INVALID_INPUT', 'dependantId is invalid');
-  return { sub: sub as string, dependantId };
+  try {
+    if (!isPlain(raw)) throw badRequest('INVALID_INPUT', 'input must be a plain object');
+    const o = raw;
+    let keys: string[]; let sub: unknown; let dependantId: unknown;
+    try { keys = Object.keys(o); sub = o.sub; dependantId = o.dependantId; } catch { throw badRequest('INVALID_INPUT', 'input is not readable'); }
+    if (keys.length !== 2 || !keys.includes('sub') || !keys.includes('dependantId')) throw badRequest('INVALID_INPUT', 'input keys must be exactly sub and dependantId');
+    if (!hasText(sub, DEPENDANT_SUB_MAX)) throw badRequest('INVALID_INPUT', 'sub is invalid');
+    if (typeof dependantId !== 'string' || !SAFE_ID.test(dependantId)) throw badRequest('INVALID_INPUT', 'dependantId is invalid');
+    return { sub: sub as string, dependantId };
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw badRequest('INVALID_INPUT', 'input is invalid');
+  }
 }
 
 interface LabelInput { sub: string; ids: string[]; locale: 'en' | 'ar' }
 function labelsInput(raw: unknown): LabelInput {
-  if (!isPlain(raw)) throw badRequest('INVALID_INPUT', 'input must be a plain object');
-  const o = raw;
-  let keys: string[]; let sub: unknown; let idsRaw: unknown; let localeRaw: unknown;
-  try { keys = Object.keys(o); sub = o.sub; idsRaw = o.ids; localeRaw = o.locale; } catch { throw badRequest('INVALID_INPUT', 'input is not readable'); }
-  if (!keys.every((k) => k === 'sub' || k === 'ids' || k === 'locale')) throw badRequest('INVALID_INPUT', 'input keys must be sub, ids and optional locale');
-  if (!hasText(sub, DEPENDANT_SUB_MAX)) throw badRequest('INVALID_INPUT', 'sub is invalid');
-  if (!Array.isArray(idsRaw) || idsRaw.length < 1 || idsRaw.length > DEPENDANT_LABELS_MAX) throw badRequest('INVALID_INPUT', `ids must hold 1 to ${DEPENDANT_LABELS_MAX} ids`);
-  const ids: string[] = [];
-  for (const id of idsRaw) { if (typeof id !== 'string' || !SAFE_ID.test(id)) throw badRequest('INVALID_INPUT', 'ids holds an invalid id'); ids.push(id); }
-  if (new Set(ids).size !== ids.length) throw badRequest('INVALID_INPUT', 'ids must not repeat');
-  let locale: 'en' | 'ar' = 'en';
-  if (localeRaw !== undefined) { if (localeRaw !== 'en' && localeRaw !== 'ar') throw badRequest('INVALID_INPUT', 'locale must be en or ar'); locale = localeRaw; }
-  return { sub: sub as string, ids, locale };
+  try {
+    if (!isPlain(raw)) throw badRequest('INVALID_INPUT', 'input must be a plain object');
+    const o = raw;
+    let keys: string[]; let sub: unknown; let idsRaw: unknown; let localeRaw: unknown;
+    try { keys = Object.keys(o); sub = o.sub; idsRaw = o.ids; localeRaw = o.locale; } catch { throw badRequest('INVALID_INPUT', 'input is not readable'); }
+    if (!keys.every((k) => k === 'sub' || k === 'ids' || k === 'locale')) throw badRequest('INVALID_INPUT', 'input keys must be sub, ids and optional locale');
+    if (!hasText(sub, DEPENDANT_SUB_MAX)) throw badRequest('INVALID_INPUT', 'sub is invalid');
+    // read the length and the elements exactly once inside this try: a throwing getter/Proxy/revoked Proxy is a 400, never a raw error
+    let idsLength: number; let idsArr: unknown[];
+    try { idsLength = (idsRaw as { length?: unknown })?.length as number; idsArr = Array.from(idsRaw as ArrayLike<unknown>); } catch { throw badRequest('INVALID_INPUT', 'ids is not readable'); }
+    if (!Array.isArray(idsRaw) || idsLength < 1 || idsLength > DEPENDANT_LABELS_MAX || idsArr.length !== idsLength) throw badRequest('INVALID_INPUT', `ids must hold 1 to ${DEPENDANT_LABELS_MAX} ids`);
+    const ids: string[] = [];
+    for (const id of idsArr) { if (typeof id !== 'string' || !SAFE_ID.test(id)) throw badRequest('INVALID_INPUT', 'ids holds an invalid id'); ids.push(id); }
+    if (new Set(ids).size !== ids.length) throw badRequest('INVALID_INPUT', 'ids must not repeat');
+    let locale: 'en' | 'ar' = 'en';
+    if (localeRaw !== undefined) { if (localeRaw !== 'en' && localeRaw !== 'ar') throw badRequest('INVALID_INPUT', 'locale must be en or ar'); locale = localeRaw; }
+    return { sub: sub as string, ids, locale };
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw badRequest('INVALID_INPUT', 'input is invalid');
+  }
 }
 
 /** The one expiry rule (same as `assertGuardian` / `family-hub-core.majorityAt`): ends AT the instant; absent expiry falls back to 18th birthday. */
@@ -137,7 +154,7 @@ function authorityOf(row: Record<string, unknown> | null | undefined, sub: strin
 export async function dependantAuthority(db: DependantAuthorityDelegate, input: unknown, now: Date): Promise<DependantAuthorityAnswer> {
   const { sub, dependantId } = pairInput(input);
   const row = await fromSource(() => db.findFirst({ where: { id: dependantId, guardianSub: sub, deletedAt: null }, select: { ...SAFE_SELECT.authority } }));
-  return authorityOf(row, sub, dependantId, now);
+  return guardRow(() => authorityOf(row, sub, dependantId, now));
 }
 
 function resolvedName(row: Record<string, unknown>, locale: 'en' | 'ar'): string | null {
@@ -160,24 +177,26 @@ function relationshipOf(row: Record<string, unknown>): string | null {
 export async function dependantLabels(db: DependantLabelsDelegate, input: unknown, now: Date): Promise<DependantLabelsAnswer> {
   const { sub, ids, locale } = labelsInput(input);
   const rows = await fromSource(() => db.findMany({ where: { guardianSub: sub, deletedAt: null, id: { in: ids } }, select: { ...SAFE_SELECT.labels } }));
-  const byId = new Map<string, Record<string, unknown>>();
-  for (const row of rows) {
-    if (!row || typeof row !== 'object') continue;
-    const r = row as Record<string, unknown>;
-    if (typeof r.id !== 'string' || r.guardianSub !== sub || r.deletedAt !== null) continue;
-    const m = majorityMs(r);
-    if (m === null || m <= now.getTime()) continue; // authority ended: no presentation
-    byId.set(r.id, r);
-  }
-  const items: DependantLabelItem[] = [];
-  for (const id of ids) {
-    const r = byId.get(id);
-    if (!r) continue;
-    const name = resolvedName(r, locale);
-    if (!name) continue;
-    items.push({ id, name, relationship: relationshipOf(r) });
-  }
-  return { items };
+  return guardRow(() => {
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const r = row as Record<string, unknown>;
+      if (typeof r.id !== 'string' || r.guardianSub !== sub || r.deletedAt !== null) continue;
+      const m = majorityMs(r);
+      if (m === null || m <= now.getTime()) continue; // authority ended: no presentation
+      byId.set(r.id, r);
+    }
+    const items: DependantLabelItem[] = [];
+    for (const id of ids) {
+      const r = byId.get(id);
+      if (!r) continue;
+      const name = resolvedName(r, locale);
+      if (!name) continue;
+      items.push({ id, name, relationship: relationshipOf(r) });
+    }
+    return { items };
+  });
 }
 
 /**
@@ -185,17 +204,22 @@ export async function dependantLabels(db: DependantLabelsDelegate, input: unknow
  * Available only for an ACTIVE verified guardian (evidence present, not expired); the answer carries the resolved full name and gender
  * only — no DOB, expiry, evidence, relationship or guardian value. Every unavailable case (unknown, other guardian, deleted, expired,
  * unverified) gets the same `{ available:false, dependantId, reasonCodes:['AUTHORITY_NOT_ACTIVE'] }`; an active guardian whose row cannot
- * yield a usable name/gender gets `MINIMUM_PROJECTION_UNAVAILABLE`, never a partial projection.
+ * yield a usable name AND a usable non-empty gender (null, absent, blank or non-string gender included) gets `MINIMUM_PROJECTION_UNAVAILABLE`,
+ * never a partial projection. Hostile input getters/Proxies and hostile row getters map to the fixed 400 `INVALID_INPUT` / 503
+ * `DEPENDANT_OWNER_READ_UNAVAILABLE` codes with no raw message (B2).
  */
 export async function dependantBookingIdentity(db: DependantAuthorityDelegate, input: unknown, now: Date): Promise<DependantBookingIdentityAnswer> {
   const { sub, dependantId } = pairInput(input);
   const row = await fromSource(() => db.findFirst({ where: { id: dependantId, guardianSub: sub, deletedAt: null }, select: { ...SAFE_SELECT.booking } }));
-  const status = authorityOf(row, sub, dependantId, now);
-  if (status.authority !== 'GUARDIAN_ACTIVE') return { available: false, dependantId, reasonCodes: ['AUTHORITY_NOT_ACTIVE'] };
-  const r = row as Record<string, unknown>;
-  const name = resolvedName(r, 'en');
-  const g = r.gender;
-  const gender = g === null || g === undefined ? null : (typeof g === 'string' && g.trim().length > 0 && g.length <= DEPENDANT_GENDER_MAX ? g.trim() : undefined);
-  if (!name || gender === undefined) return { available: false, dependantId, reasonCodes: ['MINIMUM_PROJECTION_UNAVAILABLE'] };
-  return { available: true, dependantId, fullName: name, gender, reasonCodes: ['VERIFIED_GUARDIAN'] };
+  return guardRow(() => {
+    const status = authorityOf(row, sub, dependantId, now);
+    if (status.authority !== 'GUARDIAN_ACTIVE') return { available: false, dependantId, reasonCodes: ['AUTHORITY_NOT_ACTIVE'] };
+    const r = row as Record<string, unknown>;
+    const name = resolvedName(r, 'en');
+    const g = r.gender;
+    // B1: a booking identity without a usable gender is NOT a partial identity: null, absent, blank and non-string all make the projection unavailable
+    const gender = typeof g === 'string' && g.trim().length > 0 && g.length <= DEPENDANT_GENDER_MAX ? g.trim() : null;
+    if (!name || gender === null) return { available: false, dependantId, reasonCodes: ['MINIMUM_PROJECTION_UNAVAILABLE'] };
+    return { available: true, dependantId, fullName: name, gender, reasonCodes: ['VERIFIED_GUARDIAN'] };
+  });
 }

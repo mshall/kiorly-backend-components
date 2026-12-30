@@ -280,16 +280,18 @@ describe('Q-718 dependantBookingIdentity: owner-computed minimum projection for 
     expect(new Set(outs).size).toBe(1);
   });
 
-  it('active guardian with no usable name or unusable gender fails closed as MINIMUM_PROJECTION_UNAVAILABLE (never a partial projection)', async () => {
-    for (const over of [{ nameEn: '', nameAr: null }, { nameEn: '   ', nameAr: '' }, { gender: 7 }, { gender: 'x'.repeat(40) }]) {
+  it('active guardian with no usable name or unusable gender (incl. null, absent, blank) fails closed as MINIMUM_PROJECTION_UNAVAILABLE (never a partial projection)', async () => {
+    for (const over of [{ nameEn: '', nameAr: null }, { nameEn: '   ', nameAr: '' }, { gender: 7 }, { gender: 'x'.repeat(40) }, { gender: null }, { gender: undefined }, { gender: '   ' }]) {
       const a = await call([makeRow(over)], { sub: SUB, dependantId: DID });
       expect(a).toEqual({ available: false, dependantId: DID, reasonCodes: ['MINIMUM_PROJECTION_UNAVAILABLE'] });
     }
   });
 
-  it('uses nameAr only when nameEn is empty, and accepts gender null', async () => {
-    const a = await call([makeRow({ nameEn: '', nameAr: 'قاصر', gender: null })], { sub: SUB, dependantId: DID });
-    expect(a).toEqual({ available: true, dependantId: DID, fullName: 'قاصر', gender: null, reasonCodes: ['VERIFIED_GUARDIAN'] });
+  it('uses nameAr when nameEn is empty; gender null is NOT a partial booking identity (B1: unavailable)', async () => {
+    const a = await call([makeRow({ nameEn: '   ', nameAr: 'قاصر', gender: 'FEMALE' })], { sub: SUB, dependantId: DID });
+    expect(a).toEqual({ available: true, dependantId: DID, fullName: 'قاصر', gender: 'FEMALE', reasonCodes: ['VERIFIED_GUARDIAN'] });
+    const nullGender = await call([makeRow({ nameEn: 'Synthetic Minor', gender: null })], { sub: SUB, dependantId: DID });
+    expect(nullGender).toEqual({ available: false, dependantId: DID, reasonCodes: ['MINIMUM_PROJECTION_UNAVAILABLE'] });
   });
 
   it('invalid input refused 400 before any read; source failure rejects', async () => {
@@ -302,6 +304,35 @@ describe('Q-718 dependantBookingIdentity: owner-computed minimum projection for 
     const d2 = makeDb([makeRow()]); d2.findFirst.mockRejectedValueOnce(new Error(CANARY));
     const r2 = await refusal(() => dependantBookingIdentity(d2.db, { sub: SUB, dependantId: DID }, NOW));
     expect(String(r2.msg)).not.toContain(CANARY);
+  });
+});
+
+describe('Q-718 B2 regression: hostile getters / Proxies map to fixed 400/503 codes, never raw errors', () => {
+  it('labels ids length getter throwing and revoked Proxy inputs refuse 400 INVALID_INPUT with no raw message', async () => {
+    const d = makeDb([makeRow()]);
+    const badIds = new Proxy([], { get(t, p) { if (p === 'length') throw new Error(`${CANARY} length`); return (t as any)[p]; } });
+    const r1 = await refusal(() => dependantLabels(d.db, { sub: SUB, get ids() { return badIds; } } as never, NOW));
+    expect(r1.status).toBe(400); expect(r1.code).toBe('INVALID_INPUT'); expect(r1.msg).not.toContain(CANARY); expect(r1.msg).not.toContain('length');
+    const revoked = Proxy.revocable({ sub: SUB, dependantId: DID }, {}); revoked.revoke();
+    const r2 = await refusal(() => dependantAuthority(d.db, revoked.proxy as never, NOW));
+    expect(r2.status).toBe(400); expect(r2.code).toBe('INVALID_INPUT'); expect(r2.msg).not.toContain('revoked'); expect(r2.msg).not.toContain('Proxy');
+    const r3 = await refusal(() => dependantLabels(d.db, revoked.proxy as never, NOW));
+    expect(r3.status).toBe(400); expect(r3.code).toBe('INVALID_INPUT');
+    expect(d.findFirst).not.toHaveBeenCalled(); expect(d.findMany).not.toHaveBeenCalled();
+  });
+
+  it('a row getter throwing after the source resolves maps to fixed 503 DEPENDANT_OWNER_READ_UNAVAILABLE with no cause/canary (authority, labels, booking)', async () => {
+    const base = makeRow();
+    const proxyWithThrow = (field: string) => new Proxy(base, { get(t, k) { if (k === field) throw new Error(`${CANARY} row ${field}`); return (t as any)[k]; } });
+    const d1 = makeDb([]); d1.findFirst.mockResolvedValueOnce(proxyWithThrow('evidence'));
+    const r1 = await refusal(() => dependantAuthority(d1.db, { sub: SUB, dependantId: DID }, NOW));
+    expect(r1.status).toBe(503); expect(r1.code).toBe('DEPENDANT_OWNER_READ_UNAVAILABLE'); expect(r1.msg).not.toContain(CANARY);
+    const d2 = makeDb([]); d2.findFirst.mockResolvedValueOnce(proxyWithThrow('evidence'));
+    const r2 = await refusal(() => dependantBookingIdentity(d2.db, { sub: SUB, dependantId: DID }, NOW));
+    expect(r2.status).toBe(503); expect(r2.code).toBe('DEPENDANT_OWNER_READ_UNAVAILABLE'); expect(r2.msg).not.toContain(CANARY);
+    const d3 = makeDb([]); d3.findMany.mockResolvedValueOnce([proxyWithThrow('nameEn')]);
+    const r3 = await refusal(() => dependantLabels(d3.db, { sub: SUB, ids: [DID] }, NOW));
+    expect(r3.status).toBe(503); expect(r3.code).toBe('DEPENDANT_OWNER_READ_UNAVAILABLE'); expect(r3.msg).not.toContain(CANARY);
   });
 });
 
