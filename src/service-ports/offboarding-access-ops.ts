@@ -30,7 +30,9 @@ import { revokeOffboardingRelationships } from './offboarding-relationship-store
  * organisation revokes ALL auth sessions, device tokens and unredeemed issued passport tokens of that account, including the person's
  * own patient-side use (device push stops until the device registers again), even when `relationshipsRevoked` is 0. The account can
  * sign in again immediately, and JIT grants, role delegations and token role claims are untouched: `reconciled: true` covers the four
- * tables named in `remaining` only. Provider-owned affiliations and Marketplace-owned acting contexts/consent stay in the
+ * tables named in `remaining` only, and both answers carry `reconciledScope: OFFBOARDING_RECONCILED_SCOPE` so the covered set is explicit
+ * at every consumer (H3 specialist review: nothing outside those four tables, including JIT grants, role delegations and token role claims,
+ * is asserted to be reconciled). Provider-owned affiliations and Marketplace-owned acting contexts/consent stay in the
  * provider/Marketplace transition flow. A stateless access token whose AuthSession row was never created cannot be identified by sid
  * at the owner. Callers must run this command only for a genuine departure.
  */
@@ -39,6 +41,8 @@ export const OFFBOARDING_AUDIT_RESOURCE = 'IdentityOffboarding';
 export const OFFBOARDING_AUDIT_ACTOR = 'system:offboarding';
 export const OFFBOARDING_AUDIT_OUTCOMES = ['COMPLETED', 'UNRECONCILED', 'PARTIAL_FAILURE'] as const;
 export type OffboardingAuditOutcome = (typeof OFFBOARDING_AUDIT_OUTCOMES)[number];
+/** The exact table set `reconciled: true` covers (H3). JIT grants, role delegations and token role claims are NOT reconciled here. */
+export const OFFBOARDING_RECONCILED_SCOPE = ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'] as const;
 
 /** Same fixed predicate as the unchanged `revokeOffboardingRelationships` store (a parity test compares them). */
 export const OFFBOARDING_RELATIONSHIP_STATUSES = ['ACTIVE', 'SUSPENDED', 'PENDING_COUNTERPARTY', 'UNDER_VERIFICATION'] as const;
@@ -49,10 +53,14 @@ export interface OffboardingRevokeCounts { relationshipsRevoked: number; session
 export interface OffboardingRevokeAccessAnswer extends OffboardingRevokeCounts {
   transitionId: string;
   reconciled: boolean;
+  /** The four tables `reconciled` covers; nothing outside this set is claimed. */
+  reconciledScope: (typeof OFFBOARDING_RECONCILED_SCOPE)[number][];
   reasonCodes: string[];
 }
 export interface OffboardingReconciliationAnswer {
   reconciled: boolean;
+  /** The four tables `reconciled` covers; nothing outside this set is claimed. */
+  reconciledScope: (typeof OFFBOARDING_RECONCILED_SCOPE)[number][];
   remaining: OffboardingRemaining;
   reasonCodes: string[];
 }
@@ -161,7 +169,7 @@ export async function revokeOffboardingAccess(db: OffboardingAccessDelegate, raw
       throw new PortError(409, 'OFFBOARDING_RECONCILIATION_FAILED', 'Access revocation is not reconciled', { remaining }, undefined, false);
     }
     await writeAudit(db, { transitionId: input.transitionId, scopeDigest, outcome: 'COMPLETED', counts });
-    return { transitionId: input.transitionId, ...counts, reconciled: true, reasonCodes: ['RECONCILED'] };
+    return { transitionId: input.transitionId, ...counts, reconciled: true, reconciledScope: [...OFFBOARDING_RECONCILED_SCOPE], reasonCodes: ['RECONCILED'] };
   } catch (e) {
     if (e instanceof PortError && e.code === 'OFFBOARDING_RECONCILIATION_FAILED') throw e;
     // Mid-way failure (or a failure writing the completion audit): record the counts this attempt applied, then fail closed.
@@ -173,7 +181,7 @@ export async function revokeOffboardingAccess(db: OffboardingAccessDelegate, raw
 
 /**
  * `patient-identity.offboardingReconciliation` — read-only residual-access check over the same scope and predicates as the command.
- * Answers `{ reconciled, remaining, reasonCodes }`; writes nothing and never reveals a subject value.
+ * Answers `{ reconciled, reconciledScope, remaining, reasonCodes }`; writes nothing and never reveals a subject value.
  */
 export async function reconcileOffboardingAccess(db: OffboardingAccessDelegate, raw: unknown): Promise<OffboardingReconciliationAnswer> {
   const input: OffboardingReconcileInput = validateOffboardingReconcileInput(raw);
@@ -182,6 +190,6 @@ export async function reconcileOffboardingAccess(db: OffboardingAccessDelegate, 
   return guarded(async () => {
     const remaining = await readRemaining(db, relWhere, accountSubs);
     const reconciled = !residual(remaining);
-    return { reconciled, remaining, reasonCodes: [reconciled ? 'RECONCILED' : 'RESIDUAL_ACCESS_REMAINS'] };
+    return { reconciled, reconciledScope: [...OFFBOARDING_RECONCILED_SCOPE], remaining, reasonCodes: [reconciled ? 'RECONCILED' : 'RESIDUAL_ACCESS_REMAINS'] };
   });
 }

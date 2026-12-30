@@ -195,7 +195,7 @@ describe('Q-718 F3 offboardingRevokeAccess: ordered, idempotent, reconciled revo
     const f = makeFake();
     const a = await run(f);
     expect(a).toEqual({
-      transitionId: 'tr-q718-1', relationshipsRevoked: 2, sessionsRevoked: 2, tokensRevoked: 2, deviceTokensRevoked: 2, reconciled: true, reasonCodes: ['RECONCILED'],
+      transitionId: 'tr-q718-1', relationshipsRevoked: 2, sessionsRevoked: 2, tokensRevoked: 2, deviceTokensRevoked: 2, reconciled: true, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], reasonCodes: ['RECONCILED'],
     });
     expect(f.order).toEqual([
       'identityRelationship.updateMany', 'authSession.updateMany', 'passportTokenIssue.updateMany', 'deviceToken.updateMany',
@@ -261,7 +261,7 @@ describe('Q-718 F3 offboardingRevokeAccess: ordered, idempotent, reconciled revo
   it('practitioner without an account: only relationships are revoked; session/token/device steps are skipped and count zero', async () => {
     const f = makeFake();
     const a = await run(f, goodInput({ subjectPairs: [{ sourceKind: 'PRACTITIONER', sourceId: PRAC }] }));
-    expect(a).toEqual({ transitionId: 'tr-q718-1', relationshipsRevoked: 1, sessionsRevoked: 0, tokensRevoked: 0, deviceTokensRevoked: 0, reconciled: true, reasonCodes: ['RECONCILED'] });
+    expect(a).toEqual({ transitionId: 'tr-q718-1', relationshipsRevoked: 1, sessionsRevoked: 0, tokensRevoked: 0, deviceTokensRevoked: 0, reconciled: true, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], reasonCodes: ['RECONCILED'] });
     expect(f.order).toEqual(['identityRelationship.updateMany', 'identityRelationship.count', 'auditLog.create']);
     expect(f.state.sessions.every((s) => s.sid === 'sid-3' || s.revokedAt === null)).toBe(true);
     expect(f.state.tokens.every((t) => t.revokedAt === null)).toBe(true);
@@ -273,7 +273,7 @@ describe('Q-718 F3 offboardingRevokeAccess: ordered, idempotent, reconciled revo
     const first = await run(f);
     expect(first.reconciled).toBe(true);
     const second = await run(f);
-    expect(second).toEqual({ transitionId: 'tr-q718-1', relationshipsRevoked: 0, sessionsRevoked: 0, tokensRevoked: 0, deviceTokensRevoked: 0, reconciled: true, reasonCodes: ['RECONCILED'] });
+    expect(second).toEqual({ transitionId: 'tr-q718-1', relationshipsRevoked: 0, sessionsRevoked: 0, tokensRevoked: 0, deviceTokensRevoked: 0, reconciled: true, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], reasonCodes: ['RECONCILED'] });
     expect(f.state.audits).toHaveLength(1); // duplicate COMPLETED create -> P2002 ignored, no second row
     // a different transitionId for the same already-revoked departure is a no-op with its own audit row
     const third = await run(f, goodInput({ transitionId: 'tr-q718-2' }));
@@ -304,7 +304,7 @@ describe('Q-718 F3 offboardingRevokeAccess: ordered, idempotent, reconciled revo
     expect(f.state.audits[0]).toMatchObject({ id: expect.stringMatching(/^offb_partial_failure_[0-9a-f]{24}$/), metadata: { outcome: 'PARTIAL_FAILURE', relationshipsRevoked: 2, sessionsRevoked: 0, tokensRevoked: 0, deviceTokensRevoked: 0 } });
     // retry with the same key completes; the earlier relationship revocation is not double counted and the trail keeps both attempts
     const a = await run(f);
-    expect(a).toEqual({ transitionId: 'tr-q718-1', relationshipsRevoked: 0, sessionsRevoked: 2, tokensRevoked: 2, deviceTokensRevoked: 2, reconciled: true, reasonCodes: ['RECONCILED'] });
+    expect(a).toEqual({ transitionId: 'tr-q718-1', relationshipsRevoked: 0, sessionsRevoked: 2, tokensRevoked: 2, deviceTokensRevoked: 2, reconciled: true, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], reasonCodes: ['RECONCILED'] });
     expect(f.state.audits).toHaveLength(2);
     expect(f.state.audits.map((x) => x.metadata.outcome).sort()).toEqual(['COMPLETED', 'PARTIAL_FAILURE']);
   });
@@ -323,7 +323,7 @@ describe('Q-718 F3 offboardingRevokeAccess: ordered, idempotent, reconciled revo
     expect(f.state.audits[0]).toMatchObject({ id: expect.stringMatching(/^offb_unreconciled_[0-9a-f]{24}$/), metadata: { outcome: 'UNRECONCILED', relationshipsRevoked: 2, sessionsRevoked: 2, tokensRevoked: 2, deviceTokensRevoked: 2, remaining: { relationships: 0, sessions: 1, tokens: 0, deviceTokens: 0 } } });
     // retry revokes the late session and reconciles; its COMPLETED row is added beside the UNRECONCILED one
     const a = await run(f);
-    expect(a).toEqual({ transitionId: 'tr-q718-1', relationshipsRevoked: 0, sessionsRevoked: 1, tokensRevoked: 0, deviceTokensRevoked: 0, reconciled: true, reasonCodes: ['RECONCILED'] });
+    expect(a).toEqual({ transitionId: 'tr-q718-1', relationshipsRevoked: 0, sessionsRevoked: 1, tokensRevoked: 0, deviceTokensRevoked: 0, reconciled: true, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], reasonCodes: ['RECONCILED'] });
     expect(f.state.audits).toHaveLength(2);
     expect(f.state.audits.map((x) => x.metadata.outcome).sort()).toEqual(['COMPLETED', 'UNRECONCILED']);
   });
@@ -344,7 +344,7 @@ describe('Q-718 F3 offboardingRevokeAccess: ordered, idempotent, reconciled revo
     const relUpdatesAfterFirst = f.calls.filter((c) => c.model === 'identityRelationship' && c.method === 'updateMany').length;
     // same key: the 409 was NOT stored under the idempotency key, so the handler runs again and reconciles
     const second = await clients.call('patient-identity', 'offboardingRevokeAccess', goodInput(), key);
-    expect(second).toEqual({ transitionId: 'tr-q718-1', relationshipsRevoked: 0, sessionsRevoked: 1, tokensRevoked: 0, deviceTokensRevoked: 0, reconciled: true, reasonCodes: ['RECONCILED'] });
+    expect(second).toEqual({ transitionId: 'tr-q718-1', relationshipsRevoked: 0, sessionsRevoked: 1, tokensRevoked: 0, deviceTokensRevoked: 0, reconciled: true, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], reasonCodes: ['RECONCILED'] });
     expect(f.calls.filter((c) => c.model === 'identityRelationship' && c.method === 'updateMany').length).toBe(relUpdatesAfterFirst + 1);
     // a completed answer IS stored: a third call with the same key replays it without running the handler again
     const relUpdatesAfterSecond = f.calls.filter((c) => c.model === 'identityRelationship' && c.method === 'updateMany').length;
@@ -403,9 +403,9 @@ describe('Q-718 F3 offboardingReconciliation: read-only residual-access check', 
     const dirty = makeFake();
     const a = await rec(dirty);
     expect(a).toEqual({
-      reconciled: false, remaining: { relationships: 2, sessions: 2, tokens: 2, deviceTokens: 2 }, reasonCodes: ['RESIDUAL_ACCESS_REMAINS'],
+      reconciled: false, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], remaining: { relationships: 2, sessions: 2, tokens: 2, deviceTokens: 2 }, reasonCodes: ['RESIDUAL_ACCESS_REMAINS'],
     });
-    expect(Object.keys(a).sort()).toEqual(['reasonCodes', 'reconciled', 'remaining']);
+    expect(Object.keys(a).sort()).toEqual(['reasonCodes', 'reconciled', 'reconciledScope', 'remaining']);
     expect(dirty.order.every((x) => x.endsWith('.count'))).toBe(true);
     expect(dirty.state.audits).toHaveLength(0);
     expect(JSON.stringify(a)).not.toContain(SUB);
@@ -414,7 +414,7 @@ describe('Q-718 F3 offboardingReconciliation: read-only residual-access check', 
     await (await loadOps()).revokeOffboardingAccess(clean.db, goodInput());
     clean.order.length = 0;
     const b = await rec(clean);
-    expect(b).toEqual({ reconciled: true, remaining: { relationships: 0, sessions: 0, tokens: 0, deviceTokens: 0 }, reasonCodes: ['RECONCILED'] });
+    expect(b).toEqual({ reconciled: true, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], remaining: { relationships: 0, sessions: 0, tokens: 0, deviceTokens: 0 }, reasonCodes: ['RECONCILED'] });
     expect(clean.order).toEqual(['identityRelationship.count', 'authSession.count', 'passportTokenIssue.count', 'deviceToken.count']);
   });
 
@@ -423,14 +423,14 @@ describe('Q-718 F3 offboardingReconciliation: read-only residual-access check', 
     const onlyPrac = { subjectPairs: [{ sourceKind: 'PRACTITIONER', sourceId: PRAC }] };
     // fresh state: only r1 (PRACTITIONER -> ORG) is in scope; session/token/device tables are not even queried
     const before = await rec(f, goodReconcile(onlyPrac));
-    expect(before).toEqual({ reconciled: false, remaining: { relationships: 1, sessions: 0, tokens: 0, deviceTokens: 0 }, reasonCodes: ['RESIDUAL_ACCESS_REMAINS'] });
+    expect(before).toEqual({ reconciled: false, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], remaining: { relationships: 1, sessions: 0, tokens: 0, deviceTokens: 0 }, reasonCodes: ['RESIDUAL_ACCESS_REMAINS'] });
     expect(f.order).toEqual(['identityRelationship.count']);
     f.order.length = 0;
     await (await loadOps()).revokeOffboardingAccess(f.db, goodInput(onlyPrac));
     expect(f.state.rels.find((x) => x.id === 'r1')!.status).toBe('REVOKED');
     f.order.length = 0;
     const a = await rec(f, goodReconcile(onlyPrac));
-    expect(a).toEqual({ reconciled: true, remaining: { relationships: 0, sessions: 0, tokens: 0, deviceTokens: 0 }, reasonCodes: ['RECONCILED'] });
+    expect(a).toEqual({ reconciled: true, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], remaining: { relationships: 0, sessions: 0, tokens: 0, deviceTokens: 0 }, reasonCodes: ['RECONCILED'] });
     expect(f.order).toEqual(['identityRelationship.count']);
   });
 
@@ -466,7 +466,23 @@ describe('Q-718 F3 wiring through the port registry', () => {
     const a = await (registry.get('patient-identity' as never, 'offboardingRevokeAccess') as any)(goodInput(), { port: 'patient-identity', op: 'offboardingRevokeAccess', remote: false, idempotencyKey: 'offb-k1' });
     expect(a).toMatchObject({ transitionId: 'tr-q718-1', relationshipsRevoked: 2, sessionsRevoked: 2, tokensRevoked: 2, deviceTokensRevoked: 2, reconciled: true });
     const b = await (registry.get('patient-identity' as never, 'offboardingReconciliation') as any)(goodReconcile(), { port: 'patient-identity', op: 'offboardingReconciliation', remote: false });
-    expect(b).toEqual({ reconciled: true, remaining: { relationships: 0, sessions: 0, tokens: 0, deviceTokens: 0 }, reasonCodes: ['RECONCILED'] });
+    expect(b).toEqual({ reconciled: true, reconciledScope: ['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS'], remaining: { relationships: 0, sessions: 0, tokens: 0, deviceTokens: 0 }, reasonCodes: ['RECONCILED'] });
     expect(f.state.audits).toHaveLength(1);
+  });
+});
+
+describe('Q-767 H3 specialist review: reconciledScope names the four covered tables on both answers', () => {
+  it('revoke and reconciliation answers carry the same fixed four-table scope, independent of the reconciled boolean', async () => {
+    const f = makeFake();
+    const ops = await loadOps();
+    const r = await ops.revokeOffboardingAccess(f.db, goodInput());
+    expect(r.reconciled).toBe(true);
+    expect(r.reconciledScope).toEqual(['RELATIONSHIPS', 'SESSIONS', 'PASSPORT_TOKENS', 'DEVICE_TOKENS']);
+    const dirty = makeFake();
+    const before = await ops.reconcileOffboardingAccess(dirty.db, goodReconcile());
+    expect(before.reconciled).toBe(false);
+    expect(before.reconciledScope).toEqual(r.reconciledScope);
+    const clean = await ops.reconcileOffboardingAccess(f.db, goodReconcile());
+    expect(clean.reconciledScope).toEqual(r.reconciledScope);
   });
 });

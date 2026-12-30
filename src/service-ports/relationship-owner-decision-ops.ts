@@ -5,8 +5,11 @@
  * F2 `delegationDecision`: a closed, purpose- and scope-specific decision about one `DELEGATED_ACCESS` delegation (delegate account `sub`
  * acting for `principalSub`). A row counts only when it is principal-initiated (`requestedSide === 'TARGET'`) and carries at least one
  * permission the `DELEGATED_ACCESS` type allows (`VIEW_ORG`/`SCHEDULE`); a delegate-requested row (`SOURCE`) or an empty `permissions: []`
- * row never becomes an authoritative decision (delegate-initiated rows answer `DELEGATION_NOT_PRINCIPAL_INITIATED`; `restrictions.familyScope`
- * is still not validated at request time, which is a declared follow-up). It answers an acting decision only: `{ allowed, principalSub, scope, purpose, validTo? }`. No relationship
+ * row never becomes an authoritative decision (delegate-initiated rows answer `DELEGATION_NOT_PRINCIPAL_INITIATED`). `restrictions.familyScope` is
+ * validated at request time as a shape + closed-set list: a non-array, a non-string entry or any value outside `DELEGATION_SCOPES` fails the
+ * row closed (`DELEGATION_INVALID`), so an unrecognised scope value can never be silently skipped into a grant. The writer-side binding of
+ * CLINICAL to the `DELEGATED_ACCESS` type's permissions (the type allows only `VIEW_ORG`/`SCHEDULE`) remains a declared clinical-safety
+ * follow-up. It answers an acting decision only: `{ allowed, principalSub, scope, purpose, validTo? }`. No relationship
  * row, permissions, evidence reference, raw `restrictions` block, counterpart list or record id ever crosses, and a denied decision never
  * carries an expiry date. `CLINICAL` is never inferred from `PAY`/`SCHEDULE`, is granted only when explicitly listed in
  * `restrictions.familyScope`, and is decidable only for the `CARE` purpose. A row's optional `restrictions.purposes` narrows the
@@ -20,8 +23,11 @@
  * (break-glass roles cannot be delegated, and the delegation must be global and unscoped). An existing staff record that is offboarded or
  * inactive is refused outright and never falls through to the delegation branch. The role check happens BEFORE the relationship read and an unauthorised caller gets exactly
  * the same `{ found: false }` answer as an unknown id, so the operation is not an existence oracle. `market`, `createdAt` and `updatedAt`
- * never cross. The projected `restrictions` is returned as stored (it is already one of the 14 allowed base columns; mapping it to the known
- * `purposes`/`familyScope` keys is left to the privacy review, and reviewer reads add no audit row in this slice).
+ * never cross. The projected `restrictions` is mapped to the two known keys only: `purposes` as a de-duplicated string list and `familyScope`
+ * filtered to the closed `DELEGATION_SCOPES` set; unknown keys and unknown/non-string values are dropped and an empty result is `null`.
+ * The free-text legal fields (`reason`, `evidenceRef`, `agreementRef`, `requestedBy`, `decidedBy`, `suspendedBy`) are staff-only by contract and
+ * are returned only to an authorised reviewer; reviewer reads add NO audit row in this slice (declared privacy follow-up: F4 read audit + free-text
+ * redaction before any consumer is wired).
  *
  * Fail closed: invalid input is refused 400 `INVALID_INPUT` before any read; a source failure, a throwing getter or a revoked Proxy
  * becomes the fixed 503 `RELATIONSHIP_OWNER_READ_UNAVAILABLE` with no cause or value echo. Synthetic data only in tests; no schema,
@@ -112,7 +118,10 @@ function restrictionsOf(raw: unknown): RestrictionView {
     for (let i = 0; i < familyRaw.length; i += 1) {
       const v = familyRaw[i];
       if (typeof v !== 'string') return { ok: false };
-      if ((DELEGATION_SCOPES as readonly string[]).includes(v) && !scopes.includes(v as DelegationScope)) scopes.push(v as DelegationScope);
+      // Fail closed on an unknown scope value (H4 follow-up tightening): a row carrying a scope this reader does not know is invalid, not
+      // silently narrowed to its recognised entries.
+      if (!(DELEGATION_SCOPES as readonly string[]).includes(v)) return { ok: false };
+      if (!scopes.includes(v as DelegationScope)) scopes.push(v as DelegationScope);
     }
   }
   const purposesRaw = raw.purposes;
@@ -323,6 +332,21 @@ async function isIdentityReviewer(db: RelationshipReviewerDelegate, sub: string,
     && delegation.productScope === 'global' && emptyList(delegation.countries) && emptyList(delegation.verticals) && emptyList(delegation.organizations) && emptyList(delegation.tenants));
 }
 
+/** Privacy projection of the free-JSON `restrictions` column: only the two known keys cross; unknown keys/values are dropped. */
+function projectRestrictions(raw: unknown): { familyScope?: string[]; purposes?: string[] } | null {
+  if (!isPlain(raw)) return null;
+  const out: { familyScope?: string[]; purposes?: string[] } = {};
+  if (Array.isArray(raw.familyScope)) {
+    const list = raw.familyScope.filter((v): v is string => typeof v === 'string' && (DELEGATION_SCOPES as readonly string[]).includes(v));
+    if (list.length) out.familyScope = [...new Set(list)];
+  }
+  if (Array.isArray(raw.purposes)) {
+    const list = raw.purposes.filter((v): v is string => typeof v === 'string');
+    if (list.length) out.purposes = [...new Set(list)];
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function projectRow(row: Record<string, unknown> | null | undefined, relationshipId: string): RelationshipReviewerProjection | null {
   if (!row || typeof row !== 'object') return null;
   const r = row as Record<string, unknown>;
@@ -348,7 +372,7 @@ function projectRow(row: Record<string, unknown> | null | undefined, relationshi
     branchId: textOrNull(r.branchId),
     allBranches: r.allBranches,
     permissions,
-    restrictions: isPlain(r.restrictions) ? r.restrictions : null,
+    restrictions: projectRestrictions(r.restrictions),
     status: r.status,
     validFrom: validFrom.toISOString(),
     validTo: dateIsoOrNull(r.validTo),

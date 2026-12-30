@@ -194,14 +194,15 @@ describe('Q-718 F2 delegationDecision: purpose- and scope-specific delegation de
     expect(d.findMany).not.toHaveBeenCalled();
   });
 
-  it('malformed restrictions or familyScope fail closed; unknown values never grant', async () => {
+  it('malformed restrictions or familyScope fail closed; an unknown familyScope value invalidates the row (H4 tightening); an unknown purpose never grants', async () => {
     for (const restrictions of [['PAY'], 'PAY', 7, { familyScope: 'CLINICAL' }, { familyScope: ['CLINICAL'], purposes: 'CARE' }, { familyScope: [7, 'CLINICAL'] }]) {
       const a = await call([relationRow({ restrictions })], pair());
       expect(a.allowed).toBe(false);
       // a list with a non-string entry is not a valid grant list; purposes string is malformed; other shapes are invalid
       expect(['DELEGATION_INVALID', 'SCOPE_NOT_GRANTED']).toContain(a.reasonCodes[0]);
     }
-    expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL', 'PAY', 'UNKNOWN'] } })], pair())).toMatchObject({ allowed: true });
+    // H4 specialist review: an unknown familyScope value is no longer silently ignored — the row fails closed instead of being narrowed to its known entries.
+    expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL', 'PAY', 'UNKNOWN'] } })], pair())).toMatchObject({ allowed: false, reasonCodes: ['DELEGATION_INVALID'] });
     expect(await call([relationRow({ restrictions: { familyScope: ['CLINICAL'], purposes: ['CARE', 'UNKNOWN'] } })], pair())).toMatchObject({ allowed: true });
     expect(await call([relationRow({ restrictions: null })], pair())).toMatchObject({ allowed: false, reasonCodes: ['SCOPE_NOT_GRANTED'] });
     expect(await call([relationRow({ restrictions: undefined })], pair())).toMatchObject({ allowed: false, reasonCodes: ['SCOPE_NOT_GRANTED'] });
@@ -404,6 +405,23 @@ describe('Q-718 F4 relationshipReviewerProjection: scoped reviewer/legal fields,
   it('reviewer with an unknown relationship answers the same not-available shape; missing relationship never leaks a difference', async () => {
     const h = makeReviewerDb({ relationship: null });
     expect(await call(h.db, { sub: SUB, relationshipId: 'rel-missing' })).toEqual({ found: false, reasonCodes: ['RELATIONSHIP_NOT_AVAILABLE'] });
+  });
+
+  it('H4/P2 specialist review: projected restrictions carry the two known keys only; unknown keys and unknown/non-string values are dropped', async () => {
+    const row = fullRow({ restrictions: { familyScope: ['CLINICAL', 'UNKNOWN', 7, 'PAY', 'CLINICAL'], purposes: ['CARE', 'UNKNOWN', 5, 'CARE'], injected: 'canary-extra', nested: { deep: CANARY } } });
+    const h = makeReviewerDb({ relationship: row });
+    const p = (await call(h.db)).projection;
+    expect(p.restrictions).toEqual({ familyScope: ['CLINICAL', 'PAY'], purposes: ['CARE', 'UNKNOWN'] });
+    const s = JSON.stringify(p);
+    expect(s).not.toContain('injected');
+    expect(s).not.toContain('canary-extra');
+    expect(s).not.toContain('nested');
+    expect(s).not.toContain(CANARY);
+    // a non-object restrictions value, or an object with no known key, projects as null without inventing values
+    for (const restrictions of [['CLINICAL'], 'CLINICAL', 7, { unknown: ['CLINICAL'] }, { familyScope: ['UNKNOWN'] }, { purposes: 'CARE' }]) {
+      const h2 = makeReviewerDb({ relationship: fullRow({ restrictions }) });
+      expect((await call(h2.db)).projection.restrictions).toBeNull();
+    }
   });
 
   it('null restrictions/validTo and absent legal fields project as nulls without inventing values', async () => {
