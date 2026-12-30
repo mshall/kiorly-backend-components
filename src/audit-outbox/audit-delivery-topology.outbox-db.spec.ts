@@ -85,13 +85,15 @@ describe.each(MATRIX)('audit delivery topology %s, profile %s, claim mode %s', (
     expect((await rig.outboxRows(OTHER_XDB))[0].lastError).toMatch(/no subscriber for xdb\.other\.recorded\.v1 on PLATFORM/);
   });
 
-  it('a poison audit event is retried and failed by the OWNER side only (visible, bounded), and the unsubscribed side never touches it', async () => {
+  it('a poison audit event is retried and then QUARANTINED by the OWNER side only (visible, bounded; never DEAD), and the unsubscribed side never touches it', async () => {
     await rig.insertOutbox({ id: 'poison-1', type: AUDIT_RECORDED_EVENT, payload: { sourceDb: 'MARKETPLACE', targets: ['PLATFORM'], data: { v: 1, row: { id: 'p' } } } });
     await producerSide.processAll();
     expect((await rig.outboxRows(AUDIT_RECORDED_EVENT))[0]).toMatchObject({ status: 'PENDING', attempts: 0 });
     const statuses: string[] = [];
     for (let i = 0; i < 3; i++) { await ownerSide.processAll(); await producerSide.processAll(); const [r] = await rig.outboxRows(AUDIT_RECORDED_EVENT); statuses.push(`${r.status}:${r.attempts}`); await rig.makeDue(); }
-    expect(statuses).toEqual(['FAILED:1', 'FAILED:2', 'DEAD:3']);
+    // Q-715 slice 2: an audit event is never DEAD; at the attempt cap it is QUARANTINED (outstanding, visible) and still not applied.
+    expect(statuses).toEqual(['FAILED:1', 'FAILED:2', 'QUARANTINED:3']);
+    expect(statuses.every((s) => !s.startsWith('DEAD:'))).toBe(true);
     expect(await rig.ownerAuditRows()).toHaveLength(0);
   });
 
@@ -102,6 +104,15 @@ describe.each(MATRIX)('audit delivery topology %s, profile %s, claim mode %s', (
       await producerSide.processAll();
       const byId = Object.fromEntries((await rig.outboxRows()).map((r) => [r.id, r.status]));
       expect(byId).toEqual({ 'aud-capped': 'PENDING', 'oth-capped': 'DEAD' });
+    });
+    it('lease sweep on the SUBSCRIBED owner side: an audit row at the cap with an expired lease is QUARANTINED (never DEAD), while another xdb type at the cap is DEAD', async () => {
+      await rig.insertOutbox({ id: 'aud-owner-capped', type: AUDIT_RECORDED_EVENT, attempts: 3, leaseExpired: true });
+      await rig.insertOutbox({ id: 'oth-owner-capped', type: OTHER_XDB, attempts: 3, leaseExpired: true });
+      await ownerSide.processAll();
+      const byId = Object.fromEntries((await rig.outboxRows()).map((r) => [r.id, r.status]));
+      expect(byId['aud-owner-capped']).toBe('QUARANTINED');
+      expect(byId['aud-owner-capped']).not.toBe('DEAD');
+      expect(byId['oth-owner-capped']).toBe('DEAD'); // unchanged generic rule
     });
   }
 

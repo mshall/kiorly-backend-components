@@ -44,7 +44,7 @@ export const DEFAULT_DRAIN_TIMEOUT_MS = 3_000;
 const UNBOUNDED_SQL = `
 SELECT
   COUNT(*)::int AS "pending",
-  COUNT(*) FILTER (WHERE "status" = 'DEAD')::int AS "dead",
+  COUNT(*) FILTER (WHERE "status" IN ('DEAD', 'QUARANTINED'))::int AS "dead",
   CASE
     WHEN COUNT(*) FILTER (WHERE ("payload" #>> '{data,row,createdAt}') IS NULL OR ("payload" #>> '{data,row,createdAt}') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$') > 0 THEN NULL
     ELSE to_char(MIN(CASE WHEN ("payload" #>> '{data,row,createdAt}') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$' THEN ("payload" #>> '{data,row,createdAt}')::timestamptz END) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
@@ -54,7 +54,7 @@ WHERE "type" = $1
   AND "status" <> 'SENT'`;
 
 /**
- * Unbounded drain state of ONE outbox: every audit event not yet SENT (PENDING, FAILED, DEAD or any other unfinished status).
+ * Unbounded drain state of ONE outbox: every audit event not yet SENT (PENDING, FAILED, DEAD, QUARANTINED or any other unfinished status; Q-715 slice 2 counts QUARANTINED inside `dead`).
  * Returns `{ pending, dead, oldest }` with `oldest` as canonical ISO-8601 (UTC) or null. Throws on a failed query, a missing row or an unusable result.
  */
 export async function auditDrainState(client: AuditChainDrainClient): Promise<AuditPendingDrain> {

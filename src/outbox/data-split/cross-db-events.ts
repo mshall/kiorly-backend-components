@@ -6,6 +6,7 @@ import { OutboxService, outboxRelayConfig } from '../outbox.service';
 import type { EnqueueInput, OutboxHandler, OutboxRelayConfig } from '../outbox.service';
 import { claimBatch, completeClaimFailed, completeClaimSent, expireExhaustedOutboxLeases, extendOutboxLease, newOutboxOwnerId, outboxLeaseSchemaError, probeOutboxLeaseColumns } from '../outbox-claim';
 import { outboxAttemptCaps, retryDelayMs, retryPolicyFor } from '../outbox-retry-policy';
+import { decideOutboxFailure, isAuditOutboxType } from '../outbox-audit-delivery';
 import { DataClients, DbClient, SplitClient } from '../../prisma/data-split/data-clients';
 import { DatabaseName } from '../../common/consumer-inputs';
 
@@ -161,8 +162,16 @@ export async function processXdbOutbox(client: DbClient, deliver: (row: { id: st
       const attempts = row.attempts + 1;
       const policy = retryPolicyFor(row.type, relay);
       const isDead = attempts >= policy.attemptCap;
-      await c.outboxEvent.update({ where: { id: row.id }, data: { status: isDead ? 'DEAD' : 'FAILED', attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + retryDelayMs(policy, attempts, false)) } });
-      if (isDead) dead++; else failed++;
+      // Q-715 slice 2: an audit event is never DEAD (one audit-aware decision). Generic xdb types keep the exact previous DEAD rule and the
+      // existing un-jittered backoff.
+      const decision = decideOutboxFailure({
+        type: row.type, attempts, failure: err, now: new Date(), attemptCap: policy.attemptCap, backoffCapMs: policy.backoffCapMs,
+        generic: { dead: isDead, delayMs: retryDelayMs(policy, attempts, false) },
+      });
+      await c.outboxEvent.update({ where: { id: row.id }, data: { status: decision.status, attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + decision.delayMs) } });
+      if (decision.quarantined) { dead++; relayLog.warn(`outbox ${row.id} ${row.type} QUARANTINED after ${attempts} attempts (${decision.reason})`); }
+      else if (decision.dead) dead++;
+      else failed++;
     }
   }
   return { processed: rows.length, sent, failed, dead };
@@ -184,7 +193,12 @@ async function processXdbOutboxLease(c: any, deliver: (row: { id: string; type: 
   const token = opts?.token ?? randomUUID();
   let dead = 0;
   const exhausted = await expireExhaustedOutboxLeases(c, outboxAttemptCaps(relay), 'only-xdb', undefined, opts?.excludeTypes);
-  for (const r of exhausted) { dead++; relayLog.error(`outbox ${r.id} ${r.type} DEAD after ${r.attempts} attempts (lease expired at the attempt cap)`); }
+  for (const r of exhausted) {
+    dead++;
+    // Q-715 slice 2: an audit event at the cap is QUARANTINED (outstanding, operator-visible), never DEAD; other types keep DEAD.
+    if (isAuditOutboxType(r.type)) relayLog.warn(`outbox ${r.id} ${r.type} QUARANTINED after ${r.attempts} attempts (lease expired at the attempt cap)`);
+    else relayLog.error(`outbox ${r.id} ${r.type} DEAD after ${r.attempts} attempts (lease expired at the attempt cap)`);
+  }
   const rows = await claimBatch(c, { limit, leaseMs: relay.leaseMs, owner, token, caps: outboxAttemptCaps(relay), target: 'only-xdb', excludeTypes: opts?.excludeTypes, fair: true });
   if (!rows.length) return { processed: 0, sent: 0, failed: 0, dead };
   const hb = setInterval(() => { void extendOutboxLease(c, token, relay.leaseMs).catch((e) => relayLog.warn(`xdb outbox lease heartbeat failed: ${String((e as Error)?.message ?? e)}`)); }, Math.max(20, Math.floor(relay.leaseMs / 3)));
@@ -203,8 +217,15 @@ async function processXdbOutboxLease(c: any, deliver: (row: { id: string; type: 
         const policy = retryPolicyFor(row.type, relay);
         const isDead = attempts >= policy.attemptCap;
         const backoff = retryDelayMs(policy, attempts, relay.jitter);
-        if (!(await completeClaimFailed(c, { id: row.id, token, dead: isDead, error: msg, backoffMs: backoff }))) { lost(row); continue; }
-        if (isDead) { dead++; relayLog.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts`); } else failed++;
+        // Q-715 slice 2: audit rows retry or QUARANTINE (never DEAD); other xdb types keep the exact previous DEAD rule.
+        const decision = decideOutboxFailure({
+          type: row.type, attempts, failure: err, now: new Date(), attemptCap: policy.attemptCap, backoffCapMs: policy.backoffCapMs,
+          generic: { dead: isDead, delayMs: backoff },
+        });
+        if (!(await completeClaimFailed(c, { id: row.id, token, dead: decision.dead, error: msg, backoffMs: decision.delayMs, ...(decision.audit ? { status: decision.status } : {}) }))) { lost(row); continue; }
+        if (decision.quarantined) { dead++; relayLog.warn(`outbox ${row.id} ${row.type} QUARANTINED after ${attempts} attempts (${decision.reason})`); }
+        else if (decision.dead) { dead++; relayLog.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts`); }
+        else failed++;
       }
     }
   } finally { clearInterval(hb); }
