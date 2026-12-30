@@ -5,6 +5,7 @@ import { AuthUser } from '../common/auth';
 import { badRequest, conflict, forbidden, notFound } from '../common/errors';
 import { newId } from '../common/ids';
 import { PrismaService } from '../prisma/prisma.service';
+import { OUTBOX_DEAD_STATUSES } from '../outbox/outbox-public';
 import { ZoneReads } from '../prisma/zone-reads';
 import { assertControlCenterCapability } from '../ops/ops-public';
 import {
@@ -314,7 +315,7 @@ export class EnterpriseOpsService {
     const [pending, failed, dead, openIncidents, openCompliance, supportRows] = await Promise.all([
       this.prisma.outboxEvent.count({ where: { status: 'PENDING' } }),
       this.prisma.outboxEvent.count({ where: { status: 'FAILED' } }),
-      this.prisma.outboxEvent.count({ where: { status: 'DEAD' } }),
+      this.prisma.outboxEvent.count({ where: { status: { in: [...OUTBOX_DEAD_STATUSES] } } }), // Q-715 slice 2: dead includes QUARANTINED audit rows
       this.prisma.controlCenterIncident.count({ where: { status: { notIn: ['CLOSED', 'RESOLVED'] } } }),
       this.prisma.controlCenterComplianceItem.count({ where: { status: { in: ['OPEN', 'IN_REMEDIATION'] } } }),
       this.prisma.controlCenterSupportTicket.findMany({

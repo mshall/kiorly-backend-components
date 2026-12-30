@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../common/auth';
 import { PrismaService } from '../prisma/prisma.service';
+import { OUTBOX_DEAD_STATUSES } from '../outbox/outbox-public';
 import { ZoneReads } from '../prisma/zone-reads';
 import { lanesFor, RESOLUTION_FLAG } from '../common/resolution-center-core';
 import { FlagsService } from '../control-plane/control-plane-public';
@@ -91,7 +92,7 @@ export class OpsQueueBoardService {
     switch (q.id) {
       case 'partners': return this.simple(this.prisma.partnerConnection, { status: 'AWAITING_APPROVAL', ...market }, 'createdAt');
       case 'flags': return this.simple(this.prisma.flagChangeRequest, { status: 'PENDING' }, 'createdAt');
-      case 'outbox': return this.simple(this.prisma.outboxEvent, { status: 'DEAD' }, 'createdAt');
+      case 'outbox': return this.simple(this.prisma.outboxEvent, { status: { in: [...OUTBOX_DEAD_STATUSES] } }, 'createdAt'); // Q-715 slice 2: dead letters include QUARANTINED audit rows
       case 'labHolds': return this.simple(this.prisma.labResultHold, { status: 'HELD' }, 'createdAt');
       case 'leads': return this.leads(u, f, market);
       case 'support': return this.support(u, f, market, now);

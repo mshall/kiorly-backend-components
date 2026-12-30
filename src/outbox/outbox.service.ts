@@ -5,6 +5,7 @@ import { cfg } from '../common/config';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { INTERNAL_CONTRACT_EVENTS, RECORD_ONLY_EVENTS } from './internal-events';
 import { NonRetryableOutboxError, OutboxCancelledError, outboxAttemptCaps, retryDelayMs, retryPolicyFor } from './outbox-retry-policy';
+import { OUTBOX_DEAD_STATUSES, decideOutboxFailure, isAuditOutboxType } from './outbox-audit-delivery';
 import {
   OUTBOX_LEASE_COLUMNS,
   OutboxClaimClient,
@@ -259,7 +260,12 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     // Rows already at the attempt cap whose lease is gone are DEAD: a poison row that kills the process on every claim still terminates.
     const types = this.scopeTypes();
     const exhausted = await expireExhaustedOutboxLeases(this.claimClient, outboxAttemptCaps(c), target, types);
-    for (const r of exhausted) { dead++; this.log.error(`outbox ${r.id} ${r.type} DEAD after ${r.attempts} attempts (lease expired at the attempt cap)`); }
+    for (const r of exhausted) {
+      dead++;
+      // Q-715 slice 2: an audit event at the cap is QUARANTINED (outstanding, operator-visible), never DEAD; other types keep DEAD.
+      if (isAuditOutboxType(r.type)) this.log.warn(`outbox ${r.id} ${r.type} QUARANTINED after ${r.attempts} attempts (lease expired at the attempt cap)`);
+      else this.log.error(`outbox ${r.id} ${r.type} DEAD after ${r.attempts} attempts (lease expired at the attempt cap)`);
+    }
     const rows = await claimBatch(this.claimClient, { limit, leaseMs: c.leaseMs, owner: this.ownerId, token, caps: outboxAttemptCaps(c), target, fair: true, ...(types ? { types } : {}) });
     if (rows.length) this.lastClaimAt = Date.now();
     if (!rows.length) return { processed: 0, sent: 0, failed: 0, dead };
@@ -326,8 +332,20 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     const cancelled = failure instanceof OutboxCancelledError;
     const isDead = cancelled || nonRetryable || attempts >= policy.attemptCap;
     const backoff = retryDelayMs(policy, attempts, this.relayCfg.jitter);
-    const ok = await completeClaimFailed(this.claimClient, { id: row.id, token, dead: isDead, error: msg, backoffMs: cancelled ? 0 : backoff });
+    // Q-715 slice 2: ONE audit-aware decision. Audit rows are FAILED (retry, capped-jitter backoff) or QUARANTINED, never DEAD; every other type
+    // gets the same generic outcome as before (byte-identical: DEAD on non-retryable/cancel/cap, else FAILED with the existing backoff).
+    const decision = decideOutboxFailure({
+      type: row.type, attempts, failure, now: new Date(), attemptCap: policy.attemptCap, backoffCapMs: policy.backoffCapMs,
+      generic: { dead: isDead, delayMs: cancelled ? 0 : backoff },
+    });
+    const ok = await completeClaimFailed(this.claimClient, {
+      id: row.id, token, dead: decision.dead, error: msg, backoffMs: decision.delayMs, ...(decision.audit ? { status: decision.status } : {}),
+    });
     if (!ok) { this.noteLeaseLost(row); return 'lost'; }
+    if (decision.audit) {
+      if (decision.quarantined) { this.log.warn(`outbox ${row.id} ${row.type} QUARANTINED after ${attempts} attempts (${decision.reason})`); return 'dead'; }
+      return 'failed';
+    }
     if (cancelled) {
       // A cancel is a completion, not a failed attempt: the claim already incremented attempts, hand that attempt back.
       await this.prisma.outboxEvent.updateMany({ where: { id: row.id, status: 'DEAD', lastError: msg }, data: { attempts: { decrement: 1 } } }).catch(() => undefined);
@@ -352,17 +370,25 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
       const nonRetryable = err instanceof NonRetryableOutboxError;
       const cancelled = err instanceof OutboxCancelledError;
       const isDead = cancelled || nonRetryable || attempts >= policy.attemptCap;
+      const decision = decideOutboxFailure({
+        type: row.type, attempts, failure: err, now: new Date(), attemptCap: policy.attemptCap, backoffCapMs: policy.backoffCapMs,
+        generic: { dead: isDead, delayMs: cancelled ? 0 : retryDelayMs(policy, attempts, false) }, // claim-mode-off backoff is the existing un-jittered one
+      });
       await this.prisma.outboxEvent.update({
         where: { id: row.id },
-        data: { status: isDead ? 'DEAD' : 'FAILED', attempts: cancelled ? row.attempts : attempts, lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + (cancelled ? 0 : retryDelayMs(policy, attempts, false))) },
+        data: { status: decision.status, attempts: decision.audit ? attempts : (cancelled ? row.attempts : attempts), lastError: String(err instanceof Error ? err.message : err).slice(0, 500), nextAttemptAt: new Date(Date.now() + decision.delayMs) },
       });
+      if (decision.audit) {
+        if (decision.quarantined) this.log.warn(`outbox ${row.id} ${row.type} QUARANTINED after ${attempts} attempts (${decision.reason})`);
+        return decision.quarantined ? 'dead' : 'failed';
+      }
       if (cancelled) this.log.log(`outbox ${row.id} ${row.type} cancelled (${String(err instanceof Error ? err.message : err).slice(0, 120)})`);
       else if (isDead) this.log.error(`outbox ${row.id} ${row.type} DEAD after ${attempts} attempts${nonRetryable ? ' (non-retryable)' : ''}`);
       return isDead ? 'dead' : 'failed';
     }
   }
 
-  /** Ops replay (KXM-OP-03). Resets DEAD/FAILED rows and delivers immediately. In lease mode the row is reset (lease cleared) and re-claimed through the same primitive, so an ops replay cannot race the relay. */
+  /** Ops replay (KXM-OP-03). Resets DEAD/FAILED/QUARANTINED rows and delivers immediately. In lease mode the row is reset (lease cleared) and re-claimed through the same primitive, so an ops replay cannot race the relay. */
   async replay(id: string): Promise<{ ok: boolean; status?: string }> {
     const lease = await this.resolveLease();
     if (!lease) {
@@ -385,14 +411,17 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   list(q: { status?: string; type?: string; take?: number }) {
-    return this.prisma.outboxEvent.findMany({ where: { ...(q.status ? { status: q.status } : {}), ...(q.type ? { type: q.type } : {}) }, orderBy: { createdAt: 'desc' }, take: Math.min(q.take ?? 50, 200) });
+    // Q-715 slice 2: the dead-letter filter ("DEAD") also returns QUARANTINED audit rows, so an operator listing dead letters cannot miss them; any
+    // other status stays an exact match (and "QUARANTINED" can be requested on its own).
+    const statusWhere = !q.status ? {} : q.status === 'DEAD' ? { status: { in: [...OUTBOX_DEAD_STATUSES] } } : { status: q.status };
+    return this.prisma.outboxEvent.findMany({ where: { ...statusWhere, ...(q.type ? { type: q.type } : {}) }, orderBy: { createdAt: 'desc' }, take: Math.min(q.take ?? 50, 200) });
   }
 
   async stats(): Promise<{ pending: number; failed: number; dead: number; lagMs: number; lagAlert: boolean; relay: OutboxRelayStats }> {
     const [pending, failed, dead, oldest] = await Promise.all([
       this.prisma.outboxEvent.count({ where: { status: 'PENDING' } }),
       this.prisma.outboxEvent.count({ where: { status: 'FAILED' } }),
-      this.prisma.outboxEvent.count({ where: { status: 'DEAD' } }),
+      this.prisma.outboxEvent.count({ where: { status: { in: [...OUTBOX_DEAD_STATUSES] } } }), // Q-715 slice 2: dead includes QUARANTINED audit rows
       this.prisma.outboxEvent.findFirst({ where: { status: { in: ['PENDING', 'FAILED'] } }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }),
     ]);
     const lagMs = oldest ? Date.now() - oldest.createdAt.getTime() : 0;

@@ -1,0 +1,188 @@
+/**
+ * Q-715 (AH-C2-P12-19-AUDIT-DEAD / OUTBOX-PURGE / PURGE-ROW-MERGE, founder batch 30 Dec): pure audit durability policy contract.
+ * Leaf module: no Prisma, no Nest, no clock or network read at import; no row is deleted, no purge is executed, no statutory period is invented.
+ *
+ * What it fixes as ONE contract (used by the relay, the day-seal job and the operator tooling in the next Q-715 slice):
+ *  - failure classification (retryable / non-retryable / cancelled) with fixed reason codes, never an error message or payload value;
+ *  - audit delivery decision: an audit event is NEVER `DEAD`/discarded — retryable failures retry with the same capped exponential backoff + equal
+ *    jitter as the outbox retry policy (`retryDelayMs`), and an event is `QUARANTINED` after the attempt cap or on a non-retryable/cancelled failure;
+ *    a quarantined event stays outstanding and visible;
+ *  - bounded processing (positive integer attempt cap, configurable backoff cap);
+ *  - age alert on the oldest outstanding audit event (operational warn/critical thresholds, fail-loud on an unknown/unusable/future oldest);
+ *  - day-seal refusal: a complete day can be sealed only when zero events are outstanding; pending, DEAD and quarantined each block it;
+ *  - operator recovery plan (DEAD/quarantined need an operator; relay-owned rows need none; an unknown status never gets "none") and an
+ *    idempotent replay reset `{ status:'PENDING', attempts:0, quarantined:false, nextAttemptAt }` only for outstanding rows;
+ *  - retention/archival policy contract: configurable archival (encrypted, owner-only access, auditable), minimisation (delivery payload kept
+ *    separate from the authoritative audit record) and an explicit approval gate; purge is disabled for ARCHIVE_ONLY, for an absent/invalid
+ *    policy and under legal hold, and PURGE_APPROVED requires approver + authority reference + approval instant + explicit retentionDays
+ *    (no default, no invented statutory period) + explicit `legalHold: false`, and is refused while `approvedAt` is in the future of the
+ *    owner clock passed into `auditPurgeAllowed` (fail closed: no usable clock means POLICY_INVALID);
+ *  - `separateAuditRecord`: authoritative `{ id, type, createdAt, data }` vs temporary delivery `{ target, attempts, leasedUntil, lastError }`.
+ */
+// Q-715 slice 2: the pure classification/delivery functions now live in the outbox kernel leaf (`outbox/outbox-audit-delivery.ts`) so every
+// outbox writer can share them without a cycle; the public API of this module is unchanged (same functions, same defaults).
+// Q-715 slice 3: the age-alert and operator-recovery policy moved to `outbox/outbox-audit-recovery.ts` for the same reason (the ops read surfaces
+// import the outbox kernel, never audit-outbox); this module re-exports the same functions and defaults, public API unchanged.
+export { classifyAuditFailure, nextAuditDelivery, AUDIT_DURABILITY_DEFAULTS, ageAlertForAudit, auditRecoveryPlan, replayAuditRow } from '../outbox/outbox-public';
+export type {
+  AuditDeliveryAction, AuditDeliveryInput, AuditFailureClass, AuditFailureClassification,
+  AuditDurabilityPolicy, AuditAgeState, AuditAgeAlert, AuditRecoveryRow, AuditRecoveryAction, AuditRecoveryPlan, AuditReplayResult,
+} from '../outbox/outbox-public';
+
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const hasText = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
+const nonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+function canonicalIso(v: unknown): v is string {
+  if (typeof v !== 'string' || !ISO_UTC.test(v)) return false;
+  const t = Date.parse(v);
+  return Number.isFinite(t) && new Date(t).toISOString() === v;
+}
+
+// ── day seal ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+export interface AuditSealState { pending: number; dead?: number; quarantined?: number }
+export interface AuditSealDecision { verdict: 'SEAL' | 'REFUSE'; reasons: string[]; outstanding: number }
+
+/**
+ * `pending` is every audit event not yet SENT (it already includes DEAD and quarantined rows); `dead` and `quarantined` are informative subsets.
+ * SEAL only at zero outstanding. Unusable counts throw (fail closed) rather than sealing.
+ */
+export function auditDaySealDecision(state: AuditSealState): AuditSealDecision {
+  if (!isPlain(state)) throw new Error('auditDaySealDecision: state is required');
+  const { pending, dead = 0, quarantined = 0 } = state;
+  if (!nonNegInt(pending) || !nonNegInt(dead) || !nonNegInt(quarantined) || dead + quarantined > pending) throw new Error('auditDaySealDecision: unusable audit outstanding state');
+  if (pending === 0) return { verdict: 'SEAL', reasons: [], outstanding: 0 };
+  const reasons: string[] = [];
+  if (pending - dead - quarantined > 0) reasons.push('PENDING_DRAIN');
+  if (dead > 0) reasons.push('DEAD_OUTSTANDING');
+  if (quarantined > 0) reasons.push('QUARANTINED_OUTSTANDING');
+  return { verdict: 'REFUSE', reasons, outstanding: pending };
+}
+
+// ── retention / archival policy ──────────────────────────────────────────────────────────────────────────────────────────────────────
+export interface AuditArchivalPolicy { target: string; encryption: 'REQUIRED'; accessControl: 'OWNER_ONLY'; auditable: true }
+export interface AuditMinimisationPolicy { deliveryPayloadSeparate: true; fields?: string[] }
+export interface AuditRetentionPolicy {
+  mode: 'ARCHIVE_ONLY' | 'PURGE_APPROVED';
+  approvedBy?: string;
+  approvedAt?: string;
+  authorityRef?: string;
+  retentionDays?: number;
+  legalHold?: boolean;
+  archival: AuditArchivalPolicy;
+  minimisation: AuditMinimisationPolicy;
+}
+export type AuditRetentionValidation = { ok: true; policy: AuditRetentionPolicy } | { ok: false; errors: string[] };
+
+const TOP_KEYS = new Set(['mode', 'approvedBy', 'approvedAt', 'authorityRef', 'retentionDays', 'legalHold', 'archival', 'minimisation']);
+const ARCH_KEYS = new Set(['target', 'encryption', 'accessControl', 'auditable']);
+const MIN_KEYS = new Set(['deliveryPayloadSeparate', 'fields']);
+const FIELD_NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/** Closed policy validator; errors are fixed strings and never echo an input value. No retention period is defaulted or invented. */
+export function validateAuditRetentionPolicy(x: unknown): AuditRetentionValidation {
+  if (!isPlain(x)) return { ok: false, errors: ['policy must be a plain object'] };
+  const errors: string[] = [];
+  try {
+    const keys = Object.keys(x);
+    if (keys.some((k) => !TOP_KEYS.has(k))) errors.push('unknown policy key');
+    const mode = x.mode;
+    if (mode !== 'ARCHIVE_ONLY' && mode !== 'PURGE_APPROVED') errors.push('mode must be ARCHIVE_ONLY or PURGE_APPROVED');
+    const a = x.archival;
+    if (!isPlain(a)) errors.push('archival section is required');
+    else {
+      if (Object.keys(a).some((k) => !ARCH_KEYS.has(k))) errors.push('unknown archival key');
+      if (!hasText(a.target, 200)) errors.push('archival.target must be a non-empty string');
+      if (a.encryption !== 'REQUIRED') errors.push('archival.encryption must be REQUIRED');
+      if (a.accessControl !== 'OWNER_ONLY') errors.push('archival.accessControl must be OWNER_ONLY');
+      if (a.auditable !== true) errors.push('archival.auditable must be true');
+    }
+    const m = x.minimisation;
+    if (!isPlain(m)) errors.push('minimisation section is required');
+    else {
+      if (Object.keys(m).some((k) => !MIN_KEYS.has(k))) errors.push('unknown minimisation key');
+      if (m.deliveryPayloadSeparate !== true) errors.push('minimisation.deliveryPayloadSeparate must be true');
+      if (m.fields !== undefined && !(Array.isArray(m.fields) && m.fields.every((f) => typeof f === 'string' && FIELD_NAME.test(f)))) errors.push('minimisation.fields must hold bounded field names');
+    }
+    if (x.approvedBy !== undefined && !hasText(x.approvedBy, 200)) errors.push('approvedBy must be a non-empty string');
+    if (x.approvedAt !== undefined && !canonicalIso(x.approvedAt)) errors.push('approvedAt must be a canonical ISO UTC instant');
+    if (x.authorityRef !== undefined && !hasText(x.authorityRef, 200)) errors.push('authorityRef must be a non-empty string');
+    if (x.retentionDays !== undefined && !(typeof x.retentionDays === 'number' && Number.isInteger(x.retentionDays) && x.retentionDays >= 1 && x.retentionDays <= 36500)) errors.push('retentionDays must be an integer 1..36500');
+    if (x.legalHold !== undefined && typeof x.legalHold !== 'boolean') errors.push('legalHold must be boolean');
+    if (mode === 'PURGE_APPROVED') {
+      if (x.approvedBy === undefined) errors.push('approvedBy is required for purge');
+      if (x.approvedAt === undefined) errors.push('approvedAt is required for purge');
+      if (x.authorityRef === undefined) errors.push('authorityRef is required for purge');
+      if (x.retentionDays === undefined) errors.push('retentionDays is required for purge');
+      if (x.legalHold === undefined) errors.push('legalHold: false is required for purge');
+    }
+    if (errors.length) return { ok: false, errors };
+    const policy: AuditRetentionPolicy = {
+      mode: mode as AuditRetentionPolicy['mode'],
+      archival: { target: (a as Record<string, unknown>).target as string, encryption: 'REQUIRED', accessControl: 'OWNER_ONLY', auditable: true },
+      minimisation: { deliveryPayloadSeparate: true },
+    };
+    if (x.approvedBy !== undefined) policy.approvedBy = x.approvedBy as string;
+    if (x.approvedAt !== undefined) policy.approvedAt = x.approvedAt as string;
+    if (x.authorityRef !== undefined) policy.authorityRef = x.authorityRef as string;
+    if (x.retentionDays !== undefined) policy.retentionDays = x.retentionDays as number;
+    if (x.legalHold !== undefined) policy.legalHold = x.legalHold as boolean;
+    const mf = (m as Record<string, unknown>).fields;
+    if (mf !== undefined) policy.minimisation.fields = [...(mf as string[])];
+    return { ok: true, policy };
+  } catch { return { ok: false, errors: ['policy is not readable'] }; }
+}
+
+export interface AuditPurgeDecision { allowed: boolean; reason: 'PURGE_APPROVED' | 'ARCHIVE_ONLY' | 'LEGAL_HOLD' | 'NOT_YET_APPROVED' | 'POLICY_INVALID' }
+
+/**
+ * Purge is disabled unless an explicit PURGE_APPROVED policy with approver, authority reference, approval instant, retentionDays and
+ * `legalHold: false` exists AND the approval instant is not in the future of the owner clock `now`. A missing/invalid clock fails closed.
+ */
+export function auditPurgeAllowed(policy: unknown, now: Date): AuditPurgeDecision {
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) return { allowed: false, reason: 'POLICY_INVALID' };
+  const v = validateAuditRetentionPolicy(policy);
+  if (!v.ok) return { allowed: false, reason: 'POLICY_INVALID' };
+  if (v.policy.mode !== 'PURGE_APPROVED') return { allowed: false, reason: 'ARCHIVE_ONLY' };
+  if (v.policy.legalHold === true) return { allowed: false, reason: 'LEGAL_HOLD' };
+  const approvedMs = typeof v.policy.approvedAt === 'string' ? Date.parse(v.policy.approvedAt) : Number.NaN;
+  if (!Number.isFinite(approvedMs)) return { allowed: false, reason: 'POLICY_INVALID' };
+  if (approvedMs > now.getTime()) return { allowed: false, reason: 'NOT_YET_APPROVED' };
+  return { allowed: true, reason: 'PURGE_APPROVED' };
+}
+
+// ── authoritative record vs temporary delivery metadata ──────────────────────────────────────────────────────────────────────────────
+export interface AuditAuthoritativeRecord { id: string; type: string; createdAt: string; data: Record<string, unknown> }
+export interface AuditDeliveryMetadata { target: string; attempts: number; leasedUntil: string | null; lastError: string | null }
+export interface SeparatedAuditRecord { authoritative: AuditAuthoritativeRecord; delivery: AuditDeliveryMetadata }
+
+/**
+ * Splits one outbox row into the authoritative audit record and the temporary delivery metadata; closed keys, fresh objects.
+ * `data` is normalised through JSON, the same representation the outbox row persists (undefined members drop, NaN becomes null);
+ * a non-JSON payload (BigInt, cycle) fails with a fixed message, never a raw serializer error.
+ */
+export function separateAuditRecord(input: unknown): SeparatedAuditRecord {
+  const bad = (msg: string): Error => new Error(`separateAuditRecord: ${msg}`);
+  if (!isPlain(input)) throw bad('record must be a plain object');
+  const keys = Object.keys(input);
+  if (keys.length !== 5 || !['id', 'type', 'createdAt', 'data', 'delivery'].every((k) => keys.includes(k))) throw bad('record keys are not the closed set');
+  const id = input.id, type = input.type, createdAt = input.createdAt, data = input.data, delivery = input.delivery;
+  if (!hasText(id, 128)) throw bad('id is invalid');
+  if (!hasText(type, 128)) throw bad('type is invalid');
+  if (!canonicalIso(createdAt)) throw bad('createdAt must be a canonical ISO UTC instant');
+  if (!isPlain(data)) throw bad('data must be a plain object');
+  if (!isPlain(delivery)) throw bad('delivery must be a plain object');
+  const dk = Object.keys(delivery);
+  if (dk.length !== 4 || !['target', 'attempts', 'leasedUntil', 'lastError'].every((k) => dk.includes(k))) throw bad('delivery keys must be target, attempts, leasedUntil and lastError');
+  const target = delivery.target, attempts = delivery.attempts, leasedUntil = delivery.leasedUntil, lastError = delivery.lastError;
+  if (!hasText(target, 128)) throw bad('delivery.target is invalid');
+  if (!nonNegInt(attempts)) throw bad('delivery.attempts must be a non-negative integer');
+  if (!(leasedUntil === null || canonicalIso(leasedUntil))) throw bad('delivery.leasedUntil must be null or a canonical ISO UTC instant');
+  if (!(lastError === null || (typeof lastError === 'string' && lastError.length > 0 && lastError.length <= 500))) throw bad('delivery.lastError must be null or a bounded string');
+  let dataClone: Record<string, unknown>;
+  try { dataClone = JSON.parse(JSON.stringify(data)) as Record<string, unknown>; } catch { throw bad('data must be JSON-serialisable'); }
+  return {
+    authoritative: { id: id as string, type: type as string, createdAt: createdAt as string, data: dataClone },
+    delivery: { target: target as string, attempts: attempts as number, leasedUntil: leasedUntil as string | null, lastError: lastError as string | null },
+  };
+}

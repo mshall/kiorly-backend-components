@@ -128,11 +128,13 @@ describe.each(MATRIX)('audit replay %s, profile %s, claim mode %s', (topology, p
     expect(rows.every((r) => r.status === 'SENT' && r.attempts === 3 && r.lastError === null)).toBe(true);
   });
 
-  it('retries: past the attempt cap a never-recovering event goes DEAD visibly, the owner stays empty, and an ops replay reset after recovery delivers it once', async () => {
+  it('retries: past the attempt cap a never-recovering audit event is QUARANTINED visibly (never DEAD), the owner stays empty, and an ops replay reset after recovery delivers it once', async () => {
     const written = await writeMany(2);
     await blockOwner();
     for (let i = 0; i < 6; i++) { await owner.processAll(); await rig.makeDue(); }
-    expect((await rig.outboxRows(AUDIT_RECORDED_EVENT)).every((r) => r.status === 'DEAD')).toBe(true);
+    // Q-715 slice 2: the audit event is never DEAD; it stays outstanding as QUARANTINED until an operator replays it.
+    expect((await rig.outboxRows(AUDIT_RECORDED_EVENT)).every((r) => r.status === 'QUARANTINED')).toBe(true);
+    expect((await rig.outboxRows(AUDIT_RECORDED_EVENT)).some((r) => r.status === 'DEAD')).toBe(false);
     expect(await rig.ownerAuditRows()).toHaveLength(0);
     await unblockOwner(); await resetOutbox(); await drain(owner);
     await expectOwnerEquals(written);

@@ -207,3 +207,13 @@ describe('Operations Center queue board service: scoped aggregation (FIXTURE_TES
     expect(JSON.stringify(out)).not.toMatch(/legalName|subject|summary|phone|email/i);
   });
 });
+
+describe('Operations Center queue board: Q-715 slice 2 audit quarantine visibility (FIXTURE_TESTED)', () => {
+  it('the outbox dead-letter queue counts QUARANTINED audit rows together with DEAD (never invisible)', async () => {
+    const p = fakePrisma();
+    await svc(p).board(user(['super_admin']), {});
+    const outbox = p.touched.filter((t) => t.model === 'outboxEvent');
+    expect(outbox.length).toBeGreaterThan(0);
+    for (const t of outbox) expect(t.where).toEqual({ status: { in: ['DEAD', 'QUARANTINED'] } });
+  });
+});

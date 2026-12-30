@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { AuthUser } from '../common/auth';
 import { PrismaService } from '../prisma/prisma.service';
+import { OUTBOX_DEAD_STATUSES } from '../outbox/outbox-public';
 import { OwnerDashboardReads } from './owner-dashboard-reads';
 import { ZoneReads } from '../prisma/zone-reads';
 import { PRODUCT_PLANS_READ, type ProductKind, type ProductPlansReadPort } from '../common/ports/product-plans.port';
@@ -795,7 +796,7 @@ export class ExecutiveDashboardService {
     let dead = 0;
     let flags = 0;
     try {
-      dead = await this.prisma.outboxEvent.count({ where: { status: 'DEAD' } });
+      dead = await this.prisma.outboxEvent.count({ where: { status: { in: [...OUTBOX_DEAD_STATUSES] } } }); // Q-715 slice 2: dead includes QUARANTINED audit rows
       metrics.push(metricOk('ops.outboxDead', 'shared', dead, { note: 'OutboxEvent DEAD' }));
     } catch {
       metrics.push(metricUnavailable('ops.outboxDead', 'shared', 'OutboxEvent source unavailable'));
@@ -848,7 +849,7 @@ export class ExecutiveDashboardService {
         where: { market: f.market, status: { notIn: ['LIVE', 'REJECTED'] } },
       });
       metrics.push(metricOk('ops.backlogOpen', 'shared', flags + partnersOpen + supportOpen + dead, {
-        note: 'flag PENDING + partners in flight + support open + outbox DEAD',
+        note: 'flag PENDING + partners in flight + support open + outbox DEAD/QUARANTINED',
         limitation: 'Heterogeneous work-item sum',
       }));
     } catch {

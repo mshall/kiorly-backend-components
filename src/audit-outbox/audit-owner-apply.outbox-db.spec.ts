@@ -57,7 +57,9 @@ async function makeDb(tag: string, ddl: string, kind: 'prisma' | 'pg'): Promise<
     try { client = new PrismaService(); } finally { if (saved === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved; }
     close = async () => { await client.$disconnect().catch(() => undefined); };
   } else {
-    const pool = new Pool({ connectionString: url, max: 4 }); client = new PgOwnerClient(pool);
+    const pool = new Pool({ connectionString: url, max: 4 });
+    pool.on('error', () => { /* ORDER 20261230T0311Z: terminated idle connection (57P01) during teardown; real query errors still reject */ });
+    client = new PgOwnerClient(pool);
     close = async () => { await pool.end().catch(() => undefined); };
   }
   const ctx = { name, url, q, client, close }; made.push(ctx); return ctx;

@@ -1,7 +1,8 @@
 import { AUDIT_RECORDED_EVENT } from '../../common/audit-events';
 import {
-  AuditDrainGate, auditDrainProducer, auditDrainState, auditSealCutoff, DEFAULT_DRAIN_TIMEOUT_MS, isValidAuditDrainState,
+  AuditDrainGate, auditDrainProducer, auditDrainState, auditSealCutoff, DEFAULT_DRAIN_TIMEOUT_MS, isValidAuditDrainState, type AuditDrainProducer,
 } from './audit-chain-drain';
+import { AuditChainOwner } from './audit-chain-owner';
 
 const client = (rows: unknown, spy = jest.fn()) => ({ spy, $queryRawUnsafe: async (...a: unknown[]) => { spy(...a); if (rows instanceof Error) throw rows; return rows as any; } });
 
@@ -118,5 +119,26 @@ describe('auditSealCutoff (strictly before the oldest pending/dead audit event)'
     expect(() => auditSealCutoff(NOW, -1, { pending: 0, dead: 0, oldest: null })).toThrow(/marginMs/);
     expect(() => auditSealCutoff(NOW, Number.NaN, { pending: 0, dead: 0, oldest: null })).toThrow(/marginMs/);
     expect(() => auditSealCutoff(NOW, M, { pending: -1, dead: 0, oldest: null })).toThrow(/not usable/);
+  });
+});
+
+describe('Q-715 slice 3: AuditChainOwner.drainSnapshot (whole-chain drain read for the age-alert op)', () => {
+  const producer = (name: string, state: () => Promise<{ pending: number; dead: number; oldest: string | null }>): AuditDrainProducer => ({ name, state });
+  it('returns the aggregate whole-chain state (owner outbox + every registered producer) without touching the database', async () => {
+    const db = { $queryRawUnsafe: jest.fn(async () => { throw new Error('must not read here'); }) } as never;
+    const owner = new AuditChainOwner(db, [
+      producer('owner', async () => ({ pending: 2, dead: 1, oldest: '2026-12-30T02:00:00.000Z' })),
+      producer('marketplace', async () => ({ pending: 3, dead: 0, oldest: '2026-12-30T01:00:00.000Z' })),
+    ]);
+    await expect(owner.drainSnapshot()).resolves.toEqual({ ok: true, state: { pending: 5, dead: 1, oldest: '2026-12-30T01:00:00.000Z' } });
+    expect((db as { $queryRawUnsafe: jest.Mock }).$queryRawUnsafe).not.toHaveBeenCalled();
+  });
+  it('a failing producer is reported unavailable (names only); no producers is unavailable too — never a fake OK state', async () => {
+    const owner = new AuditChainOwner({} as never, [
+      producer('owner', async () => ({ pending: 1, dead: 0, oldest: null })),
+      producer('marketplace', async () => { throw new Error('down'); }),
+    ]);
+    await expect(owner.drainSnapshot()).resolves.toEqual({ ok: false, unavailable: ['marketplace'] });
+    await expect(new AuditChainOwner({} as never, []).drainSnapshot()).resolves.toEqual({ ok: false, unavailable: ['<no audit producer registered>'] });
   });
 });
