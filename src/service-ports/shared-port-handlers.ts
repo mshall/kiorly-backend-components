@@ -69,6 +69,9 @@ export class SharedPortHandlers implements OnModuleInit {
     this.registry.register('patient-identity', 'effectiveConsent', async (i: unknown) => this.patients.effectiveConsentRead(i));
     // Q-693 (Option B): additive consentState tri-state read on patient-identity — delegates to PatientService.consentStateRead (sibling read pattern).
     this.registry.register('patient-identity', 'consentState', async (i: unknown) => this.patients.consentStateRead(i));
+    // Q-706 (C10 follow-up, Q-693 CONSENT_CHANGED Option 1 condition (b)): additive bounded consent change-feed read on patient-identity — delegates to
+    // PatientService.consentChangesRead (same read registration pattern; no trigger is enabled by this op).
+    this.registry.register('patient-identity', 'consentChanges', async (i: unknown) => this.patients.consentChangesRead(i));
     // guardianCheck: the existing PatientService.assertGuardian (guardianSub match, soft-deleted excluded, age-of-majority expiry). Fail closed: anything
     // other than a live guardian relationship (including a missing/blank subject or dependantId) answers { allowed: false }; an unexpected failure propagates.
     this.registry.register('patient-identity', 'guardianCheck', async (i: { sub?: unknown; dependantId?: unknown } = {}) => {

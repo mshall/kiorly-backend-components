@@ -10,3 +10,11 @@ export { CONSENT_TRI_STATE_VALUES, CONSENT_TRISTATE_PORT, parseConsentTriStateAn
 export type { ConsentTriState, ConsentTriStateAnswer, ConsentTriStateReadPort } from './consent/consent-tristate';
 export { DEPENDANT_LABELS_MAX, dependantAuthority, dependantLabels, dependantBookingIdentity } from './dependant-authority-ops';
 export type { DependantAuthorityAnswer, DependantAuthorityStatus, DependantPermissions, DependantLabelItem, DependantLabelsAnswer, DependantBookingIdentityAnswer } from './dependant-authority-ops';
+export {
+  CONSENT_CHANGES_PORT, CONSENT_CHANGES_MAX_LIMIT, CONSENT_CHANGES_DEFAULT_LIMIT, CONSENT_CHANGE_ROW_FIELDS, CONSENT_CHANGES_ANSWER_FIELDS,
+  isValidConsentChangesInput, parseConsentChangesInput, parseConsentChangesAnswer, createConsentChangeFeedReadPort,
+} from './consent/consent-change-feed';
+export type {
+  ConsentChangesCursor, ConsentChangesInput, ConsentChangeRow, ConsentChangesAnswer, ConsentChangeRowInput, ConsentChangePage,
+  ConsentChangeSource, ConsentChangeFeedReadPort, ParsedConsentChangesInput,
+} from './consent/consent-change-feed';
