@@ -469,7 +469,7 @@ describe('Q-717 enumeration/oracle response equivalence and deterministic work-s
     expect(d.db.findFirst.mock.calls.length).toBe(1);
 
     // confirmAddressPhone match vs mismatch also execute identical step sequence and 1 lookup each
-    const ca = [], cb: string[] = [];
+    const ca: string[] = [], cb: string[] = [];
     const fCa = m.createIdentityPhoneOwnerOps({ patientProfile: makeDb(baseProfiles()).prisma.patientProfile } as never, { onStep: (s: string) => ca.push(s) });
     const fCb = m.createIdentityPhoneOwnerOps({ patientProfile: makeDb(baseProfiles()).prisma.patientProfile } as never, { onStep: (s: string) => cb.push(s) });
     const okC = await fCa.confirmAddressPhone({ sub: SUB_A, phone: P1, purpose: 'address-confirmation' });
