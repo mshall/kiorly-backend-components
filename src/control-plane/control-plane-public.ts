@@ -3,6 +3,8 @@ export { RequiresFlag } from './flag.guard';
 export { FLAG_DECISION_OVERLAY, flagAndStats, flagShadowStats, snapshotColdPolicy, snapshotMode, snapshotRestriction } from './flag-decision-overlay';
 export type { FlagDecisionOverlay, OverlayDecision, ShadowStatsView, SnapshotColdPolicy, SnapshotMode, SnapshotRestriction } from './flag-decision-overlay';
 export { ControlPlaneModule } from './control-plane.module';
+export { FlagSnapshotOwnerModule } from './flag-snapshot-owner.module';
+export { FlagSnapshotOwnerController } from './flag-snapshot-owner.controller';
 export { FLAG_CATALOGUE, KIORLY_OWN_FLAGS, KUXF_KILL_SWITCH_FLAGS } from './flag-catalogue';
 export type { EvalContext, EvalResult } from './flag-evaluator';
 export { ProductKeyGuard } from './product-key.guard';
