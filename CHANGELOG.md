@@ -2,8 +2,9 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
-## UNRELEASED — Q-715 (AH-C2-P12-19-AUDIT-DEAD / OUTBOX-PURGE / PURGE-ROW-MERGE, founder batch 30 Dec: pure audit durability policy contract; minor version to be assigned at the merge slot per coordinator ORDER `20261229T2354Z`; no purge executed, no statutory period invented, no schema/migration, no flag value, no deploy)
+## 0.103.0 (minor, Q-715 — AH-C2-P12-19-AUDIT-DEAD / OUTBOX-PURGE / PURGE-ROW-MERGE, founder batch 30 Dec: pure audit durability policy contract; slot `0.103.0` assigned by coordinator ORDER `20261230T0251Z` (PR 265 takes 0.103.0 after IR APPROVE at 10e8f6d1); no purge executed, no statutory period invented, no schema/migration, no flag value, no deploy)
 
+- **Version slot:** `0.103.0` assigned by coordinator ORDER `20261230T0251Z` (PR 264 returned to changes-requested; 265 takes the next ready slot). `package.json` and the T-23 version literal updated `0.102.0` -> `0.103.0`; the public API is additive (new leaf module + additive barrel exports); no schema/migration, no flag value, no deploy.
 - **NEW `src/audit-outbox/audit-durability-policy.ts`** (`own.json`, exported from `audit-outbox-public.ts`; no existing module changed):
   - **`classifyAuditFailure`**: fixed classes `RETRYABLE | NON_RETRYABLE | CANCELLED` and fixed reason codes (`NonRetryableOutboxError`/`OutboxCancelledError` reasons when safe, `HTTP_4xx`, `HTTP_429`, `HTTP_5xx`, `PORT_*`, else `UNKNOWN_ERROR`); never an error message or payload value.
   - **`nextAuditDelivery`**: audit events are **never DEAD/discarded** — retryable failures retry with the outbox's capped exponential backoff + equal jitter (`retryDelayMs`, defaults attemptCap 8 / backoffCapMs 300 000), and an event becomes **`QUARANTINE`** at the attempt cap or on a non-retryable/cancelled failure (outstanding, operator-visible). Bounded inputs validated fail-closed.
