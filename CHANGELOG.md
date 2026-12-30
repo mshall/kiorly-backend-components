@@ -2,6 +2,12 @@
 
 Semver, additive unless a major bump says otherwise. `@kiorly/platform` and the slim pack `@kiorly/flag-snapshot` share one version number.
 
+## Unreleased (Q-794 slice 1 of REG-FC-SNAPSHOT-CONTAINER-DB Option 1; DRAFT, risk 3; version slot assigned by the coordinator at merge, no bump here)
+
+- **`FlagSnapshotOwnerModule` + `FlagSnapshotOwnerController` (additive, new files in `src/control-plane/`):** the snapshot-only owner module, item 1 of the Q-737 Option 1 proposal. One controller, one route `GET control/v1/flags/snapshot` (`ProductKeyGuard`, `?product=` must match the key, ETag/304), over the existing owner read path of `FlagsService`. No flag-write/gate/sweep/product/approvals/admin-options/actor-directory controller (no route depends on `JwtAuthGuard`/`AuthModule`), no `FlagDefinitionSyncService` (no start-up write), no global `FlagGuard`. Exported from `control-plane-public.ts`. `ControlPlaneModule` and `SnapshotFlagsModule` are unchanged; never mount two of the three in one process.
+- **Not in this slice:** the Marketplace `main-control-plane` entry and role (item 2), workspace compose service `platform-control-plane:4030` (item 3) and the Caddy snapshot-only path (item 4).
+- **Tests:** `flag-snapshot-owner.unit.spec.ts`, 11 tests, red first (module missing), synthetic key only, no database.
+
 ## 0.108.0 (minor, Q-718 — AH-C2 P12-12 F1/F5/F6/F7 dependant-side slice: owner-side dependant authority engine, authorised minor-name presentation, minimum booking identity; slot `0.108.0` assigned by coordinator QUEUE `20261230T0813Z` item 1 / ORDER `20261230T0221Z` — next free slot after `0.107.0`; no schema/migration, no flag, no gate)
 
 - **Version slot:** `0.108.0` is the next free BC version slot after `0.107.0` (Q-715 slice 3, PR 270); `package.json` `0.107.0` -> `0.108.0` and the T-23 literal `0.107.0` -> `0.108.0`; no publish, no deploy.
