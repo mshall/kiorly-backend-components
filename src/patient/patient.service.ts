@@ -1,5 +1,6 @@
 import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { dependantsLive, guardianDependantIds, guardianFacts, guardianSummary } from './guardian-read-ops';
+import { dependantAuthority as dependantAuthorityOp, dependantBookingIdentity as dependantBookingIdentityOp, dependantLabels as dependantLabelsOp } from './dependant-authority-ops';
 import { dependantAddLedgerKey, ledgerDependantId, prepareDependantPatch, prepareNewDependant, validateAddDependantInput, validateRemoveDependantInput, validateUpdateDependantInput, type AddDependantAnswer, type RemoveDependantAnswer, type UpdateDependantAnswer } from './dependant-write-ops';
 import { contactChannelState, profileFacts, resolveSubByAccountId, scanProfiles, surgicalIntakeMissing } from './profile-read-ops';
 import { createIdentityPhoneOwnerOps, type ConfirmAddressPhoneAnswer, type DisplayNameProjectionAnswer, type IdentityPhoneOwnerOpsOptions, type ResolveSubByPhoneAnswer } from './identity-phone-owner-ops';
@@ -398,6 +399,10 @@ export class PatientService implements OnModuleInit {
   guardianSummary(input: { sub?: unknown; since?: unknown } | undefined) { return guardianSummary(this.prisma.dependant as never, input); }
   dependantsLive(input: { ids?: unknown } | undefined) { return dependantsLive(this.prisma.dependant as never, input, new Date()); }
   guardianDependantIds(input: { sub?: unknown } | undefined) { return guardianDependantIds(this.prisma.dependant as never, input, new Date()); }
+  // Q-718 (AH-C2 P12-12 F1/F5/F6/F7 dependant-side slice): owner-side dependant authority engine, authorised minor-name presentation and the minimum booking identity. Pure rules in dependant-authority-ops.ts; owner clock; no raw DOB-derived date, dateOfBirth or evidence crosses.
+  dependantAuthority(input: unknown) { return dependantAuthorityOp(this.prisma.dependant as never, input, new Date()); }
+  dependantLabels(input: unknown) { return dependantLabelsOp(this.prisma.dependant as never, input, new Date()); }
+  dependantBookingIdentity(input: unknown) { return dependantBookingIdentityOp(this.prisma.dependant as never, input, new Date()); }
 
   // ── consent centre (KXM-AC-04) ──
   async consents(sub: string) {
