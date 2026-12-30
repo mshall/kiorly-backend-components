@@ -357,7 +357,13 @@
     "patient/owner-privacy-ops.ts",
     "passport/passport-owner-redeem.ts",
     "service-ports/owner-privacy-port-wiring.ts",
-    "service-ports/patient-owner-privacy-ops.unit.spec.ts"
+    "service-ports/patient-owner-privacy-ops.unit.spec.ts",
+    "service-ports/relationship-owner-decision-ops.ts",
+    "service-ports/offboarding-access-contract.ts",
+    "service-ports/offboarding-access-ops.ts",
+    "service-ports/relationship-owner-port-wiring.ts",
+    "service-ports/relationship-owner-decision-op.unit.spec.ts",
+    "service-ports/offboarding-access-op.unit.spec.ts"
   ],
   "skip": [
     "prisma/data-split/model-databases.generated.ts",
