@@ -518,4 +518,101 @@ describe('Q-718 F4 relationshipReviewerProjection: scoped reviewer/legal fields,
       if (prev === undefined) delete process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE; else process.env.SEPARATION_PORT_PATIENT_IDENTITY_SERVE = prev;
     }
   });
+
+  describe('Q-811 audit rows at the port boundary', () => {
+    const setup = async (opts: Parameters<typeof makeReviewerDb>[0] = {}, auditThrows = false) => {
+      const { RelationshipOwnerPortWiring } = await loadWiring();
+      const h = makeReviewerDb(opts);
+      const audits: Array<Record<string, any>> = [];
+      const create = jest.fn(async (args: { data: Record<string, any> }) => { if (auditThrows) throw new Error(`audit down ${CANARY}`); audits.push(args.data); return {}; });
+      const prisma = { ...(h.db as Row), auditLog: { create } };
+      const registry = new PortRegistry();
+      new RelationshipOwnerPortWiring(registry, prisma as never).onModuleInit();
+      return { h, audits, create, get: (op: string) => registry.get('patient-identity' as never, op) as any };
+    };
+    const ctx = (op: string, caller: string) => ({ port: 'patient-identity', op, remote: true, caller });
+    const D = async () => (await loadDecision()).relationshipAuditDigest;
+    const expectNoRaw = (row: Record<string, any>, ids: string[]) => {
+      const s = JSON.stringify(row);
+      for (const id of ids) expect(s).not.toContain(id);
+      expect(s).not.toContain(CANARY);
+    };
+
+    it('F2 allowed decision writes exactly ONE append-only row: actor svc:<caller>, digests, ALLOWED + reasonCode; no raw id or free text', async () => {
+      const s = await setup({ delegationRows: [relationRow({ reason: CANARY, evidenceRef: CANARY })] });
+      const ans = await s.get('delegationDecision')(pair(), ctx('delegationDecision', 'marketplace'));
+      expect(ans).toMatchObject({ allowed: true, reasonCodes: ['DELEGATED_SCOPE'] });
+      expect(s.audits).toHaveLength(1);
+      const d = await D();
+      expect(s.audits[0].actor).toBe('svc:marketplace');
+      expect(s.audits[0].action).toBe('identity.delegation_decision');
+      expect(s.audits[0].resource).toBe('IdentityRelationship');
+      expect(s.audits[0].metadata).toEqual({ actor: 'svc:marketplace', op: 'F2', outcome: 'ALLOWED', reasonCode: 'DELEGATED_SCOPE', subjectDigest: d('subject', SUB), initiatorDigest: d('initiator', PRINCIPAL) });
+      expectNoRaw(s.audits[0], [SUB, PRINCIPAL, REL_ID]);
+    });
+
+    it('F2 denied decision (self-delegation) writes one row DENIED + reasonCode without a read; no caller records svc:local', async () => {
+      const s = await setup();
+      const ans = await s.get('delegationDecision')(pair({ principalSub: SUB }), { port: 'patient-identity', op: 'delegationDecision', remote: false });
+      expect(ans).toMatchObject({ allowed: false, reasonCodes: ['NOT_DELEGATED'] });
+      expect(s.audits).toHaveLength(1);
+      expect(s.audits[0].actor).toBe('svc:local');
+      expect(s.audits[0].metadata).toMatchObject({ actor: 'svc:local', op: 'F2', outcome: 'DENIED', reasonCode: 'NOT_DELEGATED' });
+      expect(s.h.identityRelationship.findMany).not.toHaveBeenCalled();
+    });
+
+    it('F2 invalid input is refused 400 INVALID_INPUT before any audit row is written', async () => {
+      const s = await setup();
+      await expect(s.get('delegationDecision')({ ...pair(), extra: 1 }, ctx('delegationDecision', 'marketplace'))).rejects.toMatchObject({ status: 400, code: 'INVALID_INPUT' });
+      expect(s.create).not.toHaveBeenCalled();
+    });
+
+    it('F4 found read writes one row FOUND with the subject digest; the response is unchanged; legal free text and raw ids never enter the audit row', async () => {
+      const s = await setup({ relationship: fullRow({ reason: CANARY, evidenceRef: CANARY, agreementRef: CANARY, requestedBy: CANARY, decidedBy: CANARY, suspendedBy: CANARY }) });
+      const ans = await s.get('relationshipReviewerProjection')({ sub: SUB, relationshipId: REL_ID }, ctx('relationshipReviewerProjection', 'provider'));
+      expect(ans.found).toBe(true);
+      expect(ans.projection.reason).toBe(CANARY); // free text still crosses to the authorised reviewer (Q-810 scope)
+      expect(s.audits).toHaveLength(1);
+      const d = await D();
+      expect(s.audits[0].actor).toBe('svc:provider');
+      expect(s.audits[0].action).toBe('identity.relationship_reviewer_read');
+      expect(s.audits[0].resource).toBe('IdentityRelationship');
+      expect(s.audits[0].metadata).toEqual({ actor: 'svc:provider', op: 'F4', outcome: 'FOUND', initiatorDigest: d('initiator', SUB), relationshipDigest: d('relationship', REL_ID), subjectDigest: d('subject', SUB) });
+      expectNoRaw(s.audits[0], [SUB, PRINCIPAL, REL_ID]);
+    });
+
+    it('F4 not-found and unauthorised each write one row and answer identically {found:false}; unauthorised never reads the relationship', async () => {
+      const notFound = await setup({ relationship: null });
+      const nf = await notFound.get('relationshipReviewerProjection')({ sub: SUB, relationshipId: REL_ID }, ctx('relationshipReviewerProjection', 'provider'));
+      expect(nf).toEqual({ found: false, reasonCodes: ['RELATIONSHIP_NOT_AVAILABLE'] });
+      expect(notFound.audits).toHaveLength(1);
+      expect(notFound.audits[0].metadata).toMatchObject({ op: 'F4', outcome: 'NOT_FOUND' });
+      expect(notFound.audits[0].metadata.subjectDigest).toBeUndefined();
+      const unauth = await setup({ staff: null, delegation: null });
+      const ua = await unauth.get('relationshipReviewerProjection')({ sub: SUB, relationshipId: REL_ID }, ctx('relationshipReviewerProjection', 'provider'));
+      expect(ua).toEqual(nf);
+      expect(unauth.audits).toHaveLength(1);
+      expect(unauth.audits[0].metadata).toMatchObject({ op: 'F4', outcome: 'UNAUTHORISED' });
+      expect(unauth.h.identityRelationship.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('unavailable paths write UNAVAILABLE and keep the fixed 503 with no cause/value (F2 and F4)', async () => {
+      const f2 = await setup();
+      f2.h.identityRelationship.findMany.mockRejectedValueOnce(new Error(`db down ${CANARY}`));
+      await expect(f2.get('delegationDecision')(pair(), ctx('delegationDecision', 'marketplace'))).rejects.toMatchObject({ status: 503, code: 'RELATIONSHIP_OWNER_READ_UNAVAILABLE' });
+      expect(f2.audits).toHaveLength(1);
+      expect(f2.audits[0].metadata).toMatchObject({ op: 'F2', outcome: 'UNAVAILABLE' });
+      const f4 = await setup({ relThrows: true });
+      await expect(f4.get('relationshipReviewerProjection')({ sub: SUB, relationshipId: REL_ID }, ctx('relationshipReviewerProjection', 'provider'))).rejects.toMatchObject({ status: 503, code: 'RELATIONSHIP_OWNER_READ_UNAVAILABLE' });
+      expect(f4.audits).toHaveLength(1);
+      expect(f4.audits[0].metadata).toMatchObject({ op: 'F4', outcome: 'UNAVAILABLE' });
+    });
+
+    it('an audit write failure fails closed with 503 RELATIONSHIP_OWNER_PORT_UNAVAILABLE and returns no answer (F2 and F4)', async () => {
+      const f2 = await setup({ delegationRows: [relationRow()] }, true);
+      await expect(f2.get('delegationDecision')(pair(), ctx('delegationDecision', 'marketplace'))).rejects.toMatchObject({ status: 503, code: 'RELATIONSHIP_OWNER_PORT_UNAVAILABLE' });
+      const f4 = await setup({}, true);
+      await expect(f4.get('relationshipReviewerProjection')({ sub: SUB, relationshipId: REL_ID }, ctx('relationshipReviewerProjection', 'provider'))).rejects.toMatchObject({ status: 503, code: 'RELATIONSHIP_OWNER_PORT_UNAVAILABLE' });
+    });
+  });
 });
