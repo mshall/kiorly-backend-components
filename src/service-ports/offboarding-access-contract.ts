@@ -18,6 +18,16 @@ const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 
 /** Closed contract of `patient-identity.offboardingReconciliation`: no caller `where`/`data`, no echo of any value. */
 export function validateOffboardingReconcileInput(raw: unknown): OffboardingReconcileInput {
+  try {
+    return validateReconcileStrict(raw);
+  } catch (e) {
+    if (e instanceof PortError) throw e;
+    throw bad('input is not readable');
+  }
+}
+
+/** Validation body; a throwing getter/Proxy is mapped to the same 400 INVALID_INPUT by the public validator (never a raw error). */
+function validateReconcileStrict(raw: unknown): OffboardingReconcileInput {
   if (!plain(raw)) throw bad('input must be a plain object');
   const keys = Object.keys(raw).sort();
   if (keys.join(',') !== ['nowIso', 'subjectPairs', 'targetIds'].sort().join(',')) throw bad('input keys are not the closed set');

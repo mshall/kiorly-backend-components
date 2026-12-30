@@ -3,7 +3,10 @@
  * delegates, so the relationship tables stay in the owner database and only derived answers cross the `patient-identity` port.
  *
  * F2 `delegationDecision`: a closed, purpose- and scope-specific decision about one `DELEGATED_ACCESS` delegation (delegate account `sub`
- * acting for `principalSub`). It answers an acting decision only: `{ allowed, principalSub, scope, purpose, validTo? }`. No relationship
+ * acting for `principalSub`). A row counts only when it is principal-initiated (`requestedSide === 'TARGET'`) and carries at least one
+ * permission the `DELEGATED_ACCESS` type allows (`VIEW_ORG`/`SCHEDULE`); a delegate-requested row (`SOURCE`) or an empty `permissions: []`
+ * row never becomes an authoritative decision (delegate-initiated rows answer `DELEGATION_NOT_PRINCIPAL_INITIATED`; `restrictions.familyScope`
+ * is still not validated at request time, which is a declared follow-up). It answers an acting decision only: `{ allowed, principalSub, scope, purpose, validTo? }`. No relationship
  * row, permissions, evidence reference, raw `restrictions` block, counterpart list or record id ever crosses, and a denied decision never
  * carries an expiry date. `CLINICAL` is never inferred from `PAY`/`SCHEDULE`, is granted only when explicitly listed in
  * `restrictions.familyScope`, and is decidable only for the `CARE` purpose. A row's optional `restrictions.purposes` narrows the
@@ -14,9 +17,11 @@
  * `agreementRef`, `reason`, `requestedBy`, `requestedSide`, `decidedBy`, `decidedAt`, `suspendedBy`, `version` plus the 14-column base
  * set). It is available only to an active owner-side identity reviewer: an ACTIVE, not-offboarded `InternalStaffMember` linked to `sub`
  * whose roles include an owner identity role, or a live ACTIVE `ControlCenterRoleDelegation` to `sub` for an identity steward role
- * (break-glass roles cannot be delegated). The role check happens BEFORE the relationship read and an unauthorised caller gets exactly
+ * (break-glass roles cannot be delegated, and the delegation must be global and unscoped). An existing staff record that is offboarded or
+ * inactive is refused outright and never falls through to the delegation branch. The role check happens BEFORE the relationship read and an unauthorised caller gets exactly
  * the same `{ found: false }` answer as an unknown id, so the operation is not an existence oracle. `market`, `createdAt` and `updatedAt`
- * never cross. The projected `restrictions` is returned as stored (it is already one of the 14 allowed base columns).
+ * never cross. The projected `restrictions` is returned as stored (it is already one of the 14 allowed base columns; mapping it to the known
+ * `purposes`/`familyScope` keys is left to the privacy review, and reviewer reads add no audit row in this slice).
  *
  * Fail closed: invalid input is refused 400 `INVALID_INPUT` before any read; a source failure, a throwing getter or a revoked Proxy
  * becomes the fixed 503 `RELATIONSHIP_OWNER_READ_UNAVAILABLE` with no cause or value echo. Synthetic data only in tests; no schema,
@@ -26,6 +31,8 @@ import { ApiError, badRequest } from '../common/errors';
 
 export const DELEGATION_SCOPES = ['PAY', 'SCHEDULE', 'CLINICAL'] as const;
 export type DelegationScope = (typeof DELEGATION_SCOPES)[number];
+/** Permissions a `DELEGATED_ACCESS` row may carry (same set as its type rule in relationships/relationship-rules.ts; pinned by a unit test). */
+export const DELEGATION_PERMISSIONS = ['VIEW_ORG', 'SCHEDULE'] as const;
 /** Purpose vocabulary of the owner decision (same closed set as `PURPOSES` in relationships/relationship-rules.ts; a unit test pins the equality). */
 export const DELEGATION_PURPOSES = ['ADMIN', 'CARE', 'FINANCE', 'OPERATIONS'] as const;
 export type DelegationPurpose = (typeof DELEGATION_PURPOSES)[number];
@@ -36,7 +43,7 @@ export const RELATIONSHIP_REVIEWER_ROLES = ['super_admin', 'identity_provider_st
 export const RELATIONSHIP_REVIEWER_DELEGABLE_ROLES = ['identity_provider_steward', 'identity_org_steward', 'identity_workforce_steward'] as const;
 
 const SAFE_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
-const DELEGATION_ROW_TAKE = 50;
+const DELEGATION_ROW_TAKE = 100;
 const READ_UNAVAILABLE = 'RELATIONSHIP_OWNER_READ_UNAVAILABLE';
 const ROW_UNAVAILABLE = 'Relationship owner read is unavailable';
 
@@ -71,7 +78,7 @@ export interface DelegationDecisionAnswer {
   validTo?: string;
 }
 export interface DelegationDecisionDelegate {
-  findMany(args: { where: Record<string, unknown>; select: Record<string, boolean>; take: number }): Promise<Array<Record<string, unknown>>>;
+  findMany(args: { where: Record<string, unknown>; select: Record<string, boolean>; take: number; orderBy: Array<Record<string, unknown>> }): Promise<Array<Record<string, unknown>>>;
 }
 
 function delegationInput(raw: unknown): DelegationDecisionInput {
@@ -128,10 +135,22 @@ type RowVerdict =
   | { kind: 'live-denied'; scopePresent: boolean; purposeAllowed: boolean }
   | { kind: 'dead'; reason: string };
 
-const DEAD_PRECEDENCE = ['DELEGATION_EXPIRY_INVALID', 'DELEGATION_NOT_YET_VALID', 'DELEGATION_EXPIRED', 'DELEGATION_REVOKED', 'DELEGATION_SUSPENDED', 'DELEGATION_NOT_ACTIVE', 'DELEGATION_INVALID'];
+const DEAD_PRECEDENCE = ['DELEGATION_EXPIRY_INVALID', 'DELEGATION_NOT_YET_VALID', 'DELEGATION_EXPIRED', 'DELEGATION_REVOKED', 'DELEGATION_SUSPENDED', 'DELEGATION_NOT_ACTIVE', 'DELEGATION_NOT_PRINCIPAL_INITIATED', 'DELEGATION_INVALID'];
 
 function authentic(row: Record<string, unknown>, input: DelegationDecisionInput): boolean {
   return row.type === 'DELEGATED_ACCESS' && row.sourceKind === 'ACCOUNT' && row.sourceId === input.sub && row.targetKind === 'ACCOUNT' && row.targetId === input.principalSub;
+}
+
+/** A delegation row must carry at least one permission its type allows (an empty `permissions: []` row grants nothing and is refused). */
+function delegablePermissions(v: unknown): boolean {
+  if (!Array.isArray(v) || v.length === 0) return false;
+  let allowed = false;
+  for (let i = 0; i < v.length; i += 1) {
+    const p = v[i];
+    if (typeof p !== 'string') return false;
+    if ((DELEGATION_PERMISSIONS as readonly string[]).includes(p)) allowed = true;
+  }
+  return allowed;
 }
 
 function verdictOf(row: Record<string, unknown>, input: DelegationDecisionInput, nowMs: number): RowVerdict {
@@ -148,6 +167,13 @@ function verdictOf(row: Record<string, unknown>, input: DelegationDecisionInput,
   const validTo = dateOf(row.validTo);
   if (!validTo) return { kind: 'dead', reason: 'DELEGATION_EXPIRY_INVALID' };
   if (validTo.getTime() <= nowMs) return { kind: 'dead', reason: 'DELEGATION_EXPIRED' };
+  // Least privilege: the row must carry a delegable permission and must be principal-initiated (`requestedSide === 'TARGET'`), so a
+  // delegate-requested row (source side) or an operations-entered row never becomes an authoritative clinical/PAY/SCHEDULE decision.
+  if (!delegablePermissions(row.permissions)) return { kind: 'dead', reason: 'DELEGATION_INVALID' };
+  if (row.requestedSide !== 'TARGET') {
+    if (row.requestedSide === 'SOURCE' || row.requestedSide === 'BOTH' || row.requestedSide === 'OPS') return { kind: 'dead', reason: 'DELEGATION_NOT_PRINCIPAL_INITIATED' };
+    return { kind: 'dead', reason: 'DELEGATION_INVALID' };
+  }
   const restrictions = restrictionsOf(row.restrictions);
   if (!restrictions.ok) return { kind: 'dead', reason: 'DELEGATION_INVALID' };
   // CLINICAL is only decidable for CARE; a row's explicit purpose restriction applies to every scope.
@@ -170,7 +196,9 @@ export async function delegationDecision(db: DelegationDecisionDelegate, raw: un
   if (input.sub === input.principalSub) return deny('NOT_DELEGATED');
   const rows = await fromSource(() => db.findMany({
     where: { type: 'DELEGATED_ACCESS', sourceKind: 'ACCOUNT', sourceId: input.sub, targetKind: 'ACCOUNT', targetId: input.principalSub },
-    select: { type: true, sourceKind: true, sourceId: true, targetKind: true, targetId: true, status: true, validFrom: true, validTo: true, restrictions: true },
+    select: { type: true, sourceKind: true, sourceId: true, targetKind: true, targetId: true, status: true, validFrom: true, validTo: true, permissions: true, requestedSide: true, restrictions: true },
+    // ACTIVE rows first, longest expiry first, rows without a usable expiry last: old dead rows can never push a live row past `take`.
+    orderBy: [{ status: 'asc' }, { validTo: { sort: 'desc', nulls: 'last' } }],
     take: DELEGATION_ROW_TAKE,
   }));
   return guardRow(() => {
@@ -244,8 +272,8 @@ export interface RelationshipReviewerProjectionAnswer {
 }
 export interface RelationshipReviewerDelegate {
   identityRelationship: { findUnique(args: { where: { id: string }; select: Record<string, boolean> }): Promise<Record<string, unknown> | null> };
-  internalStaffMember: { findFirst(args: { where: Record<string, unknown>; select: { roles: true } }): Promise<{ roles?: unknown } | null> };
-  controlCenterRoleDelegation: { findFirst(args: { where: Record<string, unknown>; select: { id: true } }): Promise<{ id?: unknown } | null> };
+  internalStaffMember: { findFirst(args: { where: Record<string, unknown>; select: { roles: true; status: true; offboardedAt: true } }): Promise<{ roles?: unknown; status?: unknown; offboardedAt?: unknown } | null> };
+  controlCenterRoleDelegation: { findFirst(args: { where: Record<string, unknown>; select: { id: true; productScope: true; countries: true; verticals: true; organizations: true; tenants: true } }): Promise<{ id?: unknown; productScope?: unknown; countries?: unknown; verticals?: unknown; organizations?: unknown; tenants?: unknown } | null> };
 }
 
 function reviewerInput(raw: unknown): { sub: string; relationshipId: string } {
@@ -268,18 +296,31 @@ const notAvailable = (): RelationshipReviewerProjectionAnswer => ({ found: false
 const textOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const dateIsoOrNull = (v: unknown): string | null => { const d = dateOf(v); return d ? d.toISOString() : null; };
 
-/** Role check at the owner, BEFORE any relationship read. Active staff identity role, or a live active steward delegation. */
+const emptyList = (v: unknown): boolean => v === undefined || v === null || (Array.isArray(v) && v.length === 0);
+
+/**
+ * Role check at the owner, BEFORE any relationship read. An ACTIVE, not-offboarded staff member with an owner identity role, or a
+ * live ACTIVE identity-steward role delegation that is GLOBAL and UNSCOPED (`productScope === 'global'`, empty countries/verticals/
+ * organizations/tenants — a scoped delegation does not cover the global relationship registry, so it is refused, fail closed).
+ * An existing staff record that is not active (offboarded or inactive) NEVER passes through the delegation branch: delegation cannot
+ * revive a departed reviewer's access.
+ */
 async function isIdentityReviewer(db: RelationshipReviewerDelegate, sub: string, now: Date): Promise<boolean> {
-  const staff = await fromSource(() => db.internalStaffMember.findFirst({ where: { passportSub: sub, status: 'ACTIVE', offboardedAt: null }, select: { roles: true } }));
+  const staff = await fromSource(() => db.internalStaffMember.findFirst({ where: { passportSub: sub }, select: { roles: true, status: true, offboardedAt: true } }));
   if (staff) {
-    const roles = guardRow(() => (Array.isArray(staff.roles) ? staff.roles : []));
+    const active = guardRow(() => staff.status === 'ACTIVE' && staff.offboardedAt === null);
+    const roles = guardRow(() => (active && Array.isArray(staff.roles) ? staff.roles : []));
     if (roles.some((r) => typeof r === 'string' && (RELATIONSHIP_REVIEWER_ROLES as readonly string[]).includes(r))) return true;
+    // A staff record exists but is offboarded/inactive (or lacks a reviewer role): an offboarded/inactive staff member is refused
+    // outright. An active staff member without a reviewer role may still hold a delegated steward role (checked below).
+    if (!active) return false;
   }
   const delegation = await fromSource(() => db.controlCenterRoleDelegation.findFirst({
-    where: { delegateSub: sub, role: { in: [...RELATIONSHIP_REVIEWER_DELEGABLE_ROLES] }, status: 'ACTIVE', revokedAt: null, effectiveFrom: { lte: now }, effectiveUntil: { gt: now } },
-    select: { id: true },
+    where: { delegateSub: sub, role: { in: [...RELATIONSHIP_REVIEWER_DELEGABLE_ROLES] }, status: 'ACTIVE', revokedAt: null, effectiveFrom: { lte: now }, effectiveUntil: { gt: now }, productScope: 'global' },
+    select: { id: true, productScope: true, countries: true, verticals: true, organizations: true, tenants: true },
   }));
-  return guardRow(() => !!delegation && typeof delegation.id === 'string' && delegation.id.length > 0);
+  return guardRow(() => !!delegation && typeof delegation.id === 'string' && delegation.id.length > 0
+    && delegation.productScope === 'global' && emptyList(delegation.countries) && emptyList(delegation.verticals) && emptyList(delegation.organizations) && emptyList(delegation.tenants));
 }
 
 function projectRow(row: Record<string, unknown> | null | undefined, relationshipId: string): RelationshipReviewerProjection | null {
