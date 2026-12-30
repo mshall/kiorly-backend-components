@@ -557,6 +557,26 @@ describe('Q-717 code-pass review fixes (F1 two-tier rate scope, F2 ambiguity, F3
     expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: 'rotate-4-fresh' })).toEqual({ sub: null });
   });
 
+  it('F1 IR: a requester over its own primary limit never consumes the service ceiling on refused calls (resolve, confirm and display)', async () => {
+    const m = await loadOpsModule();
+    const db = makeDb(baseProfiles());
+    const f = m.createIdentityPhoneOwnerOps({ patientProfile: db.prisma.patientProfile } as never, {
+      rate: {
+        phoneLookupLimit: 2, phoneLookupCeilingLimit: 8, phoneLookupWindowMs: 60_000,
+        addressConfirmLimit: 2, addressConfirmCeilingLimit: 8, addressConfirmWindowMs: 60_000,
+        displayNameLimit: 2, displayNameCeilingLimit: 8, displayNameWindowMs: 60_000,
+      },
+    });
+    for (let i = 0; i < 50; i++) {
+      expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: 'noisy-single-requester' })).toEqual(i < 2 ? { sub: SUB_A } : { sub: null });
+      expect(await f.confirmAddressPhone({ sub: SUB_A, phone: P1, purpose: 'address-confirmation', requesterKey: 'noisy-single-requester' })).toEqual(i < 2 ? { confirmed: true } : { confirmed: false });
+      expect(await f.displayNameProjection({ sub: SUB_A, purpose: 'clinic-booking', requesterKey: 'noisy-single-requester' })).toEqual(i < 2 ? { name: expect.any(String) } : { name: null });
+    }
+    expect(await f.resolveSubByPhone({ phone: P1, purpose: lookupPurpose, requesterKey: 'victim-requester' })).toEqual({ sub: SUB_A });
+    expect(await f.confirmAddressPhone({ sub: SUB_A, phone: P1, purpose: 'address-confirmation', requesterKey: 'victim-requester' })).toEqual({ confirmed: true });
+    expect(await f.displayNameProjection({ sub: SUB_A, purpose: 'clinic-booking', requesterKey: 'victim-requester' })).toEqual({ name: expect.any(String) });
+  });
+
   it('F1: invalid requesterKey shapes fail closed uniformly with fixed rate-admitted step sequence and no display DB read', async () => {
     const m = await loadOpsModule();
     const stepsA: string[] = [], stepsB: string[] = [];
