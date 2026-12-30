@@ -407,11 +407,11 @@ describe('Q-718 F4 relationshipReviewerProjection: scoped reviewer/legal fields,
     expect(await call(h.db, { sub: SUB, relationshipId: 'rel-missing' })).toEqual({ found: false, reasonCodes: ['RELATIONSHIP_NOT_AVAILABLE'] });
   });
 
-  it('H4/P2 specialist review: projected restrictions carry the two known keys only; unknown keys and unknown/non-string values are dropped', async () => {
+  it('H4/P2 specialist review: projected restrictions carry the two known keys only; unknown keys and unknown/non-string values are dropped; purposes are allow-listed (Q-810)', async () => {
     const row = fullRow({ restrictions: { familyScope: ['CLINICAL', 'UNKNOWN', 7, 'PAY', 'CLINICAL'], purposes: ['CARE', 'UNKNOWN', 5, 'CARE'], injected: 'canary-extra', nested: { deep: CANARY } } });
     const h = makeReviewerDb({ relationship: row });
     const p = (await call(h.db)).projection;
-    expect(p.restrictions).toEqual({ familyScope: ['CLINICAL', 'PAY'], purposes: ['CARE', 'UNKNOWN'] });
+    expect(p.restrictions).toEqual({ familyScope: ['CLINICAL', 'PAY'], purposes: ['CARE'] });
     const s = JSON.stringify(p);
     expect(s).not.toContain('injected');
     expect(s).not.toContain('canary-extra');
@@ -422,6 +422,36 @@ describe('Q-718 F4 relationshipReviewerProjection: scoped reviewer/legal fields,
       const h2 = makeReviewerDb({ relationship: fullRow({ restrictions }) });
       expect((await call(h2.db)).projection.restrictions).toBeNull();
     }
+  });
+
+  it('Q-810: purposes in the F4 projection are a closed allow-list (ADMIN|CARE|FINANCE|OPERATIONS), max 16 chars each, max 4 values; free text and oversized values never cross', async () => {
+    // free text, wrong case, non-strings, unknown words and >16-char values are dropped; valid values are de-duplicated and kept in row order
+    const messy = ['CARE', 'the patient is my estranged husband and lives at 12 Main St', 'X'.repeat(17), 'care', 'CARE', 5, null, { v: 'CARE' }, 'ADMIN', 'FINANCE', 'OPERATIONS', 'EXTRA'];
+    const h = makeReviewerDb({ relationship: fullRow({ restrictions: { purposes: messy } }) });
+    const p = (await call(h.db)).projection;
+    expect(p.restrictions).toEqual({ purposes: ['CARE', 'ADMIN', 'FINANCE', 'OPERATIONS'] });
+    const s = JSON.stringify(p);
+    for (const leak of ['estranged', 'Main St', 'X'.repeat(17), 'EXTRA', 'care']) expect(s).not.toContain(leak);
+
+    // max count 4: a huge array (or more than four valid entries) never yields more than four values
+    const many = Array.from({ length: 1000 }, (_, i) => ['CARE', 'ADMIN', 'FINANCE', 'OPERATIONS'][i % 4]);
+    const hCap = makeReviewerDb({ relationship: fullRow({ restrictions: { purposes: many } }) });
+    expect((await call(hCap.db)).projection.restrictions).toEqual({ purposes: ['CARE', 'ADMIN', 'FINANCE', 'OPERATIONS'] });
+    const hFive = makeReviewerDb({ relationship: fullRow({ restrictions: { purposes: ['CARE', 'ADMIN', 'FINANCE', 'OPERATIONS', 'CARE', 'ADMIN'] } }) });
+    expect((await call(hFive.db)).projection.restrictions).toEqual({ purposes: ['CARE', 'ADMIN', 'FINANCE', 'OPERATIONS'] });
+
+    // a value padded to 16 chars or a 16-char unknown is still not a member of the closed set; an all-invalid list projects as null
+    for (const purposes of [['OPERATIONS'.padEnd(16, ' ')], ['A'.repeat(16)], ['UNKNOWN'], [5, null, { x: 1 }], []]) {
+      const hBad = makeReviewerDb({ relationship: fullRow({ restrictions: { purposes } }) });
+      expect((await call(hBad.db)).projection.restrictions).toBeNull();
+    }
+    for (const purposes of ['CARE', 7, { CARE: true }, null]) {
+      const hShape = makeReviewerDb({ relationship: fullRow({ restrictions: { purposes } }) });
+      expect((await call(hShape.db)).projection.restrictions).toBeNull();
+    }
+    // familyScope survives untouched alongside a filtered purposes list
+    const hBoth = makeReviewerDb({ relationship: fullRow({ restrictions: { familyScope: ['PAY', 'UNKNOWN'], purposes: ['CARE', 'free text'] } }) });
+    expect((await call(hBoth.db)).projection.restrictions).toEqual({ familyScope: ['PAY'], purposes: ['CARE'] });
   });
 
   it('null restrictions/validTo and absent legal fields project as nulls without inventing values', async () => {
