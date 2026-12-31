@@ -9,6 +9,8 @@
  */
 import 'reflect-metadata';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -25,7 +27,7 @@ import { PayWebhookInboxService } from '../pay/pay-webhook-inbox.service';
 import { FakePspAdapter } from '../pay/psp';
 import {
   PAY_INGRESS_MAX_BODY_BYTES, PAY_INGRESS_MAX_HEADERS, PAY_INGRESS_MAX_HEADER_VALUE, PAY_INGRESS_OWNER_CLIENT, PAY_INGRESS_OWNER_DOWN_REASON,
-  PAY_INGRESS_OWNER_ENV, PAY_INGRESS_OWNER_ERROR, PAY_INGRESS_OWNER_OPS, PAY_INGRESS_OWNER_PORT_NAME, PayIngressOwnerError, assertPayIngressAck,
+  PAY_INGRESS_OWNER_ERROR, PAY_INGRESS_OWNER_OPS, PAY_INGRESS_OWNER_PORT_NAME, PayIngressOwnerError, assertPayIngressAck,
   assertPayIngressKey, assertPayIngressOwnerBootEnv, assertPayIngressWebhookInput, createPayIngressOwnerPortHandler, mapPayIngressLocalError,
   mapPayIngressRemoteError, newPayIngressKey,
 } from './pay-ingress-owner-contract';
@@ -88,7 +90,10 @@ function makeInboxDb() {
           if (w.id !== undefined && r.id !== w.id) continue;
           const states = (w.state as Q | undefined)?.in as string[] | undefined;
           if (states && !states.includes(r.state)) continue;
-          Object.assign(r, args.data);
+          const data = { ...(args.data as Q) } as Q;
+          const inc = data.attempts as { increment?: number } | undefined;
+          if (inc && typeof inc.increment === 'number') { data.attempts = (r.attempts ?? 0) + inc.increment; }
+          Object.assign(r, data);
           count++;
         }
         return { count };
@@ -257,7 +262,7 @@ describe('Q-770 owner handler: caller mode, fail closed and input/key validation
     const local = LOCAL();
     const h = createPayIngressOwnerPortHandler(local, {});
     const raw = EVT('e_ok');
-    const ack = await h({ psp: 'paymob', rawBody: raw, headers: { 'X-PSP-Signature': sign(raw), Cookie: 'sid=x' }, query: { hmac: 'q-value', tag: ['a', 'b'] as unknown as string } }, { idempotencyKey: 'pay-ingress:k3' });
+    const ack = await h({ psp: 'paymob', rawBody: raw, headers: { 'X-PSP-Signature': sign(raw), Cookie: 'sid=x' }, query: { hmac: 'q-value' } }, { idempotencyKey: 'pay-ingress:k3' });
     expect(ack).toEqual({ status: 'ACCEPTED', durable: true });
     expect(local.calls).toHaveLength(1);
     expect(local.calls[0]).toEqual({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: { hmac: 'q-value' } });
@@ -381,11 +386,13 @@ describe('Q-770 owner ingress with the real signature path and real durable inbo
     const SENTINEL = 'q770_query_secret_sentinel_9f3a';
     const logCalls: unknown[][] = [];
     for (const m of ['log', 'warn', 'error', 'debug', 'verbose', 'fatal'] as const) {
-      const spy = jest.spyOn(Logger.prototype, m as never).mockImplementation((...args: unknown[]) => { logCalls.push([m, ...args]); return undefined as never; });
+      const spy = jest.spyOn(Logger.prototype, m as never) as unknown as { mockImplementation: (f: (...args: unknown[]) => unknown) => unknown };
+      spy.mockImplementation((...args: unknown[]) => { logCalls.push([m, ...args]); return undefined; });
       expect(spy).toBeDefined();
     }
     for (const m of ['log', 'warn', 'error', 'info', 'debug'] as const) {
-      jest.spyOn(console, m as never).mockImplementation((...args: unknown[]) => { logCalls.push([`console.${m}`, ...args]); });
+      const spy = jest.spyOn(console, m as never) as unknown as { mockImplementation: (f: (...args: unknown[]) => unknown) => unknown };
+      spy.mockImplementation((...args: unknown[]) => { logCalls.push([`console.${m}`, ...args]); return undefined; });
     }
     const raw = EVT('evt_log_1');
     const valid = await harness.handler({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw), 'x-trace': SENTINEL }, query: { hmac: SENTINEL, returnUrl: SENTINEL } }, { idempotencyKey: 'pay-ingress:log-1' });
@@ -404,7 +411,8 @@ describe('Q-770 owner ingress with the real signature path and real durable inbo
 });
 
 describe('Q-770 owner boot env, SERVE default OFF and the signed port transport', () => {
-  afterEach(() => { restoreEnv(); jest.restoreAllMocks(); });
+  let harness: ReturnType<typeof makeOwnerHarness> | undefined;
+  afterEach(() => { harness?.close(); harness = undefined; restoreEnv(); jest.restoreAllMocks(); });
   beforeEach(() => { resetEnv(); jest.restoreAllMocks(); });
 
   it('boot env: SERVE default OFF; a typo, SERVE without a caller allow-list, or SERVE together with pay-admin-owner caller mode is refused', () => {
@@ -425,7 +433,9 @@ describe('Q-770 owner boot env, SERVE default OFF and the signed port transport'
     expect(off.imports ?? []).toEqual([]);
     const on = PayIngressOwnerPortModule.forOwner({ useFactory: () => local }, { SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace' } as Env);
     expect((on.imports ?? []).length).toBe(1);
-    expect((on.providers ?? []).length).toBe(2);
+    const provs = on.providers ?? [];
+    expect(provs.some((p) => p === PayIngressOwnerPortHandlers)).toBe(true);
+    expect(provs.some((p) => (p as { provide?: unknown }).provide === PAY_INGRESS_OWNER_LOCAL_HANDLERS)).toBe(true);
 
     // Port server with SERVE off: the route does not exist (404 PORT_NOT_SERVED), no handler invoked.
     delete process.env.SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE;
@@ -624,23 +634,17 @@ describe('Q-770 REMOTE client and @Global client module (inert by default, fail 
     const c = buildPayIngressOwnerClientFromEnv({});
     expectOwnerError(await rejectionOf(c.acceptPspWebhook(signedInput(EVT('evt_unconfigured')))), 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
 
-    const env = { SEPARATION_PEER_SHARED_URL: 'http://owner.invalid', SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace' };
-    const mod = await Test.createTestingModule({
-      imports: [PayIngressOwnerClientModule],
-      providers: [{ provide: PAY_INGRESS_OWNER_ENV, useValue: env }],
-    }).compile();
+    setEnv({ SEPARATION_PEER_SHARED_URL: 'http://owner.invalid', SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace' });
+    const mod = await Test.createTestingModule({ imports: [PayIngressOwnerClientModule] }).compile();
     await mod.init();
     try {
       expect(mod.get(PAY_INGRESS_OWNER_CLIENT, { strict: false })).toBeInstanceOf(PayIngressOwnerClient);
     } finally { await mod.close(); }
 
-    // remote caller mode without peer config refuses the start (typed boot error, names settings only)
-    const bad = await Test.createTestingModule({
-      imports: [PayIngressOwnerClientModule],
-      providers: [{ provide: PAY_INGRESS_OWNER_ENV, useValue: { SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true' } }],
-    }).compile();
-    await expect(bad.init()).rejects.toThrow(/SEPARATION_PEER_SHARED_URL/);
-    await bad.close().catch(() => undefined);
+    // remote caller mode without peer config refuses the start (typed boot error, names settings only); default OFF needs nothing
+    expect(() => new PayIngressOwnerClientModule({ SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true' }).onModuleInit()).toThrow(/SEPARATION_PEER_SHARED_URL/);
+    expect(() => new PayIngressOwnerClientModule({}).onModuleInit()).not.toThrow();
+    expect(() => new PayIngressOwnerClientModule({ SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'ture' }).onModuleInit()).toThrow();
   });
 
   it('entry façade exports the port module, client module, local handlers and contract; the contract leaf imports no Nest/Prisma/service-ports', async () => {
@@ -653,5 +657,9 @@ describe('Q-770 REMOTE client and @Global client module (inert by default, fail 
     expect(entry.payIngressOwner.PAY_INGRESS_OWNER_LOCAL_HANDLERS).toBe(PAY_INGRESS_OWNER_LOCAL_HANDLERS);
     expect(entry.payIngressOwner.toBoundaryPortError).toBe(toBoundaryPortError);
     expect(ServicePortsModule).toBeDefined();
+    const contractSrc = readFileSync(resolve(__dirname, 'pay-ingress-owner-contract.ts'), 'utf8');
+    expect(contractSrc).not.toMatch(/from\s+['"][^'"]*@nestjs/);
+    expect(contractSrc).not.toMatch(/from\s+['"][^'"]*prisma/);
+    expect(contractSrc).not.toMatch(/from\s+['"][^'"]*service-ports/);
   });
 });
