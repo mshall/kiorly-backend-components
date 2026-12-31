@@ -1,0 +1,657 @@
+/**
+ * Q-770 red-first owner-side PSP ingress tests (MOCK PSP only, synthetic data, no database, no network beyond loopback).
+ *
+ * The owner op `pay-ingress-owner.acceptPspWebhook` is the PLATFORM owner's verified ingress: it verifies the PSP signature against the owner's own PspSetting
+ * (the real `PayService.handlePspWebhook` path, FakePspAdapter in sandbox-fake mode here), dedupes on `(psp, provider event id)` through the existing
+ * `PayWebhookInbox` unique row, acknowledges `{ status, durable: true }` only after a durable row exists, and fails closed with a typed 503 otherwise.
+ * It is reachable only behind the signed service-port transport, SERVE default OFF, never logs query values (or headers/body), never writes locally in
+ * caller mode, and never answers 2xx without a durable row.
+ */
+import 'reflect-metadata';
+import { createHmac } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { Logger } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { PORT_DEFS } from '../common/ports/port-definitions';
+import type { PortName } from '../service-ports/port-contract';
+import { PortRegistry } from '../service-ports/port-registry';
+import { MemoryPortStateStore, PortStateStore } from '../service-ports/port-state-store';
+import { PortServerController } from '../service-ports/port-server';
+import { HttpPortTransport } from '../service-ports/http-port-transport';
+import { signPortRequest } from '../service-ports/port-signing';
+import { ServicePortsModule } from '../service-ports/service-ports.module';
+import { PayService } from '../pay/pay-public';
+import { PayWebhookInboxService } from '../pay/pay-webhook-inbox.service';
+import { FakePspAdapter } from '../pay/psp';
+import {
+  PAY_INGRESS_MAX_BODY_BYTES, PAY_INGRESS_MAX_HEADERS, PAY_INGRESS_MAX_HEADER_VALUE, PAY_INGRESS_OWNER_CLIENT, PAY_INGRESS_OWNER_DOWN_REASON,
+  PAY_INGRESS_OWNER_ENV, PAY_INGRESS_OWNER_ERROR, PAY_INGRESS_OWNER_OPS, PAY_INGRESS_OWNER_PORT_NAME, PayIngressOwnerError, assertPayIngressAck,
+  assertPayIngressKey, assertPayIngressOwnerBootEnv, assertPayIngressWebhookInput, createPayIngressOwnerPortHandler, mapPayIngressLocalError,
+  mapPayIngressRemoteError, newPayIngressKey,
+} from './pay-ingress-owner-contract';
+import { PayIngressOwnerClient, type PayIngressOwnerRemoteTransport } from './pay-ingress-owner-client';
+import { PayIngressOwnerClientModule, assertPayIngressOwnerClientConfig, buildPayIngressOwnerClientFromEnv } from './pay-ingress-owner-client.module';
+import { buildPayIngressLocalHandlers, PAY_INGRESS_OWNER_LOCAL_HANDLERS, type PayIngressLocalHandlers } from './pay-ingress-owner-local-handlers';
+import { PayIngressOwnerPortHandlers, toBoundaryPortError } from './pay-ingress-owner-port-handlers';
+import { PayIngressOwnerPortModule } from './pay-ingress-owner-port.module';
+
+type Q = Record<string, unknown>;
+type Env = Record<string, string | undefined>;
+
+const FAKE_SECRET = 'psp_fake_secret_change_me';
+const PAIR_SECRET = 'pay-ingress-owner-loopback-pair-secret-0123456789';
+const EVT = (eventId: string, extra: Q = {}): string => JSON.stringify({ eventId, type: 'payment.captured', pspRef: 'ref_1', paymentId: 'pay_1', amountMinor: 15000, occurredAt: '2026-12-31T00:00:00.000Z', ...extra });
+const sign = (raw: string, secret = FAKE_SECRET): string => createHmac('sha256', secret).update(raw).digest('hex');
+const signedInput = (raw: string, extra: Q = {}) => ({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: {}, ...extra });
+
+const ENV_KEYS = [
+  'KX_PAY_WEBHOOK_INBOX', 'PAYMENT_MODE', 'PSP_MODE', 'PAYMENT_PROVIDER', 'PSP_FAKE_WEBHOOK_SECRET', 'JOBS_ENABLED',
+  'SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE', 'SEPARATION_PORT_PAY_ADMIN_OWNER_SERVE', 'SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE',
+  'SEPARATION_PORT_ALLOWED_CALLERS', 'SEPARATION_PORT_SECRET', 'SEPARATION_PORT_CALLER', 'SEPARATION_PEER_SHARED_URL',
+  'SEPARATION_PEER_PROVIDER_URL', 'KIORLY_PORT_TRANSPORT', 'KIORLY_SERVICE_ROLE',
+] as const;
+const saved: Record<string, string | undefined> = {};
+const setEnv = (e: Partial<Record<(typeof ENV_KEYS)[number], string>>) => Object.assign(process.env, e);
+function resetEnv() {
+  for (const k of ENV_KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
+  setEnv({ KX_PAY_WEBHOOK_INBOX: 'true', PAYMENT_MODE: 'mock', PSP_FAKE_WEBHOOK_SECRET: FAKE_SECRET, JOBS_ENABLED: 'false' });
+}
+function restoreEnv() { for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
+
+const rejectionOf = async (p: Promise<unknown>): Promise<unknown> => { try { await p; throw new Error('expected rejection'); } catch (e) { return e; } };
+const expectOwnerError = (e: unknown, status: number, code: string): PayIngressOwnerError => {
+  expect(e).toBeInstanceOf(PayIngressOwnerError);
+  expect(e).toMatchObject({ status, code });
+  return e as PayIngressOwnerError;
+};
+
+/** Durable `PayWebhookInbox` fake keyed on the real unique (psp, eventId) pair; only the columns the inbox service touches. */
+function makeInboxDb() {
+  const rows: Array<Q & { id: string; psp: string; eventId: string; state: string; attempts: number; eventEnc: string }> = [];
+  let seq = 0;
+  const prisma = {
+    payWebhookInbox: {
+      create: jest.fn(async (args: { data: Q }) => {
+        const d = args.data;
+        if (rows.some((r) => r.psp === d.psp && r.eventId === d.eventId)) {
+          const e = new Error('Unique constraint failed on (psp, eventId)');
+          (e as { code?: string }).code = 'P2002';
+          throw e;
+        }
+        const row = { result: null, failureClass: null, lastError: null, replays: 0, lastReplayBy: null, lastReplayAt: null, processedAt: null, nextAttemptAt: null, paymentRef: null, receivedAt: new Date(), ...d } as unknown as Q & { id: string; psp: string; eventId: string; state: string; attempts: number; eventEnc: string };
+        rows.push(row);
+        return row;
+      }),
+      updateMany: jest.fn(async (args: { where: Q; data: Q }) => {
+        const w = args.where; let count = 0;
+        for (const r of rows) {
+          if (w.id !== undefined && r.id !== w.id) continue;
+          const states = (w.state as Q | undefined)?.in as string[] | undefined;
+          if (states && !states.includes(r.state)) continue;
+          Object.assign(r, args.data);
+          count++;
+        }
+        return { count };
+      }),
+      findUniqueOrThrow: jest.fn(async (args: { where: { id: string } }) => {
+        const r = rows.find((x) => x.id === args.where.id);
+        if (!r) throw new Error('not found');
+        return r;
+      }),
+      update: jest.fn(async (args: { where: { id: string }; data: Q }) => {
+        const r = rows.find((x) => x.id === args.where.id)!;
+        Object.assign(r, args.data);
+        return r;
+      }),
+      findMany: jest.fn(async () => rows),
+      count: jest.fn(async () => rows.length),
+    },
+    auditLog: { create: jest.fn(async () => ({})) },
+    webhookReceipt: { create: jest.fn(async () => ({})), findUnique: jest.fn(async () => null), delete: jest.fn(async () => ({})) },
+  };
+  return { prisma, rows, nextSeq: () => ++seq };
+}
+
+/** Real PayService.handlePspWebhook (FakePspAdapter signature verification) + real PayWebhookInboxService (row + dedupe); only the ledger application is stubbed. */
+function makeOwnerHarness(extraEnv: Env = {}) {
+  Object.assign(process.env, extraEnv);
+  const db = makeInboxDb();
+  const pay = new PayService(db.prisma as never, {} as never, { register: jest.fn() } as never, {} as never, {} as never);
+  const applications = { count: 0 };
+  (pay as unknown as { processVerifiedEvent: unknown }).processVerifiedEvent = jest.fn(async () => { applications.count++; return { status: 'CAPTURED' }; });
+  const inbox = new PayWebhookInboxService(db.prisma as never, pay as never);
+  inbox.onModuleInit();
+  const local = buildPayIngressLocalHandlers({ pay });
+  const handler = createPayIngressOwnerPortHandler(local, process.env);
+  return { db, pay, inbox, local, handler, applications, close: () => inbox.onModuleDestroy() };
+}
+
+describe('Q-770 pay-ingress-owner contract, port definition and validators', () => {
+  it('PORT_DEFS pay-ingress-owner: callee SHARED, exactly one mutating non-durable op acceptPspWebhook (15000 ms)', () => {
+    const portName: PortName = 'pay-ingress-owner';
+    const def = PORT_DEFS['pay-ingress-owner'];
+    expect(def).toBeDefined();
+    expect(portName).toBe('pay-ingress-owner');
+    expect(PAY_INGRESS_OWNER_PORT_NAME).toBe('pay-ingress-owner');
+    expect(def.name).toBe('pay-ingress-owner');
+    expect(def.callee).toBe('SHARED');
+    expect(Object.keys(def.ops)).toEqual(['acceptPspWebhook']);
+    expect(def.ops.acceptPspWebhook).toMatchObject({ mutating: true, timeoutMs: 15000 });
+    expect(def.ops.acceptPspWebhook.durable).toBeUndefined();
+    expect(PAY_INGRESS_OWNER_OPS).toEqual({ acceptPspWebhook: true });
+  });
+
+  it('error codes: 400 refusals use the guard pass-through code PAY_ADMIN_OWNER_BAD_INPUT; ingress has its own 503 codes and fixed messages', () => {
+    expect(PAY_INGRESS_OWNER_ERROR).toEqual({ BAD_INPUT: 'PAY_ADMIN_OWNER_BAD_INPUT', UNAVAILABLE: 'PAY_INGRESS_OWNER_UNAVAILABLE', NOT_LOCAL: 'PAY_INGRESS_OWNER_NOT_LOCAL' });
+    expect(PAY_INGRESS_OWNER_DOWN_REASON).toBe('PAY_INGRESS_OWNER_DOWN');
+    const e = new PayIngressOwnerError(503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE, 'fixed');
+    expect(e.name).toBe('PayIngressOwnerError');
+    expect(e.status).toBe(503);
+    expect(e.code).toBe('PAY_INGRESS_OWNER_UNAVAILABLE');
+  });
+
+  it('input contract: closed keys, lowercase string headers with credential and hop-by-hop headers dropped, query values preserved, never echoed in errors', () => {
+    const v = assertPayIngressWebhookInput({
+      psp: 'paymob', rawBody: '{"eventId":"e1"}', extra: undefined,
+      headers: { 'X-PSP-Signature': 'sig', Cookie: 'sid=secret', Authorization: 'Bearer secret', Host: 'evil.example', 'Content-Length': '12', Connection: 'keep-alive', 'X-Multi': 'a, b' },
+      query: { hmac: 'QUERY_VALUE_KEEP_me', mode: 'retry' },
+    });
+    expect(v).toEqual({ psp: 'paymob', rawBody: '{"eventId":"e1"}', headers: { 'x-psp-signature': 'sig', 'x-multi': 'a, b' }, query: { hmac: 'QUERY_VALUE_KEEP_me', mode: 'retry' } });
+    expect(JSON.stringify(v)).not.toContain('sid=secret');
+    expect(JSON.stringify(v)).not.toContain('Bearer secret');
+    // headers and query are optional and default to {}
+    expect(assertPayIngressWebhookInput({ psp: 'fake', rawBody: 'x' })).toEqual({ psp: 'fake', rawBody: 'x', headers: {}, query: {} });
+    const bad: unknown[] = [
+      undefined, null, 'x', [], {},
+      { psp: 'paymob', rawBody: 'x', unknown: 1 },
+      { psp: 'PAYMOB', rawBody: 'x' }, { psp: 'pay mob', rawBody: 'x' }, { psp: 'a'.repeat(33), rawBody: 'x' },
+      { psp: 'paymob', rawBody: '' }, { psp: 'paymob', rawBody: 'x'.repeat(PAY_INGRESS_MAX_BODY_BYTES + 1) }, { psp: 'paymob', rawBody: 7 },
+      { psp: 'paymob', rawBody: 'x', headers: 'no' }, { psp: 'paymob', rawBody: 'x', headers: { 'x-psp-signature': 7 } },
+      { psp: 'paymob', rawBody: 'x', headers: { 'bad header': 'v' } },
+      { psp: 'paymob', rawBody: 'x', headers: Object.fromEntries(Array.from({ length: PAY_INGRESS_MAX_HEADERS + 1 }, (_, i) => [`x-h-${i}`, 'v'])) },
+      { psp: 'paymob', rawBody: 'x', headers: { 'x-psp-signature': 'v'.repeat(PAY_INGRESS_MAX_HEADER_VALUE + 1) } },
+      { psp: 'paymob', rawBody: 'x', query: [] }, { psp: 'paymob', rawBody: 'x', query: { hmac: 7 } },
+      { psp: 'paymob', rawBody: 'x', query: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`q${i}`, 'v'])) },
+      { psp: 'paymob', rawBody: 'x', query: { hmac: 'v'.repeat(2049) } },
+    ];
+    for (const input of bad) {
+      let err: unknown;
+      try { assertPayIngressWebhookInput(input); } catch (e) { err = e; }
+      expectOwnerError(err, 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+      expect(String((err as Error).message)).not.toContain('QUERY');
+    }
+  });
+
+  it('idempotency key: generated per logical delivery with the pay-ingress prefix and validated; malformed keys refused', () => {
+    expect(newPayIngressKey('fixed-1')).toBe('pay-ingress:fixed-1');
+    expect(newPayIngressKey()).toMatch(/^pay-ingress:[0-9a-f-]{36}$/);
+    expect(assertPayIngressKey('pay-ingress:abc_DEF-1.2')).toBe('pay-ingress:abc_DEF-1.2');
+    for (const bad of [undefined, '', ' pay-ingress:x', 'x'.repeat(121), 'pay ingress', 'pay-ingress:\n']) {
+      let err: unknown;
+      try { assertPayIngressKey(bad); } catch (e) { err = e; }
+      expectOwnerError(err, 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    }
+  });
+
+  it('ack contract: only { status: /^[A-Za-z_]{1,64}$/, durable: true } is a durable ack (extras stripped); anything else is a fixed 503', () => {
+    expect(assertPayIngressAck({ status: 'ACCEPTED', durable: true })).toEqual({ status: 'ACCEPTED', durable: true });
+    expect(assertPayIngressAck({ status: 'CAPTURED', durable: true, extra: 'secret', inboxId: 'x' })).toEqual({ status: 'CAPTURED', durable: true });
+    for (const bad of [undefined, null, [], 'ACCEPTED', { status: 'ACCEPTED' }, { status: 'ACCEPTED', durable: 'yes' }, { status: 'ACCEPTED', durable: false }, { status: '', durable: true }, { status: 'x'.repeat(65), durable: true }, { status: 'has space', durable: true }, { status: 7, durable: true }]) {
+      let err: unknown;
+      try { assertPayIngressAck(bad); } catch (e) { err = e; }
+      expectOwnerError(err, 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+    }
+  });
+
+  it('error mapping: only an owner 400 with the guard pass-through code stays 400; every other failure is a fixed 503 with no peer text', () => {
+    expect(mapPayIngressRemoteError({ status: 400, code: 'PAY_ADMIN_OWNER_BAD_INPUT', message: 'secret peer detail' })).toEqual({ status: 400, code: 'PAY_ADMIN_OWNER_BAD_INPUT' });
+    for (const e of [{ status: 400, code: 'OTHER' }, { status: 401, code: 'BAD_SIGNATURE' }, { status: 403, code: 'CALLER_NOT_ALLOWED' }, { status: 409, code: 'REPLAYED' }, { status: 500, code: 'PORT_HANDLER_FAILED' }, { status: 503, code: 'PORT_TIMEOUT' }, new Error('secret peer detail text'), undefined]) {
+      const m = mapPayIngressRemoteError(e);
+      expect(m).toEqual({ status: 503, code: 'PAY_INGRESS_OWNER_UNAVAILABLE', reason: 'PAY_INGRESS_OWNER_DOWN', retryable: true });
+      expect(JSON.stringify(m)).not.toContain('secret peer detail');
+    }
+    // Forged / malformed PSP deliveries surface as 400 on the local path; everything unexpected (including other 400 codes) is 503 with a fixed message.
+    for (const code of ['INVALID_PSP_SIGNATURE', 'INVALID_PSP_PAYLOAD']) {
+      const e = mapPayIngressLocalError(Object.assign(new Error('detail'), { status: 400, code }));
+      expect(e).toMatchObject({ status: 400, code: 'PAY_ADMIN_OWNER_BAD_INPUT', message: 'invalid PSP delivery' });
+    }
+    const raw = mapPayIngressLocalError(Object.assign(new Error('QUERY_SECRET_in_message'), { status: 400, code: 'SOMETHING_ELSE' }));
+    expect(raw).toMatchObject({ status: 503, code: 'PAY_INGRESS_OWNER_UNAVAILABLE' });
+    expect(raw.message).not.toContain('QUERY_SECRET');
+    const boom = mapPayIngressLocalError(Object.assign(new Error('QUERY_SECRET_in_message'), { getStatus: () => 500 }));
+    expect(boom).toMatchObject({ status: 503, code: 'PAY_INGRESS_OWNER_UNAVAILABLE' });
+    expect(boom.message).not.toContain('QUERY_SECRET');
+  });
+});
+
+describe('Q-770 owner handler: caller mode, fail closed and input/key validation', () => {
+  afterEach(() => restoreEnv());
+  beforeEach(() => { resetEnv(); jest.restoreAllMocks(); });
+
+  const LOCAL = (): PayIngressLocalHandlers & { calls: unknown[] } => {
+    const calls: unknown[] = [];
+    return { calls, acceptPspWebhook: async (input) => { calls.push(input); return { status: 'ACCEPTED', durable: true }; } };
+  };
+
+  it('caller mode (pay-admin-owner REMOTE) refuses the owner op with 503 NOT_LOCAL and makes 0 local calls; malformed remote flag is 503 UNAVAILABLE', async () => {
+    const local = LOCAL();
+    const remoteHandler = createPayIngressOwnerPortHandler(local, { SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true' });
+    const e1 = await rejectionOf(remoteHandler(signedInput(EVT('e1')), { idempotencyKey: 'pay-ingress:k1' }));
+    expectOwnerError(e1, 503, PAY_INGRESS_OWNER_ERROR.NOT_LOCAL);
+    const badHandler = createPayIngressOwnerPortHandler(local, { SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'yes' });
+    const e2 = await rejectionOf(badHandler(signedInput(EVT('e2')), { idempotencyKey: 'pay-ingress:k2' }));
+    expectOwnerError(e2, 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+    expect(local.calls).toHaveLength(0);
+  });
+
+  it('invalid input and a missing/malformed idempotency key are 400 before any local work', async () => {
+    const local = LOCAL();
+    const h = createPayIngressOwnerPortHandler(local, {});
+    expectOwnerError(await rejectionOf(h({ psp: 'paymob', rawBody: 'x', unknown: 1 }, { idempotencyKey: 'pay-ingress:k1' })), 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expectOwnerError(await rejectionOf(h(signedInput(EVT('e1'))) ), 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expectOwnerError(await rejectionOf(h(signedInput(EVT('e1')), { idempotencyKey: 'bad key' })), 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(local.calls).toHaveLength(0);
+  });
+
+  it('forwards the normalized input (query included) and returns only a durable ack; a non-durable or malformed local ack is never a success', async () => {
+    const local = LOCAL();
+    const h = createPayIngressOwnerPortHandler(local, {});
+    const raw = EVT('e_ok');
+    const ack = await h({ psp: 'paymob', rawBody: raw, headers: { 'X-PSP-Signature': sign(raw), Cookie: 'sid=x' }, query: { hmac: 'q-value', tag: ['a', 'b'] as unknown as string } }, { idempotencyKey: 'pay-ingress:k3' });
+    expect(ack).toEqual({ status: 'ACCEPTED', durable: true });
+    expect(local.calls).toHaveLength(1);
+    expect(local.calls[0]).toEqual({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: { hmac: 'q-value' } });
+
+    for (const badAck of [{ status: 'ACCEPTED' }, { status: 'ACCEPTED', durable: false }, { status: 'ACCEPTED', durable: 'yes' }, null, 'ACCEPTED', { durable: true }]) {
+      const bad = createPayIngressOwnerPortHandler({ acceptPspWebhook: async () => badAck }, {});
+      expectOwnerError(await rejectionOf(bad(signedInput(EVT('e_bad_ack')), { idempotencyKey: 'pay-ingress:k4' })), 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+    }
+  });
+
+  it('surfaces only a PSP 400 refusal (forged signature/payload) as 400; every other local throw is a fixed 503 with no peer message', async () => {
+    const forged = createPayIngressOwnerPortHandler({ acceptPspWebhook: async () => { throw Object.assign(new Error('bad sig detail'), { status: 400, code: 'INVALID_PSP_SIGNATURE' }); } }, {});
+    expectOwnerError(await rejectionOf(forged(signedInput(EVT('e_f')), { idempotencyKey: 'pay-ingress:k5' })), 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+
+    const down = createPayIngressOwnerPortHandler({ acceptPspWebhook: async () => { throw new Error('db password QUERY_SECRET in message'); } }, {});
+    const e = await rejectionOf(down(signedInput(EVT('e_d'), { query: { hmac: 'QUERY_SECRET' } }), { idempotencyKey: 'pay-ingress:k6' }));
+    expectOwnerError(e, 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+    expect(String((e as Error).message)).not.toContain('QUERY_SECRET');
+    expect(String((e as Error).message)).not.toContain('password');
+  });
+});
+
+describe('Q-770 owner ingress with the real signature path and real durable inbox', () => {
+  let harness: ReturnType<typeof makeOwnerHarness> | undefined;
+  afterEach(() => { harness?.close(); harness = undefined; restoreEnv(); });
+  beforeEach(() => { resetEnv(); jest.restoreAllMocks(); });
+
+  it('forged signature is refused (400 BAD_INPUT), stores nothing and never applies the event', async () => {
+    harness = makeOwnerHarness();
+    const raw = EVT('evt_forged');
+    const forged = await rejectionOf(harness.handler({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw, 'wrong-secret') }, query: {} }, { idempotencyKey: 'pay-ingress:forged-1' }));
+    expectOwnerError(forged, 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(String((forged as Error).message)).not.toContain('wrong-secret');
+    // no signature header at all
+    expectOwnerError(await rejectionOf(harness.handler({ psp: 'paymob', rawBody: raw, headers: {}, query: {} }, { idempotencyKey: 'pay-ingress:forged-2' })), 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    // a tampered body under a signature made for the original body
+    const tampered = raw.replace('15000', '999999');
+    expectOwnerError(await rejectionOf(harness.handler({ psp: 'paymob', rawBody: tampered, headers: { 'x-psp-signature': sign(raw) }, query: {} }, { idempotencyKey: 'pay-ingress:forged-3' })), 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(harness.db.rows).toHaveLength(0);
+    expect(harness.applications.count).toBe(0);
+    expect(harness.db.prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('a valid signed delivery is acknowledged durable only after exactly one PayWebhookInbox row exists and is applied once', async () => {
+    harness = makeOwnerHarness();
+    const raw = EVT('evt_ok_1');
+    const ack = await harness.handler(signedInput(raw), { idempotencyKey: 'pay-ingress:ok-1' });
+    expect(ack).toEqual({ status: 'CAPTURED', durable: true });
+    expect(harness.db.rows).toHaveLength(1);
+    expect(harness.db.rows[0]).toMatchObject({ psp: 'paymob', eventId: 'evt_ok_1', eventType: 'payment.captured', paymentRef: 'pay_1', state: 'PROCESSED', result: 'CAPTURED', attempts: 1 });
+    expect(String(harness.db.rows[0]!.eventEnc)).not.toContain('pay_1'); // encrypted at rest
+    expect(harness.applications.count).toBe(1);
+  });
+
+  it('duplicate (psp, provider event id): a redelivery is acknowledged DUPLICATE, keeps one row and applies the event once', async () => {
+    harness = makeOwnerHarness();
+    const raw = EVT('evt_dup_1');
+    const first = await harness.handler(signedInput(raw), { idempotencyKey: 'pay-ingress:dup-1' });
+    const second = await harness.handler(signedInput(raw), { idempotencyKey: 'pay-ingress:dup-2' });
+    expect(first).toEqual({ status: 'CAPTURED', durable: true });
+    expect(second).toEqual({ status: 'DUPLICATE', durable: true });
+    expect(harness.db.rows).toHaveLength(1);
+    expect(harness.applications.count).toBe(1);
+  });
+
+  it('replay: a byte-identical signed redelivery is deduped (one row, one application); a conflicting replay of the same event id with a different payload is refused as DUPLICATE and never overwrites the first row', async () => {
+    harness = makeOwnerHarness();
+    const raw = EVT('evt_replay_1');
+    expect(await harness.handler(signedInput(raw), { idempotencyKey: 'pay-ingress:replay-1' })).toEqual({ status: 'CAPTURED', durable: true });
+    const encBefore = harness.db.rows[0]!.eventEnc;
+    // same signed delivery replayed
+    expect(await harness.handler(signedInput(raw), { idempotencyKey: 'pay-ingress:replay-2' })).toEqual({ status: 'DUPLICATE', durable: true });
+    // same provider event id, DIFFERENT payload (valid signature for the new body): first row wins, nothing is applied twice
+    const conflicting = EVT('evt_replay_1', { amountMinor: 1, paymentRef: 'pay_other' });
+    expect(await harness.handler(signedInput(conflicting), { idempotencyKey: 'pay-ingress:replay-3' })).toEqual({ status: 'DUPLICATE', durable: true });
+    expect(harness.db.rows).toHaveLength(1);
+    expect(harness.db.rows[0]!.eventEnc).toBe(encBefore);
+    expect(harness.applications.count).toBe(1);
+    expect(harness.db.rows[0]!.eventId).toBe('evt_replay_1');
+  });
+
+  it('an unknown but validly signed event type is stored as IGNORED with a durable row and acknowledged durable (never dropped)', async () => {
+    harness = makeOwnerHarness();
+    const raw = JSON.stringify({ eventId: 'evt_unknown_1', type: 'provider.something.new', pspRef: 'ref_u', paymentId: 'pay_u', amountMinor: 1 });
+    const ack = await harness.handler(signedInput(raw), { idempotencyKey: 'pay-ingress:unknown-1' });
+    expect(ack).toEqual({ status: 'IGNORED', durable: true });
+    expect(harness.db.rows).toHaveLength(1);
+    expect(harness.db.rows[0]).toMatchObject({ eventId: 'evt_unknown_1', eventType: 'provider.something.new', state: 'IGNORED', result: 'UNKNOWN_EVENT_TYPE' });
+    expect(harness.applications.count).toBe(0);
+  });
+
+  it('never 2xx without a durable row: owner inbox off, no inbox attached, or an ack with no durable row all fail closed 503 with 0 rows / 0 applications', async () => {
+    // owner inbox flag OFF: the platform path would process without an inbox row -> must not be acknowledged as durable
+    harness = makeOwnerHarness();
+    delete process.env.KX_PAY_WEBHOOK_INBOX;
+    expectOwnerError(await rejectionOf(harness.handler(signedInput(EVT('evt_no_inbox')), { idempotencyKey: 'pay-ingress:noinbox-1' })), 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+    expect(harness.db.rows).toHaveLength(0);
+    expect(harness.applications.count).toBe(0);
+    harness.close(); harness = undefined;
+
+    // a PayService whose handlePspWebhook answers a status without durable inbox evidence (missing inboxId / verified-but-ignored IGNORED)
+    for (const result of [{ status: 'ACCEPTED' }, { status: 'CAPTURED' }, { status: 'IGNORED' }, { status: 'DUPLICATE' }]) {
+      const calls: unknown[] = [];
+      const local = buildPayIngressLocalHandlers({ pay: { webhookInbox: { enabled: () => true }, handlePspWebhook: async (...args: unknown[]) => { calls.push(args); return result; } } as never });
+      // DUPLICATE without inboxId is the only status that is durable by itself (prior unique row) - covered above; the fake returns DUPLICATE here as a non-durable proof only when it carries no inbox evidence AND is not guaranteed by the real inbox.
+      const h = createPayIngressOwnerPortHandler(local, {});
+      if (result.status === 'DUPLICATE') continue;
+      expectOwnerError(await rejectionOf(h(signedInput(EVT('evt_fake')), { idempotencyKey: 'pay-ingress:fake-1' })), 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+      expect(calls).toHaveLength(1);
+    }
+
+    // inbox not even attached (PayWebhookInboxService not mounted): fail closed before any PayService call
+    let payCalls = 0;
+    const local = buildPayIngressLocalHandlers({ pay: { handlePspWebhook: async () => { payCalls++; return { status: 'CAPTURED', inboxId: 'pwi_x' }; } } as never });
+    expectOwnerError(await rejectionOf(createPayIngressOwnerPortHandler(local, {})(signedInput(EVT('evt_no_inbox_service')), { idempotencyKey: 'pay-ingress:noinbox-2' })), 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+    expect(payCalls).toBe(0);
+  });
+
+  it('query values, headers and body never reach owner logs or error answers (valid, forged and invalid deliveries)', async () => {
+    harness = makeOwnerHarness();
+    const SENTINEL = 'q770_query_secret_sentinel_9f3a';
+    const logCalls: unknown[][] = [];
+    for (const m of ['log', 'warn', 'error', 'debug', 'verbose', 'fatal'] as const) {
+      const spy = jest.spyOn(Logger.prototype, m as never).mockImplementation((...args: unknown[]) => { logCalls.push([m, ...args]); return undefined as never; });
+      expect(spy).toBeDefined();
+    }
+    for (const m of ['log', 'warn', 'error', 'info', 'debug'] as const) {
+      jest.spyOn(console, m as never).mockImplementation((...args: unknown[]) => { logCalls.push([`console.${m}`, ...args]); });
+    }
+    const raw = EVT('evt_log_1');
+    const valid = await harness.handler({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw), 'x-trace': SENTINEL }, query: { hmac: SENTINEL, returnUrl: SENTINEL } }, { idempotencyKey: 'pay-ingress:log-1' });
+    expect(valid).toEqual({ status: 'CAPTURED', durable: true });
+    const forged = await rejectionOf(harness.handler({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': 'bad' }, query: { hmac: SENTINEL } }, { idempotencyKey: 'pay-ingress:log-2' }));
+    expectOwnerError(forged, 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(String((forged as Error).message)).not.toContain(SENTINEL);
+    // oversize query value: refused 400 with a fixed message
+    const tooBig = await rejectionOf(harness.handler({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: { hmac: SENTINEL.repeat(100) } }, { idempotencyKey: 'pay-ingress:log-3' }));
+    expectOwnerError(tooBig, 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(JSON.stringify(logCalls)).not.toContain(SENTINEL);
+    expect(JSON.stringify(forged)).not.toContain(SENTINEL);
+    expect(JSON.stringify(tooBig)).not.toContain(SENTINEL);
+    expect(harness.db.rows).toHaveLength(1);
+  });
+});
+
+describe('Q-770 owner boot env, SERVE default OFF and the signed port transport', () => {
+  afterEach(() => { restoreEnv(); jest.restoreAllMocks(); });
+  beforeEach(() => { resetEnv(); jest.restoreAllMocks(); });
+
+  it('boot env: SERVE default OFF; a typo, SERVE without a caller allow-list, or SERVE together with pay-admin-owner caller mode is refused', () => {
+    expect(() => assertPayIngressOwnerBootEnv({})).not.toThrow();
+    expect(() => assertPayIngressOwnerBootEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'false' })).not.toThrow();
+    expect(() => assertPayIngressOwnerBootEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: ' TRUE ' })).toThrow(/SEPARATION_PORT_ALLOWED_CALLERS/);
+    expect(() => assertPayIngressOwnerBootEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: ' TRUE ', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace' })).not.toThrow();
+    for (const bad of ['yes', '1', 'ture']) expect(() => assertPayIngressOwnerBootEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: bad })).toThrow(/SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE/);
+    expect(() => assertPayIngressOwnerBootEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: ' , ' })).toThrow(/SEPARATION_PORT_ALLOWED_CALLERS/);
+    expect(() => assertPayIngressOwnerBootEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace', SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true' })).toThrow(/cannot be combined/);
+    expect(() => assertPayIngressOwnerBootEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace', SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'yes' })).toThrow();
+  });
+
+  it('PayIngressOwnerPortModule.forOwner registers nothing while SERVE is off, and the port server answers 404 PORT_NOT_SERVED', async () => {
+    const local = buildPayIngressLocalHandlers({ pay: { webhookInbox: { enabled: () => true }, handlePspWebhook: async () => ({ status: 'CAPTURED', inboxId: 'pwi_x' }) } as never });
+    const off = PayIngressOwnerPortModule.forOwner({ useFactory: () => local }, {});
+    expect(off.providers ?? []).toEqual([]);
+    expect(off.imports ?? []).toEqual([]);
+    const on = PayIngressOwnerPortModule.forOwner({ useFactory: () => local }, { SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace' } as Env);
+    expect((on.imports ?? []).length).toBe(1);
+    expect((on.providers ?? []).length).toBe(2);
+
+    // Port server with SERVE off: the route does not exist (404 PORT_NOT_SERVED), no handler invoked.
+    delete process.env.SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE;
+    const registry = new PortRegistry();
+    const store = new MemoryPortStateStore();
+    const mod = await Test.createTestingModule({ controllers: [PortServerController], providers: [{ provide: PortRegistry, useValue: registry }, { provide: PortStateStore, useValue: store }] }).compile();
+    const app = mod.createNestApplication({ rawBody: true });
+    app.setGlobalPrefix('api/v1');
+    await app.listen(0, '127.0.0.1');
+    try {
+      const port = (app.getHttpServer().address() as { port: number }).port;
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/internal/ports/pay-ingress-owner/acceptPspWebhook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ code: 'PORT_NOT_SERVED' });
+    } finally { await app.close(); }
+  });
+
+  it('behind the signed transport: loopback PortServerController + HttpPortTransport; signed calls work, bad signature 401, unlisted caller 403, forged PSP 400 passes through, non-durable ack 503, non-typed throw clean 503', async () => {
+    harness = makeOwnerHarness();
+    setEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace', SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace' });
+
+    const registry = new PortRegistry();
+    const store = new MemoryPortStateStore();
+    const portHandlers = new PayIngressOwnerPortHandlers(registry, harness.local, process.env);
+    portHandlers.onModuleInit();
+    const mod = await Test.createTestingModule({ controllers: [PortServerController], providers: [{ provide: PortRegistry, useValue: registry }, { provide: PortStateStore, useValue: store }] }).compile();
+    const app = mod.createNestApplication({ rawBody: true });
+    app.setGlobalPrefix('api/v1');
+    await app.listen(0, '127.0.0.1');
+    const baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}`;
+    const transport = (envOver: Env = {}) => new HttpPortTransport({
+      env: { SEPARATION_PEER_SHARED_URL: baseUrl, SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace', KIORLY_SERVICE_ROLE: 'marketplace', ...envOver },
+      retries: 0, sleep: async () => {},
+    });
+    const client = (envOver: Env = {}) => {
+      const t = transport(envOver);
+      return new PayIngressOwnerClient({ remote: { call: (port, op, input, key) => t.call(PORT_DEFS['pay-ingress-owner'], op, input, key) } });
+    };
+    try {
+      const raw = EVT('evt_wire_1');
+      const ack = await client().acceptPspWebhook({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw), cookie: 'sid=x' }, query: { hmac: 'q' } });
+      expect(ack).toEqual({ status: 'CAPTURED', durable: true });
+      expect(harness.db.rows).toHaveLength(1);
+      expect(harness.db.rows[0]).toMatchObject({ eventId: 'evt_wire_1', psp: 'paymob', state: 'PROCESSED' });
+
+      // duplicate over the wire: fresh idempotency key per logical delivery -> DUPLICATE, still one row / one application
+      expect(await client().acceptPspWebhook({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: {} })).toEqual({ status: 'DUPLICATE', durable: true });
+      expect(harness.db.rows).toHaveLength(1);
+      expect(harness.applications.count).toBe(1);
+
+      // forged PSP delivery: the owner refuses 400 PAY_ADMIN_OWNER_BAD_INPUT (the code the Marketplace guard passes through as 400)
+      const forged = await rejectionOf(client().acceptPspWebhook({ psp: 'paymob', rawBody: EVT('evt_wire_forged'), headers: { 'x-psp-signature': 'forged' }, query: {} }));
+      expect(forged).toMatchObject({ status: 400, code: 'PAY_ADMIN_OWNER_BAD_INPUT' });
+      expect(harness.db.rows).toHaveLength(1);
+      expect(harness.applications.count).toBe(1);
+
+      // bad port signature: 401 on the wire, client maps to 503 UNAVAILABLE
+      const wrongSecret = await rejectionOf(client({ SEPARATION_PORT_SECRET: 'wrong-pair-secret-000000000000000000000000' }).acceptPspWebhook(signedInput(EVT('evt_wire_bad_sig'))));
+      expect(wrongSecret).toMatchObject({ status: 503, code: 'PAY_INGRESS_OWNER_UNAVAILABLE' });
+      // caller not on the allow-list: 403 on the wire, client maps to 503
+      const unlisted = await rejectionOf(client({ SEPARATION_PORT_CALLER: 'provider' }).acceptPspWebhook(signedInput(EVT('evt_wire_unlisted'))));
+      expect(unlisted).toMatchObject({ status: 503, code: 'PAY_INGRESS_OWNER_UNAVAILABLE' });
+      expect(harness.db.rows).toHaveLength(1);
+
+      // an owner that cannot prove durability answers a clean 503 (not 2xx, not 500)
+      const failingLocal: PayIngressLocalHandlers = { acceptPspWebhook: async () => ({ status: 'ACCEPTED' }) };
+      const registry2 = new PortRegistry();
+      new PayIngressOwnerPortHandlers(registry2, failingLocal, process.env).onModuleInit();
+      const mod2 = await Test.createTestingModule({ controllers: [PortServerController], providers: [{ provide: PortRegistry, useValue: registry2 }, { provide: PortStateStore, useValue: store }] }).compile();
+      const app2 = mod2.createNestApplication({ rawBody: true });
+      app2.setGlobalPrefix('api/v1');
+      await app2.listen(0, '127.0.0.1');
+      try {
+        const t2 = new HttpPortTransport({ env: { SEPARATION_PEER_SHARED_URL: `http://127.0.0.1:${(app2.getHttpServer().address() as { port: number }).port}`, SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace' }, retries: 0, sleep: async () => {} });
+        const c2 = new PayIngressOwnerClient({ remote: { call: (p, op, input, key) => t2.call(PORT_DEFS['pay-ingress-owner'], op, input, key) } });
+        const e = await rejectionOf(c2.acceptPspWebhook(signedInput(EVT('evt_wire_nodurable'))));
+        expect(e).toMatchObject({ status: 503, code: 'PAY_INGRESS_OWNER_UNAVAILABLE' });
+      } finally { await app2.close(); }
+    } finally { await app.close(); }
+  });
+
+  it('signed-transport replay: reusing the exact signed port request (same nonce) is refused 409 REPLAYED and runs the owner handler once', async () => {
+    harness = makeOwnerHarness();
+    setEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace', SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace' });
+    const registry = new PortRegistry();
+    const store = new MemoryPortStateStore();
+    new PayIngressOwnerPortHandlers(registry, harness.local, process.env).onModuleInit();
+    const mod = await Test.createTestingModule({ controllers: [PortServerController], providers: [{ provide: PortRegistry, useValue: registry }, { provide: PortStateStore, useValue: store }] }).compile();
+    const app = mod.createNestApplication({ rawBody: true });
+    app.setGlobalPrefix('api/v1');
+    await app.listen(0, '127.0.0.1');
+    const baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}`;
+    try {
+      const raw = EVT('evt_transport_replay');
+      const input = { psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: {} };
+      const body = JSON.stringify(input);
+      const path = '/api/v1/internal/ports/pay-ingress-owner/acceptPspWebhook';
+      const signed = signPortRequest({ caller: 'marketplace', secret: PAIR_SECRET, method: 'POST', path, body, idempotencyKey: 'pay-ingress:replay-key-1', now: Date.now(), nonce: 'q770-fixed-nonce' });
+      const headers = { ...signed.headers, 'content-type': 'application/json' };
+      const first = await fetch(`${baseUrl}${path}`, { method: 'POST', headers, body });
+      expect(first.status).toBe(200);
+      expect(await first.json()).toEqual({ result: { status: 'CAPTURED', durable: true } });
+      const second = await fetch(`${baseUrl}${path}`, { method: 'POST', headers, body });
+      expect(second.status).toBe(409);
+      expect(await second.json()).toEqual({ code: 'REPLAYED' });
+      expect(harness.db.rows).toHaveLength(1);
+      expect(harness.applications.count).toBe(1);
+    } finally { await app.close(); }
+  });
+
+  it('the port server requires an idempotency key for the mutating op, and a same-key retry replays the ack without a second application', async () => {
+    harness = makeOwnerHarness();
+    setEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace', SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace' });
+    const registry = new PortRegistry();
+    const store = new MemoryPortStateStore();
+    new PayIngressOwnerPortHandlers(registry, harness.local, process.env).onModuleInit();
+    const mod = await Test.createTestingModule({ controllers: [PortServerController], providers: [{ provide: PortRegistry, useValue: registry }, { provide: PortStateStore, useValue: store }] }).compile();
+    const app = mod.createNestApplication({ rawBody: true });
+    app.setGlobalPrefix('api/v1');
+    await app.listen(0, '127.0.0.1');
+    const baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}`;
+    try {
+      const raw = EVT('evt_key_1');
+      const input = { psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: {} };
+      const body = JSON.stringify(input);
+      const path = '/api/v1/internal/ports/pay-ingress-owner/acceptPspWebhook';
+      const unsignedKey = signPortRequest({ caller: 'marketplace', secret: PAIR_SECRET, method: 'POST', path, body, now: Date.now() });
+      const noKey = await fetch(`${baseUrl}${path}`, { method: 'POST', headers: { ...unsignedKey.headers, 'content-type': 'application/json' }, body });
+      expect(noKey.status).toBe(400);
+      expect(await noKey.json()).toEqual({ code: 'IDEMPOTENCY_KEY_REQUIRED' });
+
+      const t = new HttpPortTransport({ env: { SEPARATION_PEER_SHARED_URL: baseUrl, SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace' }, retries: 0, sleep: async () => {} });
+      const fixedClient = new PayIngressOwnerClient({ remote: { call: (p, op, i, key) => t.call(PORT_DEFS['pay-ingress-owner'], op, i, key) }, newKey: () => 'pay-ingress:same-key-1' });
+      const r1 = await fixedClient.acceptPspWebhook({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: {} });
+      const r2 = await fixedClient.acceptPspWebhook({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: {} });
+      expect(r1).toEqual({ status: 'CAPTURED', durable: true });
+      expect(r2).toEqual(r1);
+      expect(harness.db.rows).toHaveLength(1);
+      expect(harness.applications.count).toBe(1);
+    } finally { await app.close(); }
+  });
+});
+
+describe('Q-770 REMOTE client and @Global client module (inert by default, fail closed)', () => {
+  afterEach(() => restoreEnv());
+  beforeEach(() => { resetEnv(); });
+
+  it('client: validates input, generates a pay-ingress idempotency key, maps transport failures to fixed 503 and only owner 400 BAD_INPUT to 400', async () => {
+    const calls: Array<{ port: string; op: string; input: unknown; key?: string }> = [];
+    let next: () => Promise<unknown> = async () => ({ status: 'ACCEPTED', durable: true });
+    const transport: PayIngressOwnerRemoteTransport = { call: async (port, op, input, key) => { calls.push({ port, op, input, key }); return next(); } };
+    const c = new PayIngressOwnerClient({ remote: transport, newKey: () => 'pay-ingress:unit-1' });
+    const input = signedInput(EVT('evt_client_1'), { query: { hmac: 'q' } });
+    expect(await c.acceptPspWebhook(input)).toEqual({ status: 'ACCEPTED', durable: true });
+    expect(calls).toEqual([{ port: 'pay-ingress-owner', op: 'acceptPspWebhook', key: 'pay-ingress:unit-1', input: { psp: 'paymob', rawBody: input.rawBody, headers: input.headers, query: { hmac: 'q' } } }]);
+
+    // invalid input never leaves the process
+    await expect(c.acceptPspWebhook({ psp: 'BAD PSP', rawBody: 'x', headers: {}, query: {} })).rejects.toMatchObject({ status: 400, code: 'PAY_ADMIN_OWNER_BAD_INPUT' });
+    expect(calls).toHaveLength(1);
+
+    next = async () => { throw { status: 400, code: 'PAY_ADMIN_OWNER_BAD_INPUT', message: 'peer detail' }; };
+    const bad = await rejectionOf(c.acceptPspWebhook(input));
+    expectOwnerError(bad, 400, 'PAY_ADMIN_OWNER_BAD_INPUT');
+    for (const fail of [{ status: 401, code: 'BAD_SIGNATURE' }, { status: 403, code: 'CALLER_NOT_ALLOWED' }, { status: 409, code: 'REPLAYED' }, { status: 500, code: 'PORT_HANDLER_FAILED' }, { status: 503, code: 'PORT_TIMEOUT' }, new Error('connection refused')]) {
+      next = async () => { throw fail; };
+      const e = await rejectionOf(c.acceptPspWebhook(input));
+      expectOwnerError(e, 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+      expect(String((e as Error).message)).not.toContain('connection refused');
+    }
+    // malformed or non-durable owner ack is a fixed 503
+    for (const ack of [{ status: 'ACCEPTED' }, { status: 'ACCEPTED', durable: false }, { durable: true }, null, { status: '', durable: true }]) {
+      next = async () => ack;
+      expectOwnerError(await rejectionOf(c.acceptPspWebhook(input)), 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+    }
+    // no remote transport with a valid input: fixed 503
+    const bare = new PayIngressOwnerClient();
+    expectOwnerError(await rejectionOf(bare.acceptPspWebhook(input)), 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+  });
+
+  it('client config: remote unset/false needs nothing; remote on requires SHARED peer URL and pair secret (names only), refuses SERVE together with caller mode', () => {
+    expect(assertPayIngressOwnerClientConfig({})).toBe(false);
+    expect(assertPayIngressOwnerClientConfig({ SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'false' })).toBe(false);
+    expect(() => assertPayIngressOwnerClientConfig({ SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true' })).toThrow(/SEPARATION_PEER_SHARED_URL/);
+    expect(() => assertPayIngressOwnerClientConfig({ SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true', SEPARATION_PEER_SHARED_URL: 'http://owner.invalid' })).toThrow(/SEPARATION_PORT_SECRET/);
+    const ok = { SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true', SEPARATION_PEER_SHARED_URL: 'http://owner.invalid', SEPARATION_PORT_SECRET: PAIR_SECRET };
+    expect(assertPayIngressOwnerClientConfig(ok)).toBe(true);
+    expect(() => assertPayIngressOwnerClientConfig({ ...ok, SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace' })).toThrow(/cannot be combined/);
+    // the missing-settings error never echoes the short secret value
+    let msg = '';
+    try { assertPayIngressOwnerClientConfig({ SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true', SEPARATION_PEER_SHARED_URL: 'http://owner.invalid', SEPARATION_PORT_SECRET: 'short-secret-value' }); } catch (e) { msg = (e as Error).message; }
+    expect(msg).toMatch(/SEPARATION_PORT_SECRET/);
+    expect(msg).not.toContain('short-secret-value');
+  });
+
+  it('buildPayIngressOwnerClientFromEnv: an unconfigured transport fails closed 503 (never local), and the @Global module provides the client token bound to the composed env', async () => {
+    const c = buildPayIngressOwnerClientFromEnv({});
+    expectOwnerError(await rejectionOf(c.acceptPspWebhook(signedInput(EVT('evt_unconfigured')))), 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+
+    const env = { SEPARATION_PEER_SHARED_URL: 'http://owner.invalid', SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace' };
+    const mod = await Test.createTestingModule({
+      imports: [PayIngressOwnerClientModule],
+      providers: [{ provide: PAY_INGRESS_OWNER_ENV, useValue: env }],
+    }).compile();
+    await mod.init();
+    try {
+      expect(mod.get(PAY_INGRESS_OWNER_CLIENT, { strict: false })).toBeInstanceOf(PayIngressOwnerClient);
+    } finally { await mod.close(); }
+
+    // remote caller mode without peer config refuses the start (typed boot error, names settings only)
+    const bad = await Test.createTestingModule({
+      imports: [PayIngressOwnerClientModule],
+      providers: [{ provide: PAY_INGRESS_OWNER_ENV, useValue: { SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true' } }],
+    }).compile();
+    await expect(bad.init()).rejects.toThrow(/SEPARATION_PEER_SHARED_URL/);
+    await bad.close().catch(() => undefined);
+  });
+
+  it('entry façade exports the port module, client module, local handlers and contract; the contract leaf imports no Nest/Prisma/service-ports', async () => {
+    const entry = await import('../entry/pay-ingress-owner');
+    expect(entry.payIngressOwner.PayIngressOwnerClientModule).toBeDefined();
+    expect(entry.payIngressOwner.PayIngressOwnerPortModule).toBeDefined();
+    expect(entry.payIngressOwner.PayIngressOwnerClient).toBeDefined();
+    expect(entry.payIngressOwner.buildPayIngressLocalHandlers).toBeDefined();
+    expect(entry.payIngressOwner.PAY_INGRESS_OWNER_PORT_NAME).toBe('pay-ingress-owner');
+    expect(entry.payIngressOwner.PAY_INGRESS_OWNER_LOCAL_HANDLERS).toBe(PAY_INGRESS_OWNER_LOCAL_HANDLERS);
+    expect(entry.payIngressOwner.toBoundaryPortError).toBe(toBoundaryPortError);
+    expect(ServicePortsModule).toBeDefined();
+  });
+});
