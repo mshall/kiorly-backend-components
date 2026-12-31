@@ -8,7 +8,7 @@
  * caller mode, and never answers 2xx without a durable row.
  */
 import 'reflect-metadata';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
@@ -24,10 +24,10 @@ import { signPortRequest } from '../service-ports/port-signing';
 import { ServicePortsModule } from '../service-ports/service-ports.module';
 import { PayService } from '../pay/pay-public';
 import { PayWebhookInboxService } from '../pay/pay-webhook-inbox.service';
-import { FakePspAdapter } from '../pay/psp';
+import { FakePspAdapter, __setPspAdapterOverride } from '../pay/psp';
 import {
   PAY_INGRESS_MAX_BODY_BYTES, PAY_INGRESS_MAX_HEADERS, PAY_INGRESS_MAX_HEADER_VALUE, PAY_INGRESS_OWNER_CLIENT, PAY_INGRESS_OWNER_DOWN_REASON,
-  PAY_INGRESS_OWNER_ERROR, PAY_INGRESS_OWNER_OPS, PAY_INGRESS_OWNER_PORT_NAME, PayIngressOwnerError, assertPayIngressAck,
+  PAY_INGRESS_OWNER_ENV, PAY_INGRESS_OWNER_ERROR, PAY_INGRESS_OWNER_OPS, PAY_INGRESS_OWNER_PORT_NAME, PayIngressOwnerError, assertPayIngressAck,
   assertPayIngressKey, assertPayIngressOwnerBootEnv, assertPayIngressWebhookInput, createPayIngressOwnerPortHandler, mapPayIngressLocalError,
   mapPayIngressRemoteError, newPayIngressKey,
 } from './pay-ingress-owner-contract';
@@ -117,6 +117,21 @@ function makeInboxDb() {
   return { prisma, rows, nextSeq: () => ++seq };
 }
 
+/** MOCK adapter for the verified-but-ignored path (the contract of Stripe's `verifiedButIgnored`): a valid HMAC over an unparsed event returns IGNORED before the inbox. */
+function installVerifiedButIgnoredAdapter(): void {
+  const adapter = {
+    name: 'paymob',
+    verifyWebhook: () => null,
+    verifiedButIgnored: (raw: string, headers: Record<string, unknown>) => {
+      const sig = String(headers['x-psp-signature'] ?? '');
+      return !!sig && sig === FakePspAdapter.sign(raw);
+    },
+    createCheckout: async () => { throw new Error('not used'); },
+    refund: async () => { throw new Error('not used'); },
+  };
+  __setPspAdapterOverride(() => adapter as never);
+}
+
 /** Real PayService.handlePspWebhook (FakePspAdapter signature verification) + real PayWebhookInboxService (row + dedupe); only the ledger application is stubbed. */
 function makeOwnerHarness(extraEnv: Env = {}) {
   Object.assign(process.env, extraEnv);
@@ -171,10 +186,7 @@ describe('Q-770 pay-ingress-owner contract, port definition and validators', () 
       { psp: 'paymob', rawBody: 'x', unknown: 1 },
       { psp: 'PAYMOB', rawBody: 'x' }, { psp: 'pay mob', rawBody: 'x' }, { psp: 'a'.repeat(33), rawBody: 'x' },
       { psp: 'paymob', rawBody: '' }, { psp: 'paymob', rawBody: 'x'.repeat(PAY_INGRESS_MAX_BODY_BYTES + 1) }, { psp: 'paymob', rawBody: 7 },
-      { psp: 'paymob', rawBody: 'x', headers: 'no' }, { psp: 'paymob', rawBody: 'x', headers: { 'x-psp-signature': 7 } },
-      { psp: 'paymob', rawBody: 'x', headers: { 'bad header': 'v' } },
-      { psp: 'paymob', rawBody: 'x', headers: Object.fromEntries(Array.from({ length: PAY_INGRESS_MAX_HEADERS + 1 }, (_, i) => [`x-h-${i}`, 'v'])) },
-      { psp: 'paymob', rawBody: 'x', headers: { 'x-psp-signature': 'v'.repeat(PAY_INGRESS_MAX_HEADER_VALUE + 1) } },
+      { psp: 'paymob', rawBody: 'x', headers: 'no' }, { psp: 'paymob', rawBody: 'x', headers: [] },
       { psp: 'paymob', rawBody: 'x', query: [] }, { psp: 'paymob', rawBody: 'x', query: { hmac: 7 } },
       { psp: 'paymob', rawBody: 'x', query: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`q${i}`, 'v'])) },
       { psp: 'paymob', rawBody: 'x', query: { hmac: 'v'.repeat(2049) } },
@@ -185,6 +197,23 @@ describe('Q-770 pay-ingress-owner contract, port definition and validators', () 
       expectOwnerError(err, 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
       expect(String((err as Error).message)).not.toContain('QUERY');
     }
+  });
+
+  it('M1: unrepresentable headers are dropped, never refusing the delivery; signature-relevant headers survive a flood and duplicates keep the first value', () => {
+    const headers: Record<string, unknown> = {
+      x_psp_signature_underscore: 'junk', 'x-psp-signature': 'sig', 'x-too-long': 'v'.repeat(PAY_INGRESS_MAX_HEADER_VALUE + 1), 'x-num': 7, 'bad header': 'v',
+      'stripe-signature': 'sig2', 'x-webhook-timestamp': '123', 'x-webhook-signature': 'sig3', 'x-kashier-signature': 'sig4', 'x-synthetic-signature': 'sig5',
+    };
+    for (let i = 0; i < PAY_INGRESS_MAX_HEADERS + 10; i++) headers[`x-junk-${i}`] = 'j';
+    const v = assertPayIngressWebhookInput({ psp: 'paymob', rawBody: 'x', headers });
+    for (const keep of ['x-psp-signature', 'stripe-signature', 'x-webhook-timestamp', 'x-webhook-signature', 'x-kashier-signature', 'x-synthetic-signature']) expect(v.headers[keep]).toBeDefined();
+    expect(v.headers['x-psp-signature']).toBe('sig');
+    for (const drop of ['x_psp_signature_underscore', 'x-too-long', 'x-num', 'bad header']) expect(v.headers).not.toHaveProperty(drop);
+    expect(Object.keys(v.headers).length).toBeLessThanOrEqual(PAY_INGRESS_MAX_HEADERS);
+    // two spellings of one header: the first representable value wins, the later duplicate is dropped (never a refusal)
+    expect(assertPayIngressWebhookInput({ psp: 'paymob', rawBody: 'x', headers: { 'X-PSP-Signature': 'first', 'x-psp-signature': 'second' } }).headers).toEqual({ 'x-psp-signature': 'first' });
+    // dropped headers never make the rest fail: a delivery with only unrepresentable headers normalizes to {}
+    expect(assertPayIngressWebhookInput({ psp: 'paymob', rawBody: 'x', headers: { 'x_num': 7, 'x-long': 'v'.repeat(PAY_INGRESS_MAX_HEADER_VALUE + 1) } }).headers).toEqual({});
   });
 
   it('idempotency key: generated per logical delivery with the pay-ingress prefix and validated; malformed keys refused', () => {
@@ -287,8 +316,8 @@ describe('Q-770 owner handler: caller mode, fail closed and input/key validation
 
 describe('Q-770 owner ingress with the real signature path and real durable inbox', () => {
   let harness: ReturnType<typeof makeOwnerHarness> | undefined;
-  afterEach(() => { harness?.close(); harness = undefined; restoreEnv(); });
-  beforeEach(() => { resetEnv(); jest.restoreAllMocks(); });
+  afterEach(() => { __setPspAdapterOverride(null); harness?.close(); harness = undefined; restoreEnv(); });
+  beforeEach(() => { __setPspAdapterOverride(null); resetEnv(); jest.restoreAllMocks(); });
 
   it('forged signature is refused (400 BAD_INPUT), stores nothing and never applies the event', async () => {
     harness = makeOwnerHarness();
@@ -351,6 +380,44 @@ describe('Q-770 owner ingress with the real signature path and real durable inbo
     expect(ack).toEqual({ status: 'IGNORED', durable: true });
     expect(harness.db.rows).toHaveLength(1);
     expect(harness.db.rows[0]).toMatchObject({ eventId: 'evt_unknown_1', eventType: 'provider.something.new', state: 'IGNORED', result: 'UNKNOWN_EVENT_TYPE' });
+    expect(harness.applications.count).toBe(0);
+  });
+
+  it('M1: a validly signed delivery with unrepresentable / over-long / excess headers is still accepted; a forged one with the same headers is still refused', async () => {
+    harness = makeOwnerHarness();
+    const raw = EVT('evt_m1_1');
+    const headers: Record<string, unknown> = { 'x-psp-signature': sign(raw), x_custom_underscore: 'junk', 'x-too-long': 'v'.repeat(PAY_INGRESS_MAX_HEADER_VALUE + 1), 'x-num': 7 };
+    for (let i = 0; i < PAY_INGRESS_MAX_HEADERS + 10; i++) headers[`x-junk-${i}`] = 'j';
+    const ack = await harness.handler({ psp: 'paymob', rawBody: raw, headers, query: {} }, { idempotencyKey: 'pay-ingress:m1-1' });
+    expect(ack).toEqual({ status: 'CAPTURED', durable: true });
+    expect(harness.db.rows).toHaveLength(1);
+    expect(harness.applications.count).toBe(1);
+    const forged = await rejectionOf(harness.handler({ psp: 'paymob', rawBody: EVT('evt_m1_forged'), headers: { ...headers, 'x-psp-signature': 'bad' }, query: {} }, { idempotencyKey: 'pay-ingress:m1-2' }));
+    expectOwnerError(forged, 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(harness.db.rows).toHaveLength(1);
+    expect(harness.applications.count).toBe(1);
+  });
+
+  it('M2: a verified-but-ignored signed event gets a durable IGNORED row and a durable ack instead of a 503; replay dedupes; forged still 400', async () => {
+    harness = makeOwnerHarness();
+    installVerifiedButIgnoredAdapter();
+    const raw = JSON.stringify({ id: 'evt_ignored_1', type: 'customer.created', data: { object: { id: 'cus_1' } } });
+    const ack = await harness.handler(signedInput(raw), { idempotencyKey: 'pay-ingress:m2-1' });
+    expect(ack).toEqual({ status: 'IGNORED', durable: true });
+    expect(harness.db.rows).toHaveLength(1);
+    expect(harness.db.rows[0]).toMatchObject({ psp: 'paymob', eventId: `ignored:${createHash('sha256').update(raw, 'utf8').digest('hex')}`, eventType: 'provider.ignored', state: 'IGNORED', result: 'UNKNOWN_EVENT_TYPE' });
+    expect(harness.applications.count).toBe(0);
+    // byte-identical replay: DUPLICATE durable, still one row
+    expect(await harness.handler(signedInput(raw), { idempotencyKey: 'pay-ingress:m2-2' })).toEqual({ status: 'DUPLICATE', durable: true });
+    expect(harness.db.rows).toHaveLength(1);
+    // a different ignored event gets its own durable row
+    const raw2 = JSON.stringify({ id: 'evt_ignored_2', type: 'customer.updated', data: { object: { id: 'cus_2' } } });
+    expect(await harness.handler(signedInput(raw2), { idempotencyKey: 'pay-ingress:m2-3' })).toEqual({ status: 'IGNORED', durable: true });
+    expect(harness.db.rows).toHaveLength(2);
+    // forged unparsed delivery: still refused 400, nothing stored
+    const forged = await rejectionOf(harness.handler({ psp: 'paymob', rawBody: JSON.stringify({ id: 'evt_ignored_forged', type: 'customer.created' }), headers: { 'x-psp-signature': 'bad' }, query: {} }, { idempotencyKey: 'pay-ingress:m2-4' }));
+    expectOwnerError(forged, 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(harness.db.rows).toHaveLength(2);
     expect(harness.applications.count).toBe(0);
   });
 
@@ -424,6 +491,38 @@ describe('Q-770 owner boot env, SERVE default OFF and the signed port transport'
     expect(() => assertPayIngressOwnerBootEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: ' , ' })).toThrow(/SEPARATION_PORT_ALLOWED_CALLERS/);
     expect(() => assertPayIngressOwnerBootEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace', SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true' })).toThrow(/cannot be combined/);
     expect(() => assertPayIngressOwnerBootEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace', SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'yes' })).toThrow();
+  });
+
+  it('L1 (Nest boot): PayIngressOwnerPortHandlers.onModuleInit refuses SERVE without a caller allow-list and a malformed SERVE before registering any handler', async () => {
+    const local = buildPayIngressLocalHandlers({ pay: { webhookInbox: { enabled: () => true }, handlePspWebhook: async () => ({ status: 'CAPTURED', inboxId: 'pwi_x' }) } as never });
+    for (const [badEnv, re] of [
+      [{ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true' }, /SEPARATION_PORT_ALLOWED_CALLERS/],
+      [{ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'yes' }, /SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE/],
+    ] as const) {
+      const registry = new PortRegistry();
+      const register = jest.spyOn(registry, 'register');
+      const mod = await Test.createTestingModule({
+        providers: [
+          { provide: PortRegistry, useValue: registry },
+          { provide: PAY_INGRESS_OWNER_LOCAL_HANDLERS, useValue: local },
+          { provide: PAY_INGRESS_OWNER_ENV, useValue: badEnv },
+          PayIngressOwnerPortHandlers,
+        ],
+      }).compile();
+      await expect(mod.init()).rejects.toThrow(re);
+      expect(register).not.toHaveBeenCalled();
+      await mod.close().catch(() => undefined);
+    }
+  });
+
+  it('L2: forOwner fails closed at module build on a malformed SERVE, SERVE without callers, or SERVE together with caller mode (never a silent empty module)', () => {
+    const local = buildPayIngressLocalHandlers({ pay: { webhookInbox: { enabled: () => true }, handlePspWebhook: async () => ({ status: 'CAPTURED', inboxId: 'pwi_x' }) } as never });
+    expect(() => PayIngressOwnerPortModule.forOwner({ useFactory: () => local }, { SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'yes' })).toThrow(/SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE/);
+    expect(() => PayIngressOwnerPortModule.forOwner({ useFactory: () => local }, { SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true' })).toThrow(/SEPARATION_PORT_ALLOWED_CALLERS/);
+    expect(() => PayIngressOwnerPortModule.forOwner({ useFactory: () => local }, { SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace', SEPARATION_PORT_PAY_ADMIN_OWNER_REMOTE: 'true' })).toThrow(/cannot be combined/);
+    // SERVE off / false stays the inert empty module (default OFF, no boot error)
+    expect(PayIngressOwnerPortModule.forOwner({ useFactory: () => local }, {}).providers ?? []).toEqual([]);
+    expect(PayIngressOwnerPortModule.forOwner({ useFactory: () => local }, { SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'false' }).providers ?? []).toEqual([]);
   });
 
   it('PayIngressOwnerPortModule.forOwner registers nothing while SERVE is off, and the port server answers 404 PORT_NOT_SERVED', async () => {
