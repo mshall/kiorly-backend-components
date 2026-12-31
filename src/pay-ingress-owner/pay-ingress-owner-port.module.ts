@@ -1,7 +1,7 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import { isPortServed } from '../common/ports/port-config';
 import { ServicePortsModule } from '../service-ports/service-ports-public';
-import { PAY_INGRESS_OWNER_ENV, PAY_INGRESS_OWNER_PORT_NAME, type PayIngressLocalHandlers } from './pay-ingress-owner-contract';
+import { PAY_INGRESS_OWNER_ENV, PAY_INGRESS_OWNER_PORT_NAME, assertPayIngressOwnerBootEnv, type PayIngressLocalHandlers } from './pay-ingress-owner-contract';
 import { PAY_INGRESS_OWNER_LOCAL_HANDLERS } from './pay-ingress-owner-local-handlers';
 import { PayIngressOwnerPortHandlers } from './pay-ingress-owner-port-handlers';
 
@@ -19,6 +19,9 @@ export class PayIngressOwnerPortModule {
     local: { inject?: any[]; useFactory: (...deps: any[]) => PayIngressLocalHandlers | Promise<PayIngressLocalHandlers> },
     env: Env = process.env,
   ): DynamicModule {
+    // L2 (q770r): the boot assertion runs at module build, so a malformed SERVE value, SERVE without a caller allow-list, or SERVE on a pay-admin-owner
+    // caller process refuses the boot loudly instead of silently returning an empty module. SERVE unset/false stays the inert empty module.
+    assertPayIngressOwnerBootEnv(env);
     if (!isPortServed(PAY_INGRESS_OWNER_PORT_NAME, env)) return { module: PayIngressOwnerPortModule, imports: [], providers: [], exports: [] };
     return {
       module: PayIngressOwnerPortModule,

@@ -27,7 +27,7 @@ export const PAY_INGRESS_OWNER_DOWN_REASON = 'PAY_INGRESS_OWNER_DOWN';
 export const PAY_INGRESS_OWNER_CLIENT = Symbol('PAY_INGRESS_OWNER_CLIENT');
 export const PAY_INGRESS_OWNER_ENV = Symbol('PAY_INGRESS_OWNER_ENV');
 
-/** Bounds of the closed input contract. Generous for real PSP callbacks, far below the port body limit, and never a rejection of a valid signed event. */
+/** Bounds of the closed input contract. Generous for real PSP callbacks, far below the port body limit. Header bound: excess/unrepresentable headers are DROPPED (M1), never a rejection of a valid signed event. */
 export const PAY_INGRESS_MAX_BODY_BYTES = 1_048_576;
 export const PAY_INGRESS_MAX_HEADERS = 64;
 export const PAY_INGRESS_MAX_HEADER_VALUE = 8_192;
@@ -40,6 +40,19 @@ export const PAY_INGRESS_DROPPED_HEADERS = [
   'host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'upgrade', 'te', 'trailer', 'proxy-authenticate', 'accept-encoding',
 ] as const;
 const DROPPED = new Set<string>(PAY_INGRESS_DROPPED_HEADERS);
+/**
+ * M1 (q770r): unrepresentable headers are DROPPED, never refused. A header name outside the representable form (e.g. one with an underscore), a
+ * non-string or over-long value, an excess header, or a duplicate spelling is irrelevant to the signed delivery; refusing it with 400 would make the
+ * caller guard pass 400 to the PSP for a validly signed body and the PSP may not retry a 400. These headers are the ones the platform verifiers read
+ * (Fake/fake-checkout `x-psp-signature`, Stripe `stripe-signature`, neutral `x-webhook-signature` + `x-webhook-timestamp`, synthetic/kashier); they are
+ * kept first when the bounded copy reaches PAY_INGRESS_MAX_HEADERS, so a flood of junk headers can never push the signature header out. A delivery whose
+ * signature header is still missing or wrong after dropping fails signature verification with the same 400 as before.
+ */
+export const PAY_INGRESS_SIGNATURE_HEADERS = [
+  'x-psp-signature', 'stripe-signature', 'x-webhook-signature', 'x-webhook-timestamp',
+  'x-synthetic-signature', 'x-kashier-signature', 'x-signature', 'x-hub-signature', 'x-hub-signature-256',
+] as const;
+const PRIORITY_HEADER = new Set<string>(PAY_INGRESS_SIGNATURE_HEADERS);
 
 type Env = Record<string, string | undefined>;
 
@@ -86,18 +99,23 @@ const UNSAFE_QUERY_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 function normalizeHeaders(raw: unknown): Record<string, string> {
   if (raw === undefined) return {};
   if (!isPlainObject(raw)) throw badInput();
-  const out: Record<string, string> = {};
+  const kept: Array<[string, string]> = [];
+  const seen = new Set<string>();
   for (const [name, value] of Object.entries(raw)) {
-    if (value === undefined) continue;
-    if (typeof value !== 'string') throw badInput();
+    if (value === undefined || typeof value !== 'string') continue; // M1: unrepresentable value -> drop, never refuse the delivery
     const key = name.toLowerCase();
-    if (!HEADER_NAME_RE.test(key)) throw badInput();
+    if (!HEADER_NAME_RE.test(key)) continue; // M1: unrepresentable name (e.g. underscore, space, over-long) -> drop
     if (DROPPED.has(key)) continue; // defence in depth: credentials and hop-by-hop framing never reach the verifier or any log
-    if (value.length > PAY_INGRESS_MAX_HEADER_VALUE) throw badInput();
-    if (Object.prototype.hasOwnProperty.call(out, key)) throw badInput(); // two spellings of one header would make the signed input ambiguous
-    out[key] = value;
-    if (Object.keys(out).length > PAY_INGRESS_MAX_HEADERS) throw badInput();
+    if (value.length > PAY_INGRESS_MAX_HEADER_VALUE) continue; // M1: over-long value -> drop
+    if (seen.has(key)) continue; // two spellings of one header: the first representable value wins, later duplicates are dropped
+    seen.add(key);
+    kept.push([key, value]);
   }
+  // Bounded copy (never a refusal): signature-relevant headers first so a flood of junk cannot push them out; remaining headers in wire order.
+  const out: Record<string, string> = {};
+  const add = (entry: [string, string]) => { if (Object.keys(out).length < PAY_INGRESS_MAX_HEADERS) out[entry[0]] = entry[1]; };
+  for (const entry of kept) if (PRIORITY_HEADER.has(entry[0])) add(entry);
+  for (const entry of kept) if (!PRIORITY_HEADER.has(entry[0])) add(entry);
   return out;
 }
 
