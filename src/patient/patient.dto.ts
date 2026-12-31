@@ -73,6 +73,21 @@ export class DataExportDto {
   @ApiProperty({ type: 'array', items: { type: 'object', additionalProperties: true } }) kiorlyLinks!: Record<string, unknown>[];
   @ApiProperty({ type: 'array', items: { type: 'object', additionalProperties: true }, required: false, description: 'Contributed by other modules (bookings, vault, pharmacyOrders, labBookings ...)' }) bookings?: Record<string, unknown>[];
 }
+/**
+ * Q-853: typed response body of `PatientController.deliverExport` (`POST /me/export/deliver`, Q-749). The delivered object is the scrubbed
+ * owner-internal DSAR export payload plus delivery metadata (`legalCompletenessStatus` stays PENDING_PROFESSIONAL_VALIDATION); the
+ * transport type stays `Record<string, unknown>` and the phase-B data/export semantics are unchanged.
+ */
+export class DataExportDeliveryDto {
+  @ApiProperty({ format: 'date-time' }) generatedAt!: string;
+  @ApiProperty({ type: 'object', additionalProperties: true, nullable: true }) profile!: Record<string, unknown> | null;
+  @ApiProperty({ type: 'array', items: { type: 'object', additionalProperties: true } }) dependants!: Record<string, unknown>[];
+  @ApiProperty({ type: 'array', items: { type: 'object', additionalProperties: true } }) consents!: Record<string, unknown>[];
+  @ApiProperty({ type: 'array', items: { type: 'object', additionalProperties: true } }) kiorlyLinks!: Record<string, unknown>[];
+  @ApiProperty({ type: 'array', items: { type: 'object', additionalProperties: true }, required: false, description: 'Contributed by other modules (bookings, vault, pharmacyOrders, labBookings ...)' }) bookings?: Record<string, unknown>[];
+  @ApiProperty({ enum: ['PENDING_PROFESSIONAL_VALIDATION'], description: 'Legal completeness stays pending professional validation' }) legalCompletenessStatus!: string;
+  @ApiProperty({ format: 'date-time', description: 'When the delivered export ticket expires' }) deliveryExpiresAt!: string;
+}
 export class DeletionResultDto {
   ok!: boolean;
   deleted!: boolean;

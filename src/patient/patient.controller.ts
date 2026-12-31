@@ -6,7 +6,7 @@ import { AuthSessionService } from '../auth/auth-public';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { RequiresFlag } from '../control-plane/control-plane-public';
 import { PatientService } from './patient.service';
-import { AuthSessionDto, ConsentRecordDto, ConsentSetResultDto, ConsentStateDto, DataExportDto, DeletionResultDto, DependantDto, KiorlyLinkDto, PatientProfileDto } from './patient.dto';
+import { AuthSessionDto, ConsentRecordDto, ConsentSetResultDto, ConsentStateDto, DataExportDeliveryDto, DataExportDto, DeletionResultDto, DependantDto, KiorlyLinkDto, PatientProfileDto } from './patient.dto';
 import { OkDto } from '../common/dto';
 import { IsApiLocale } from '../common/locales';
 
@@ -98,6 +98,7 @@ export class PatientController {
 
   @Post('export') @HttpCode(200) @ApiOperation({ summary: 'KXM-AC-06 data export' })
   export(@CurrentUser() u: AuthUser) { return this.svc.requestExport(u.sub); }
+  @ApiOkResponse({ type: DataExportDeliveryDto })
   @ApiOperation({ summary: 'Q-749 owner-internal DSAR export delivery by session + time-limited ticket (audited; PENDING_PROFESSIONAL_VALIDATION)' })
   @Header('Cache-Control', 'private, no-store')
   @Post('export/deliver') @HttpCode(200) deliverExport(@CurrentUser() u: AuthUser, @Body() b: ExportDeliverBody) {

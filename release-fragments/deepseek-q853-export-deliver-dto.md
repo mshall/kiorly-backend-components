@@ -1,0 +1,8 @@
+package: @kiorly/platform
+bump: minor
+
+## Unreleased (Q-853 — typed response DTO for `PatientController.deliverExport`; follow-up to Q-749; DRAFT; no version bump in this slice: the slot is assigned at merge)
+
+- **Typed 200 response (`src/patient/patient.dto.ts`, `src/patient/patient.controller.ts`):** new `DataExportDeliveryDto` describes the scrubbed owner-internal DSAR export payload plus delivery metadata (`generatedAt`, `profile`, `dependants`, `consents`, `kiorlyLinks`, optional module-contributed `bookings`, `legalCompletenessStatus` = `PENDING_PROFESSIONAL_VALIDATION`, `deliveryExpiresAt`), and `deliverExport` (`POST /me/export/deliver`) now carries `@ApiOkResponse({ type: DataExportDeliveryDto })`. No phase-B data/export semantics change: the response object, scrub rules, session/ticket verification and audit paths are untouched.
+- **Tests (MEASURED, Node v24.15.0):** new `src/patient/patient-export-deliver-response.unit.spec.ts` (2 tests) builds the Swagger document from controller metadata: the deliver 200 response is now a typed component schema (it was absent before this change — red), and a real-shaped delivered body validates against it via `checkAgainstSchema`; `patient-owner-dsar-delivery.unit.spec.ts` + `patient-dsar.unit.spec.ts` stay green (13/13 across the three files); `tsc --noEmit` 0 errors; tree-gate, package-guards and cycle-gate OK.
+- **Not in this slice (after H0, per Q-853):** the Marketplace pin bump and deletion of the narrow `additionalProperties: true` override in `apps/api/src/openapi-export.ts` wait for the normal release slot after H0; no Marketplace change here.
