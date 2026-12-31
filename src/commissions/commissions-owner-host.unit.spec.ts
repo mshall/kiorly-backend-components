@@ -178,7 +178,7 @@ function buildOwnerTesting(opts: BuildOpts) {
 }
 
 describe('D-4 CommissionsOwnerHostModule: named owner host module next to CommissionsOwnerRuntimeModule', () => {
-  it('exports a named host module + REPLICA counsel binding; forRoot imports the runtime module AND the binding explicitly (class not @Global; forRoot publishes the runtime port surface for the @Global PayModule)', () => {
+  it('exports a named host module + REPLICA counsel binding; forRoot imports the runtime module AND the binding explicitly (class not @Global; forRoot publishes the runtime port surface for the @Global PayModule)', async () => {
     const Host = HOST();
     const Source = SOURCE_BINDING();
     const Runtime = RUNTIME();
@@ -194,10 +194,10 @@ describe('D-4 CommissionsOwnerHostModule: named owner host module next to Commis
     expect(dyn.global).toBe(true); // explicit: the @Global PayModule is pinned to `imports: [ProvidersModule]` (COM-3); without the host import PayService gets no port
     expect(dyn.exports).toContain(Runtime);
 
-    const runtimeDyn = (dyn.imports ?? []).find((i: any) => i && typeof i === 'object' && i.module === Runtime);
+    const runtimeDyn = (dyn.imports ?? []).find((i: any) => i && typeof i === 'object' && i.module === Runtime) as DynamicModule | undefined;
     expect(runtimeDyn).toBeDefined();
     // The runtime module imports the REPLICA counsel binding itself (so OwnerCounselGateService never relies on a @Global module).
-    const bindingDyn = (runtimeDyn!.imports ?? []).find((i: any) => i && typeof i === 'object' && i.module === Source);
+    const bindingDyn = (runtimeDyn?.imports ?? []).find((i: any) => i && typeof i === 'object' && i.module === Source) as DynamicModule | undefined;
     expect(bindingDyn).toBeDefined();
     expect((bindingDyn!.providers ?? []).some((p: any) => tokenOf(p) === COUNSEL_RECORD_SOURCE)).toBe(true);
     // The binding is re-exported by the runtime module / host so the Pay engine resolves COUNSEL_RECORD_SOURCE from the host import.
@@ -211,6 +211,11 @@ describe('D-4 CommissionsOwnerHostModule: named owner host module next to Commis
     const exportsMeta = (Reflect.getMetadata(MODULE_METADATA.EXPORTS, Runtime) ?? []) as unknown[];
     for (const t of [PAYOUT_ROUTE_GATE_PORT, COMMISSION_NETTING_PORT, COLLECTION_GATE_PORT, OwnerCounselGateService, ...COMMISSION_CORE_EXPORTS]) expect(exportsMeta).toContain(t);
     expect(P.COUNSEL_SOURCE_FLAG).toBe('COUNSEL_RECORD_SOURCE_REPLICA');
+
+    // Consumer-visible where the owner app root will import it: the `pay` entry's `commissions` namespace (barrel purity unchanged).
+    const entry = await import('../entry/pay');
+    expect(entry.commissions.CommissionsOwnerHostModule).toBe(Host);
+    expect(entry.commissions.CommissionsOwnerCounselSourceModule).toBe(Source);
   });
 
   it('flag gate: only the exact string "true" enables the binding; default OFF registers no COUNSEL_RECORD_SOURCE', () => {
@@ -219,8 +224,8 @@ describe('D-4 CommissionsOwnerHostModule: named owner host module next to Commis
       expect(P.isCounselSourceFlagOn(v === undefined ? {} : { COUNSEL_RECORD_SOURCE_REPLICA: v })).toBe(false);
     }
     const dyn = HOST().forRoot({ env: {} });
-    const runtimeDyn = (dyn.imports ?? []).find((i: any) => i && typeof i === 'object' && i.module === RUNTIME());
-    const bindingDyn = (runtimeDyn!.imports ?? []).find((i: any) => i && typeof i === 'object' && i.module === SOURCE_BINDING());
+    const runtimeDyn = (dyn.imports ?? []).find((i: any) => i && typeof i === 'object' && i.module === RUNTIME()) as DynamicModule | undefined;
+    const bindingDyn = (runtimeDyn?.imports ?? []).find((i: any) => i && typeof i === 'object' && i.module === SOURCE_BINDING()) as DynamicModule | undefined;
     expect(bindingDyn).toBeDefined();
     expect((bindingDyn!.providers ?? []).some((p: any) => tokenOf(p) === COUNSEL_RECORD_SOURCE)).toBe(false);
   });

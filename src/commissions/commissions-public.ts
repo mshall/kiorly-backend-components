@@ -2,6 +2,17 @@ export { CommissionsModule } from './commissions.module';
 export { commissionCoreProviders } from './commissions-core.module';
 export { CommissionPolicyGovernanceModule } from './commission-policy-governance.module';
 export { CommissionsOwnerRuntimeModule } from './commissions-owner-runtime.module';
+export {
+  CommissionsOwnerHostModule,
+  CommissionsOwnerCounselSourceModule,
+  COUNSEL_SOURCE_FLAG,
+  isCounselSourceFlagOn,
+  replicaSnapshotReader,
+  buildReplicaCounselSource,
+  type CommissionsOwnerHostOptions,
+  type CommissionsOwnerCounselSourceOptions,
+  type ReplicaRecordDelegate,
+} from './commissions-owner-host.module';
 export { OwnerCounselGateService } from './owner-counsel-gate.service';
 export { COLLECTION_GATE_PORT, COLLECTION_GATE_UNBOUND, collectionGateRefusal, type CollectionGatePort } from './collection-gate-port';
 export { CommissionClaimsService, isCommissionClaimEvent } from './commission-claims.service';
