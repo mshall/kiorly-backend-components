@@ -44,6 +44,8 @@ export class OpsQueueBoardPortWiring implements OnModuleInit {
       if (!q.caller.roles.some((r) => allowed.includes(r))) throw new PortError(403, OWNER_BOARD_ERROR.FORBIDDEN_ROLE, 'Caller has no queue-board role');
       let filters: QueueFilters;
       try {
+        // Q-1140 D4: the seat's market scope is enforced only when a `market` filter is requested (parseFilters); without it the seat
+        // rides to board() and does not narrow counts — byte-for-byte the same as today's queue-board controller.
         filters = parseFilters(q.filters as Record<string, unknown>, q.caller.roles, process.env, q.caller.assignments as never);
       } catch (e) {
         const status = typeof (e as { getStatus?: () => unknown })?.getStatus === 'function'

@@ -36,6 +36,9 @@ export function ownerQueueBoardApiError(e: unknown): unknown {
  *   remote flag value fails closed 503 before any call.
  * - Errors leaving `read` are ApiError instances for the contract's own refusals (400/503) so a consumer cannot forget to map them (Q-1139 N6);
  *   local-path errors keep today's types (e.g. `parseFilters`/board ApiErrors).
+ * - Q-1140 D1-D3 notes: the OFF path passes the injected `env` (never `process.env` directly) to `parseFilters`; a null `user.assignments`
+ *   is normalized to absent for REMOTE so it means flat roles in both modes; the OFF raw answer is cast to `OwnerBoardAnswer` for the
+ *   consumer's convenience and is NOT projected — a consumer must not assume projection when OFF (REMOTE validates with `assertOwnerBoardResult`).
  */
 export class OwnerQueueBoardReads {
   constructor(private readonly deps: OwnerQueueBoardReadsDeps) {}
@@ -48,10 +51,10 @@ export class OwnerQueueBoardReads {
       return (await this.deps.board.board(user, filters, this.deps.now ? this.deps.now() : new Date())) as OwnerBoardAnswer;
     }
     try {
-      const input = assertOwnerBoardInput({
-        caller: { sub: user.sub, roles: user.roles, ...(user.assignments !== undefined ? { assignments: user.assignments } : {}) },
-        filters: rawFilters ?? {},
-      });
+      // Q-1140 D2: AuthUser.assignments is typed optional (not nullable), but a runtime user may carry null; OFF passes it to parseFilters
+      // which reads null as flat roles, so REMOTE omits it instead of failing closed 400. (The closed wire input still refuses an explicit null.)
+      const caller = { sub: user.sub, roles: user.roles, ...(user.assignments != null ? { assignments: user.assignments } : {}) };
+      const input = assertOwnerBoardInput({ caller, filters: rawFilters ?? {} });
       if (!this.deps.remote) throw new OwnerBoardUnavailableError();
       const answer = await this.deps.remote.call(OWNER_BOARD_PORT, OWNER_BOARD_OP, encodeWire(input));
       return assertOwnerBoardResult(answer);
