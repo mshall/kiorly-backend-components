@@ -30,7 +30,7 @@ const SUB = 'sub-q718-delegate';
 const PRINCIPAL = 'sub-q718-principal';
 const OTHER = 'sub-q718-other';
 const REL_ID = 'rel-q718-1';
-const VALID = '2027-01-31T00:00:00.000Z';
+const VALID = '2099-01-31T00:00:00.000Z';
 const CANARY = 'CANARY_DO_NOT_ECHO_718';
 
 function relationRow(over: Row = {}): Row {
