@@ -29,7 +29,7 @@ const NOW = new Date('2026-12-30T12:00:00.000Z');
 const SUB = 'sub-synth-q718-guardian';
 const OTHER = 'sub-synth-q718-other';
 const DID = 'dep_synth_q718_a';
-const EXP_FUTURE = new Date('2027-01-01T00:00:00.000Z');
+const EXP_FUTURE = new Date('2099-01-01T00:00:00.000Z');
 const EXP_PAST = new Date('2026-12-30T11:59:59.999Z');
 
 const clone = <T,>(v: T): T => (v instanceof Date ? new Date(v.getTime()) as unknown as T : v);
@@ -115,7 +115,7 @@ describe('Q-718 dependantAuthority: derived status and reason codes (no raw DOB-
     expect(a).toEqual({ dependantId: DID, authority: 'GUARDIAN_ACTIVE', verified: true, permissions: { view: true, book: true, pay: true, reshare: true }, reasonCodes: ['VERIFIED_GUARDIAN'] });
     expect(Object.keys(a).sort()).toEqual(['authority', 'dependantId', 'permissions', 'reasonCodes', 'verified']);
     expect(JSON.stringify(a)).not.toContain(CANARY);
-    expect(JSON.stringify(a)).not.toContain('2027-01-01');
+    expect(JSON.stringify(a)).not.toContain('2099-01-01');
     expect(JSON.stringify(a)).not.toContain('2015-06-01');
     expect(d.findFirstArgs[0].where).toEqual({ id: DID, guardianSub: SUB, deletedAt: null });
     expect(Object.keys(d.findFirstArgs[0].select).sort()).toEqual(['dateOfBirth', 'deletedAt', 'evidence', 'expiresAt', 'guardianSub', 'id']);
@@ -201,7 +201,7 @@ describe('Q-718 dependantLabels: authorised minor-name presentation', () => {
     expect(a).toEqual({ items: [{ id: 'dep_a', name: 'First Minor', relationship: 'PARENT' }, { id: 'dep_b', name: 'Second Minor', relationship: 'CHILD' }] });
     expect(Object.keys(a.items[0]!).sort()).toEqual(['id', 'name', 'relationship']);
     const json = JSON.stringify(a);
-    expect(json).not.toContain('2015-06-01'); expect(json).not.toContain('2027-01-01'); expect(json).not.toContain('birth-cert'); expect(json).not.toContain(CANARY);
+    expect(json).not.toContain('2015-06-01'); expect(json).not.toContain('2099-01-01'); expect(json).not.toContain('birth-cert'); expect(json).not.toContain(CANARY);
     expect(Object.keys(d.findManyArgs[0].select).sort()).toEqual(['dateOfBirth', 'deletedAt', 'evidence', 'expiresAt', 'guardianSub', 'id', 'nameAr', 'nameEn', 'relationship']);
     expect(d.findManyArgs[0].where).toEqual({ guardianSub: SUB, deletedAt: null, id: { in: ['dep_a', 'dep_b'] } });
     const ar = await dependantLabels(makeDb([makeRow({ id: 'dep_a', nameEn: 'First Minor', nameAr: 'الأول' })]).db, { sub: SUB, ids: ['dep_a'], locale: 'ar' }, NOW) as DependantLabelsAnswer;
@@ -303,7 +303,7 @@ describe('Q-718 dependantBookingIdentity: owner-computed minimum projection for 
     expect(a).toEqual({ available: true, dependantId: DID, fullName: 'Synthetic Minor', gender: 'FEMALE', reasonCodes: ['VERIFIED_GUARDIAN'] });
     expect(Object.keys(a).sort()).toEqual(['available', 'dependantId', 'fullName', 'gender', 'reasonCodes']);
     const json = JSON.stringify(a);
-    expect(json).not.toContain('2015-06-01'); expect(json).not.toContain('2027-01-01'); expect(json).not.toContain('birth-cert'); expect(json).not.toContain(CANARY);
+    expect(json).not.toContain('2015-06-01'); expect(json).not.toContain('2099-01-01'); expect(json).not.toContain('birth-cert'); expect(json).not.toContain(CANARY);
     expect(Object.keys(d.findFirstArgs[0].select).sort()).toEqual(['dateOfBirth', 'deletedAt', 'evidence', 'expiresAt', 'gender', 'guardianSub', 'id', 'nameAr', 'nameEn']);
   });
 
