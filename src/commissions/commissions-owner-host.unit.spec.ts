@@ -27,6 +27,7 @@ import { OwnerCounselGateService } from './owner-counsel-gate.service';
 import { ReplicaCounselRecordSource, type CounselRecordSource } from './counsel-record-source';
 import { COUNSEL_KIND } from './commission-policy';
 import * as pub from './commissions-public';
+import { replicaSnapshotReader } from './commissions-owner-host.module';
 
 /**
  * Q-240 / ruling Q-118 D-4: named host module next to `CommissionsOwnerRuntimeModule`, imported EXPLICITLY by the owner app root (no implicit `@Global()` reliance),
@@ -355,5 +356,55 @@ describe('D-4 CommissionsOwnerHostModule: named owner host module next to Commis
     const staleFind = jest.fn(async () => ({ ...replicaRow(true), updatedAt: stale }));
     const staleSource = P.buildReplicaCounselSource({ platform: { replicaRecord: { findUnique: staleFind } } }) as CounselRecordSource;
     expect(await staleSource.read(COUNSEL_KIND, 'EG', new Date())).toEqual({ state: 'UNAVAILABLE', cause: 'STALE' });
+  });
+
+  it('L2 (Q-240 review): a deleted snapshot row reads as no row (reader null, source OK row null) — the deleted-row mutant is covered', async () => {
+    const deleted = { ...replicaRow(true), deleted: true };
+    const reader = replicaSnapshotReader({ findUnique: jest.fn(async () => deleted) });
+    expect(await reader('CommissionCounselSignoff', 'EG')).toBeNull();
+    expect(await replicaSnapshotReader({ findUnique: jest.fn(async () => null) })('CommissionCounselSignoff', 'EG')).toBeNull();
+    expect(await replicaSnapshotReader({ findUnique: jest.fn(async () => replicaRow(true)) })('CommissionCounselSignoff', 'EG')).not.toBeNull();
+    // a deleted row is "no row in force" (never this deleted snapshot's payload): the source reports OK with row null, so the gates block
+    const source = P.buildReplicaCounselSource({ platform: { replicaRecord: { findUnique: jest.fn(async () => deleted) } } }) as CounselRecordSource;
+    expect(await source.read(COUNSEL_KIND, 'EG', new Date())).toEqual({ state: 'OK', row: null });
+  });
+
+  it('L1 (Q-240 review): the owner boot route gate port delegates a BLOCKED path in REAL mode (NOT_REVIEWED and missing row), not only the allowed path', async () => {
+    for (const rows of [{ [`${COUNSEL_KIND}:EG`]: replicaRow(false) }, {}]) {
+      const { testing, restore } = buildOwnerTesting({
+        imports: [HOST().forRoot({ env: { COUNSEL_RECORD_SOURCE_REPLICA: 'true' } }), PayModule],
+        real: true,
+        replicaRows: rows as Record<string, any>,
+      });
+      const mod = await testing.compile();
+      try {
+        await mod.init();
+        const routeGate = mod.get(PAYOUT_ROUTE_GATE_PORT) as { blockedReason: (orgRef: string, psp: string) => Promise<string | null> };
+        const gate = mod.get(OwnerCounselGateService);
+        expect(await routeGate.blockedReason('org_1', 'paymob')).toEqual(expect.any(String));
+        expect(await gate.payoutRouteBlock('org_1', 'paymob')).toEqual(expect.any(String));
+      } finally { await mod.close(); restore(); }
+    }
+  });
+
+  it('M1 (Q-240 review): the host refuses to boot when a second commission entry module is mounted (CommissionsModule, CommissionPolicyGovernanceModule or a second CommissionsOwnerRuntimeModule)', async () => {
+    const bads: Array<{ name: string; module: any }> = [
+      { name: 'CommissionsModule', module: pub.CommissionsModule },
+      { name: 'CommissionPolicyGovernanceModule', module: pub.CommissionPolicyGovernanceModule },
+      { name: 'CommissionsOwnerRuntimeModule', module: RUNTIME() },
+    ];
+    for (const bad of bads) {
+      const { testing, restore } = buildOwnerTesting({
+        imports: [HOST().forRoot({ env: { COUNSEL_RECORD_SOURCE_REPLICA: 'true' } }), bad.module, PayModule],
+        entryModules: [PayModule, RUNTIME(), bad.module],
+        real: true,
+        replica: { findUnique: jest.fn(async () => null) },
+      });
+      try {
+        const mod = await testing.compile();
+        await expect(mod.init()).rejects.toThrow(/second commission entry module/i);
+        await mod.close();
+      } finally { restore(); }
+    }
   });
 });

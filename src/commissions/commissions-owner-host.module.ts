@@ -1,8 +1,11 @@
-import { Module, type DynamicModule } from '@nestjs/common';
+import { Inject, Injectable, Module, type DynamicModule, type OnModuleInit } from '@nestjs/common';
+import { ModulesContainer } from '@nestjs/core';
 import { COUNSEL_RECORD_SOURCE, isCounselSourceShape } from '../common/counsel-source-binding';
 import { DataClients } from '../prisma/data-split/data-clients';
 import { ReplicaCounselRecordSource, type CounselRecordSource, type ReplicaSnapshotReader } from './counsel-record-source';
 import { CommissionsOwnerRuntimeModule } from './commissions-owner-runtime.module';
+import { CommissionsModule } from './commissions.module';
+import { CommissionPolicyGovernanceModule } from './commission-policy-governance.module';
 
 /**
  * Q-118 D-4 (P12-16 PR-4): the named owner host module that sits next to `CommissionsOwnerRuntimeModule`.
@@ -22,9 +25,19 @@ import { CommissionsOwnerRuntimeModule } from './commissions-owner-runtime.modul
  * bound and the boot test proves the real-mode refusal / unbound ports.
  *
  * The owner composition mounts EITHER this host module OR `CommissionsModule` / `CommissionPolicyGovernanceModule`, never two of them (entry modules are mutually
- * exclusive: `commissions-core.module.ts`).
+ * exclusive: `commissions-core.module.ts`). M1 (q240r): that exclusivity is ENFORCED at boot by `CommissionsOwnerHostExclusivityGuard` (providers below):
+ * `onModuleInit` reads the Nest `ModulesContainer` and refuses to boot when another commission entry module is mounted (CommissionsModule,
+ * CommissionPolicyGovernanceModule, or a second CommissionsOwnerRuntimeModule), so a co-mounted graph fails closed instead of duplicating policy services,
+ * routes and per-module provider instances. The EXISTING entry modules are untouched; the refusal lives in the host only.
+ *
+ * L3 (q240r wording): "default OFF fails closed" holds when NOTHING else supplies `COUNSEL_RECORD_SOURCE` globally; a real-mode composition still refuses a
+ * source of the wrong kind (`assertCounselBoot` / `isCounselSourceShape`). L4 (q240r, CODE-READ): the snapshot age bound depends on the publisher sending a
+ * newer version within `COUNSEL_MAX_AGE_MS`, or the real gates close; publisher cadence stays an activation check in the publisher convergence work.
  */
 export const COUNSEL_SOURCE_FLAG = 'COUNSEL_RECORD_SOURCE_REPLICA';
+
+/** Fixed refusal prefix for a co-mounted commission entry module (M1, q240r). */
+export const HOST_EXCLUSIVITY_REFUSAL = 'CommissionsOwnerHostModule: refused to boot with a second commission entry module mounted';
 
 /** Exact `true` only (Marketplace `CounselSourceModule` pattern). Any other value, or unset, registers nothing. */
 export const isCounselSourceFlagOn = (env: NodeJS.ProcessEnv = process.env): boolean => env[COUNSEL_SOURCE_FLAG] === 'true';
@@ -91,6 +104,30 @@ export interface CommissionsOwnerHostOptions extends CommissionsOwnerCounselSour
  * exports the runtime port surface; in REAL mode the Pay engine's boot assertion is clean. With the binding OFF (default), the runtime module's non-optional
  * `COUNSEL_RECORD_SOURCE` fails the composition closed naming the token.
  */
+/**
+ * M1 (q240r): refuses a co-mounted second commission entry module at `onModuleInit`. Host's own runtime import is one `CommissionsOwnerRuntimeModule` entry;
+ * any `CommissionsModule`, `CommissionPolicyGovernanceModule`, or a second `CommissionsOwnerRuntimeModule` entry fails the boot closed.
+ */
+@Injectable()
+export class CommissionsOwnerHostExclusivityGuard implements OnModuleInit {
+  constructor(@Inject(ModulesContainer) private readonly modules: ModulesContainer) {}
+
+  onModuleInit(): void {
+    let runtimes = 0;
+    const second: string[] = [];
+    for (const mod of this.modules.values()) {
+      const meta = (mod as unknown as { metatype?: unknown }).metatype;
+      if (meta === CommissionsModule) second.push('CommissionsModule');
+      else if (meta === CommissionPolicyGovernanceModule) second.push('CommissionPolicyGovernanceModule');
+      else if (meta === CommissionsOwnerRuntimeModule) runtimes += 1;
+    }
+    if (second.length > 0 || runtimes > 1) {
+      if (runtimes > 1) second.push(`CommissionsOwnerRuntimeModule x${runtimes}`);
+      throw new Error(`${HOST_EXCLUSIVITY_REFUSAL} (${second.join(', ')}); the owner root mounts EITHER CommissionsOwnerHostModule.forRoot() OR one of CommissionsModule / CommissionPolicyGovernanceModule / the runtime module, never two`);
+    }
+  }
+}
+
 @Module({})
 export class CommissionsOwnerHostModule {
   static forRoot(options: CommissionsOwnerHostOptions = {}): DynamicModule {
@@ -100,6 +137,7 @@ export class CommissionsOwnerHostModule {
       module: CommissionsOwnerHostModule,
       global: true,
       imports: [runtime],
+      providers: [CommissionsOwnerHostExclusivityGuard],
       exports: [CommissionsOwnerRuntimeModule],
     };
   }
