@@ -75,6 +75,7 @@ export class GuardedPspAdapter implements PspAdapter {
   createCheckout(i: PspCheckoutInput) { return this.b().exec(() => this.inner.createCheckout(i)); }
   verifyWebhook(raw: string, headers: Record<string, unknown>, query?: Record<string, unknown>) { return this.inner.verifyWebhook(raw, headers, query); }
   verifiedButIgnored(raw: string, headers: Record<string, unknown>, query?: Record<string, unknown>) { return this.inner.verifiedButIgnored?.(raw, headers, query) ?? false; }
+  verifiedIgnoredContent(raw: string, headers: Record<string, unknown>, query?: Record<string, unknown>) { return this.inner.verifiedIgnoredContent?.(raw, headers, query) ?? null; }
   refund(i: Parameters<PspAdapter['refund']>[0]) { return this.b().exec(() => this.inner.refund(i)); }
   get capture() { const f = this.inner.capture?.bind(this.inner); return f ? (i: { pspRef: string; paymentId: string; amountMinor: number }) => this.b().exec(() => f(i)) : undefined; }
   get void() { const f = this.inner.void?.bind(this.inner); return f ? (i: { pspRef: string; paymentId: string }) => this.b().exec(() => f(i)) : undefined; }

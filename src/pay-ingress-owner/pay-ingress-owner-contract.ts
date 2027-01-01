@@ -48,9 +48,11 @@ const DROPPED = new Set<string>(PAY_INGRESS_DROPPED_HEADERS);
  * kept first when the bounded copy reaches PAY_INGRESS_MAX_HEADERS, so a flood of junk headers can never push the signature header out. A delivery whose
  * signature header is still missing or wrong after dropping fails signature verification with the same 400 as before.
  *
- * L7 (q770h): an adapter-configured signature header whose name is NOT in the fixed list is still treated as signature-relevant when it looks like one
- * (name contains `signature` or `hmac`, or a `-sig`/`sig-` segment), so a custom adapter header is kept first too. A name outside the representable
- * `[a-z0-9-]` form (e.g. an underscore) is still dropped on the owner path only, so activate an adapter only with a representable signature header name.
+ * L7 (q770h, corrected q770f): priority is THREE groups so a flood of signature-looking junk can never push a FIXED-LIST signature header out:
+ * (1) the fixed list below, (2) adapter-named headers that look signature-relevant (name contains `signature` or `hmac`, or a `-sig`/`sig-` segment) in wire order,
+ * (3) everything else in wire order. An adapter-named header shares group 2 with any junk that looks like a signature, so activation should prefer a fixed-list name
+ * or add its header name to `PAY_INGRESS_SIGNATURE_HEADERS`. A name outside the representable `[a-z0-9-]` form (e.g. an underscore) is still dropped on the owner path
+ * only, so activate an adapter only with a representable signature header name.
  */
 export const PAY_INGRESS_SIGNATURE_HEADERS = [
   'x-psp-signature', 'stripe-signature', 'x-webhook-signature', 'x-webhook-timestamp',
@@ -120,7 +122,8 @@ function normalizeHeaders(raw: unknown): Record<string, string> {
   // Bounded copy (never a refusal): signature-relevant headers first so a flood of junk cannot push them out; remaining headers in wire order.
   const out: Record<string, string> = {};
   const add = (entry: [string, string]) => { if (Object.keys(out).length < PAY_INGRESS_MAX_HEADERS) out[entry[0]] = entry[1]; };
-  for (const entry of kept) if (isSignatureRelevant(entry[0])) add(entry);
+  for (const entry of kept) if (PRIORITY_HEADER.has(entry[0])) add(entry);
+  for (const entry of kept) if (!PRIORITY_HEADER.has(entry[0]) && SIGNATURE_LIKE_HEADER_RE.test(entry[0])) add(entry);
   for (const entry of kept) if (!isSignatureRelevant(entry[0])) add(entry);
   return out;
 }

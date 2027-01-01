@@ -161,6 +161,11 @@ export class StripePspAdapter implements PspAdapter {
     const h = headers['stripe-signature'] ?? headers['Stripe-Signature']; const header = Array.isArray(h) ? String(h[0] ?? '') : String(h ?? '');
     return verifyStripeSignature({ secret: this.env.STRIPE_WEBHOOK_SECRET ?? '', rawBody: raw, header, toleranceSeconds: this.s.webhookToleranceSec }) && parseStripeEvent(raw) === null;
   }
+  /** Q-770 M3: Stripe's signature covers the whole raw body, so the verified content is the raw body (the owner keys the IGNORED row on it; header text never enters the key). */
+  verifiedIgnoredContent(raw: string, headers: Record<string, unknown>): string | null {
+    const h = headers['stripe-signature'] ?? headers['Stripe-Signature']; const header = Array.isArray(h) ? String(h[0] ?? '') : String(h ?? '');
+    return verifyStripeSignature({ secret: this.env.STRIPE_WEBHOOK_SECRET ?? '', rawBody: raw, header, toleranceSeconds: this.s.webhookToleranceSec }) ? raw : null;
+  }
   private async session(pspRef: string, retries?: number) {
     return (await providerRequest(this.t(retries), { method: 'GET', path: `/v1/checkout/sessions/${encodeURIComponent(pspRef)}?expand[]=payment_intent&expand[]=payment_intent.latest_charge` }, { fetchImpl: this.fetchImpl }, this.auth())).json;
   }

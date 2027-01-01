@@ -88,6 +88,18 @@ export class KashierPspAdapter implements PspAdapter {
   verifiedButIgnored(raw: string, headers: Record<string, unknown>): boolean {
     try { const b = JSON.parse(raw); return !!b?.data?.signatureKeys && safeEqual(String(headers['x-kashier-signature'] ?? ''), kashierWebhookSignature(b.data, this.e.paymentApiKey)); } catch { return false; }
   }
+  /** Q-770 M3: Kashier's signature covers only `data.signatureKeys` fields; the verified content is the canonical signed string (`kashierWebhookString`), never the raw body
+   * (unsigned bytes in the body do not change the key, so one verified delivery cannot mint rows; two different ignored events that share the SAME signed values collapse to one
+   * audit row — decided and recorded: the unsigned difference is untrusted and not kept as a separate row). */
+  verifiedIgnoredContent(raw: string, headers: Record<string, unknown>): string | null {
+    try {
+      const b = JSON.parse(raw); const data = b?.data;
+      if (!data || !Array.isArray(data.signatureKeys)) return null;
+      const sig = String(headers['x-kashier-signature'] ?? '');
+      if (!sig || !safeEqual(sig, kashierWebhookSignature(data, this.e.paymentApiKey))) return null;
+      return kashierWebhookString(data);
+    } catch { return null; }
+  }
 
   /** PUT {fep}/v3/orders/{kashierOrderId} with apiOperation REFUND. `pspRef` must be Kashier's order id (see the header note). */
   async refund(i: { pspRef: string; refundId: string; amountMinor: number }) {
