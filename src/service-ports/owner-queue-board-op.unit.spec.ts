@@ -509,3 +509,76 @@ describe('Q-139 group 9: client default OFF = today\'s controller path, REMOTE f
     expect(ownerQueueBoardApiError(new Error('x'))).toBeInstanceOf(Error);
   });
 });
+
+describe('Q-1140 delta-review notes D1-D4 (Q-1138 follow-up, local only)', () => {
+  it('D1: OFF parseFilters uses the injected env, not process.env (kills the surviving env mutant)', async () => {
+    const prev = process.env[MARKETS];
+    delete process.env[MARKETS];
+    try {
+      // Injected AE allows AE for a governance role even though process.env is unset (EG default).
+      const local = { board: jest.fn(async () => boardSample) };
+      const c = new OwnerQueueBoardReads({ board: local, env: { [MARKETS]: 'AE' }, now: () => NOW });
+      await c.read(user(['super_admin']), { market: 'AE' });
+      expect(local.board).toHaveBeenCalledTimes(1);
+      expect((local.board.mock.calls[0] as any[])[1]).toEqual({ market: 'AE' });
+      // Injected EG refuses AE even when process.env would allow it.
+      process.env[MARKETS] = 'EG,AE';
+      const local2 = { board: jest.fn(async () => boardSample) };
+      const c2 = new OwnerQueueBoardReads({ board: local2, env: { [MARKETS]: 'EG' }, now: () => NOW });
+      const denied = await rejection(c2.read(user(['super_admin']), { market: 'AE' }));
+      expect(denied).toBeInstanceOf(ApiError);
+      expect(denied.getStatus()).toBe(403);
+      expect(denied.code).toBe('FORBIDDEN_COUNTRY');
+      expect(local2.board).not.toHaveBeenCalled();
+    } finally {
+      if (prev === undefined) delete process.env[MARKETS]; else process.env[MARKETS] = prev;
+    }
+  });
+
+  it('D2: assignments: null means flat roles in BOTH modes (OFF keeps parseFilters parity; REMOTE omits assignments instead of 400)', async () => {
+    const uNull = { sub: 'u_null', roles: ['super_admin'], assignments: null } as unknown as AuthUser;
+    // OFF: today's parseFilters treats null as no seat -> flat-role market allow-list (CONTROL_CENTER_MARKETS=EG,AE -> AE allowed).
+    const localOff = { board: jest.fn(async () => boardSample) };
+    const off = new OwnerQueueBoardReads({ board: localOff, env: { [MARKETS]: 'EG,AE' }, now: () => NOW });
+    await off.read(uNull, { market: 'AE' });
+    expect(localOff.board).toHaveBeenCalledTimes(1);
+    expect((localOff.board.mock.calls[0] as any[])[1]).toEqual({ market: 'AE' });
+    // REMOTE: null is normalized to absent before the closed input (no 400); the wire caller has no assignments key.
+    const local = { board: jest.fn(async () => boardSample) };
+    const remote = { call: jest.fn(async () => boardSample) };
+    const c = new OwnerQueueBoardReads({ board: local, remote: remote as never, env: { [REMOTE]: 'true' }, now: () => NOW });
+    const out = await c.read(uNull, { market: 'AE' });
+    expect(out).toEqual(boardSample);
+    expect(remote.call).toHaveBeenCalledTimes(1);
+    const input = (remote.call.mock.calls[0] as any[])[2];
+    expect(input).toEqual({ caller: { sub: 'u_null', roles: ['super_admin'] }, filters: { market: 'AE' } });
+    expect('assignments' in input.caller).toBe(false);
+    expect(local.board).not.toHaveBeenCalled();
+  });
+
+  it('D3: OFF returns the raw owner answer unchanged (extra field kept, not projected); REMOTE rejects the same shape 503', async () => {
+    const raw = { ...boardSample, items: [{ ...supportItem, extraTodayField: 'kept in OFF mode' }] };
+    const off = new OwnerQueueBoardReads({ board: { board: async () => raw }, env: {}, now: () => NOW });
+    expect(await off.read(user(['support']), {})).toBe(raw);
+    const remote = new OwnerQueueBoardReads({ board: { board: async () => boardSample }, remote: { call: async () => raw } as never, env: { [REMOTE]: 'true' }, now: () => NOW });
+    const e = await rejection(remote.read(user(['support']), {}));
+    expect(e).toBeInstanceOf(ApiError);
+    expect(e.getStatus()).toBe(503);
+    expect(e.code).toBe(OWNER_BOARD_ERROR.UNAVAILABLE);
+  });
+
+  it('D4: without a market filter the seat does not narrow the board; filters stay {} and the seat still reaches board() (only a requested market is seat-scoped, parity with today\'s controller)', async () => {
+    await withMarkets('EG,AE', async () => {
+      const board = { board: jest.fn(async () => boardSample) };
+      const { call } = harness(board);
+      const caller = { sub: 'u_1', roles: ['super_admin'], assignments: [SEAT_EG] };
+      await call({ caller, filters: {} });
+      expect(board.board).toHaveBeenCalledTimes(1);
+      const [u, f] = board.board.mock.calls[0] as any[];
+      expect(f).toEqual({});
+      expect(u.assignments).toEqual([SEAT_EG]);
+      await call({ caller: { sub: 'u_2', roles: ['super_admin'] }, filters: {} });
+      expect((board.board.mock.calls[1] as any[])[1]).toEqual({});
+    });
+  });
+});
