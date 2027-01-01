@@ -12,6 +12,7 @@ Before bumping `package.json`, add ONE row to the table below in your PR (the on
 | package | version | holder | status |
 |---|---|---|---|
 | @kiorly/platform | 0.110.0 | PR 273 / deepseek/q794-slice1 | RELEASED |
+| @kiorly/platform | 0.111.0 | PR 281 / deepseek/q853-export-deliver-dto | RESERVED |
 <!-- reservations:end -->
 
 ## 2. Changelog fragments (no shared-file edit per PR)
