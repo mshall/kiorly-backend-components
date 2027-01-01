@@ -582,3 +582,13 @@ describe('Q-1140 delta-review notes D1-D4 (Q-1138 follow-up, local only)', () =>
     });
   });
 });
+
+describe('Q-1152 INFO: explicit assignments: null on the wire is refused (the client only omits null)', () => {
+  it('assertOwnerBoardInput and the owner handler refuse assignments: null with 400 OWNER_BOARD_BAD_INPUT; the board is never called', async () => {
+    expect(() => assertOwnerBoardInput({ caller: { sub: 'u_1', roles: ['super_admin'], assignments: null }, filters: {} })).toThrow(OwnerBoardInputError);
+    const board = { board: jest.fn(async () => boardSample) };
+    const { call } = harness(board);
+    await expect(call({ caller: { sub: 'u_1', roles: ['super_admin'], assignments: null }, filters: {} })).rejects.toMatchObject({ status: 400, code: OWNER_BOARD_ERROR.BAD_INPUT });
+    expect(board.board).not.toHaveBeenCalled();
+  });
+});
