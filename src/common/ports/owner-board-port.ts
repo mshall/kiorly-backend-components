@@ -9,8 +9,9 @@ import { isPortRemote } from './port-config';
  * - INPUT is closed: `{ caller: { sub, roles, assignments? }, filters: { workspace?, owner?, sla?, market? } }`. Unknown or extra keys
  *   anywhere in caller/filters/assignments are refused with a fixed non-echoing 400. The owner re-checks the controller role allow-list,
  *   runs `parseFilters` itself and uses its own clock; this contract only shapes and bounds the wire input.
- * - OUTPUT is validated by a strict projection: numbers, ISO timestamps, known queue ids, workspace/state/SLA enums and a route path only;
- *   no names, identifiers or free text. Anything else is a malformed answer (503 on the caller, fail closed, no local fallback).
+ * - OUTPUT is validated by a strict projection: numbers, ISO timestamps, known queue ids, workspace/state/SLA enums and the queue's own fixed route
+ *   only; no names, identifiers or free text. Anything else is a malformed answer (503 on the caller, fail closed, no local fallback).
+ *   Q-1139 N7: `to` MUST equal `OWNER_BOARD_ROUTES[id]`, not just any path-shaped string.
  * - Default OFF: `ownerBoardRemoteMode` reads the existing `SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE` switch (else the port's own
  *   remote flag). OFF keeps today's local behaviour byte for byte; an invalid value fails closed (503) before any call.
  */
@@ -27,6 +28,11 @@ export const OWNER_BOARD_BASE_ROLES: readonly string[] = Object.freeze(['ops_adm
 
 /** Mirror of `QUEUE_IDS` in ops/ops-queue-board.ts (parity asserted by the unit test; keeps this contract free of ops imports). */
 export const OWNER_BOARD_QUEUE_IDS: readonly string[] = Object.freeze(['partners', 'leads', 'flags', 'outbox', 'safety', 'labHolds', 'support', 'resolution', 'identity']);
+/** The route each queue id opens (mirror of `QUEUE_DEFS` routes; parity asserted by the unit test). The projection pins `to` to this map (Q-1139 N7). */
+export const OWNER_BOARD_ROUTES: Readonly<Record<string, string>> = Object.freeze({
+  partners: '/partner-onboarding', leads: '/leads', flags: '/flags', outbox: '/outbox', safety: '/safety',
+  labHolds: '/lab-result-holds', support: '/control-center/support', resolution: '/resolution', identity: '/identity-governance',
+});
 export const OWNER_BOARD_FILTER_KEYS = Object.freeze(['workspace', 'owner', 'sla', 'market'] as const);
 const WORKSPACES = ['global', 'marketplace', 'business'] as const;
 const OWNER_FILTERS = ['mine', 'unassigned'] as const;
@@ -176,7 +182,7 @@ export function assertOwnerBoardResult(value: unknown): OwnerBoardAnswer {
       closed(raw, ['id', 'to', 'workspace', 'state', 'count', 'oldestAt', 'owner', 'sla', 'highPriority', 'marketFilter'], ['id', 'to', 'workspace', 'state', 'count', 'oldestAt', 'owner', 'sla', 'marketFilter']);
       if (typeof raw.id !== 'string' || !OWNER_BOARD_QUEUE_IDS.includes(raw.id) || seen.has(raw.id)) throw new Error('item.id');
       seen.add(raw.id);
-      if (typeof raw.to !== 'string' || !/^\/[A-Za-z0-9/_-]{1,120}$/.test(raw.to)) throw new Error('item.to');
+      if (typeof raw.to !== 'string' || raw.to !== OWNER_BOARD_ROUTES[raw.id]) throw new Error('item.to');
       if (!oneOf(raw.workspace, WORKSPACES) || !oneOf(raw.state, ITEM_STATES)) throw new Error('item.enum');
       if (raw.count !== null && !int(raw.count)) throw new Error('item.count');
       if (raw.oldestAt !== null && !iso(raw.oldestAt)) throw new Error('item.oldestAt');

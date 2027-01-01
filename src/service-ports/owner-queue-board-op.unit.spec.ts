@@ -1,29 +1,32 @@
 /**
- * Q-139 group 9 (ops queue-board) — dedicated owner op `owner-read-platform.opsQueueBoard` (ruling 20260101T0926Z).
+ * Q-139 group 9 (ops queue-board) — dedicated owner op `owner-read-platform.opsQueueBoard` (ruling 20260101T0926Z; Q-1139 follow-ups).
  * Synthetic values and in-memory delegates only: no database, no network, no flag flip on any environment, no deploy.
- * Red-first checklist: closed input; owner role re-check; owner parseFilters + owner clock; single owner audit row; strict projection;
- * default OFF; remote fail-closed 503 with no local fallback.
+ * Checklist: closed input; owner role re-check; owner parseFilters + owner clock; seat market scope reaches the owner; single owner audit row;
+ * strict projection (routes pinned to QUEUE_DEFS); default OFF = today's controller path byte for byte; remote fail-closed 503 with no local
+ * fallback; `retries: 0` so one call = one owner invocation over HttpPortTransport; existing signed service-to-service auth only.
  */
 import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { MemoryPortStateStore, PORT_PATH_PREFIX, PortServerController, signPortRequest } from './service-ports-public';
 import { PORT_DEFS } from '../common/ports/port-definitions';
 import {
-  OWNER_BOARD_BASE_ROLES, OWNER_BOARD_ERROR, OWNER_BOARD_OP, OWNER_BOARD_PORT, OWNER_BOARD_QUEUE_IDS,
+  OWNER_BOARD_BASE_ROLES, OWNER_BOARD_ERROR, OWNER_BOARD_OP, OWNER_BOARD_PORT, OWNER_BOARD_QUEUE_IDS, OWNER_BOARD_ROUTES,
   OwnerBoardInputError, OwnerBoardUnavailableError, assertOwnerBoardInput, assertOwnerBoardResult, ownerBoardRemoteMode,
 } from '../common/ports/owner-board-port';
 import { PortRegistry } from './port-registry';
-import { PortError } from './port-contract';
 import { OpsQueueBoardPortWiring } from '../ops/ops-queue-board-port-wiring';
 import { OpsQueueBoardService } from '../ops/ops-queue-board.service';
-import { QUEUE_IDS } from '../ops/ops-queue-board';
+import { QUEUE_DEFS, QUEUE_IDS } from '../ops/ops-queue-board';
 import { OwnerQueueBoardReads, ownerQueueBoardApiError } from '../ops/owner-queue-board-reads';
 import { ApiError } from '../common/errors';
 import type { AuthUser } from '../common/auth';
 import { zoneReadsOver } from '../prisma/zone-reads.test-support';
+import {
+  HttpPortTransport, MemoryPortStateStore, OwnerPortRemote, PORT_PATH_PREFIX, PortServerController, signPortRequest,
+} from './service-ports-public';
 
 const SERVE = 'SEPARATION_PORT_OWNER_READ_PLATFORM_SERVE';
 const REMOTE = 'SEPARATION_PORT_OWNER_READ_PLATFORM_REMOTE';
+const MARKETS = 'CONTROL_CENTER_MARKETS';
 const NOW = new Date('2027-01-01T09:00:00.000Z');
 const supportItem = {
   id: 'support', to: '/control-center/support', workspace: 'global', state: 'ok', count: 2, oldestAt: null,
@@ -39,6 +42,15 @@ const boardSample = {
   items: [supportItem, safetyItem],
 };
 const user = (roles: string[], sub = 'u_1', assignments?: AuthUser['assignments']): AuthUser => ({ sub, roles, ...(assignments ? { assignments } : {}) });
+/** A stored seat bound to EG only; with CONTROL_CENTER_MARKETS=EG,AE the flat super_admin role alone would allow AE too. */
+const SEAT_EG = { role: 'super_admin', productScope: 'global', countries: ['EG'], verticals: ['*'], effectiveFrom: '2026-12-01T00:00:00.000Z', status: 'ACTIVE' };
+
+const rejection = async (p: Promise<unknown>): Promise<any> => { try { await p; } catch (e) { return e; } throw new Error('expected the promise to reject'); };
+const withMarkets = async <T>(mk: string, fn: () => Promise<T>): Promise<T> => {
+  const prev = process.env[MARKETS];
+  process.env[MARKETS] = mk;
+  try { return await fn(); } finally { if (prev === undefined) delete process.env[MARKETS]; else process.env[MARKETS] = prev; }
+};
 
 /** In-memory Prisma shaped like the queue-board unit harness: counts/first rows per model + one audit sink. */
 function fakePrisma() {
@@ -76,18 +88,28 @@ beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(NOW); });
 afterEach(() => { jest.useRealTimers(); delete process.env[SERVE]; delete process.env[REMOTE]; });
 
 describe('Q-139 group 9: declaration and closed input contract', () => {
-  it('declares ONE dedicated non-mutating opsQueueBoard op on owner-read-platform (10000 ms) and does NOT widen dashboardRead', () => {
+  it('declares ONE dedicated non-mutating opsQueueBoard op (10000 ms, retries 0) on owner-read-platform, pins routes to QUEUE_DEFS, and does NOT widen dashboardRead', () => {
     const port = PORT_DEFS['owner-read-platform'];
     expect(port.callee).toBe('SHARED');
     const ops = port.ops as unknown as Record<string, Record<string, unknown>>;
-    expect(ops.opsQueueBoard).toEqual({ mutating: false, timeoutMs: 10000 });
+    expect(ops.opsQueueBoard).toEqual({ mutating: false, timeoutMs: 10000, retries: 0 });
     expect(ops.opsQueueBoard.durable).toBeUndefined();
     expect(ops.dashboardRead).toEqual({ mutating: false, timeoutMs: 5000 });
     expect(ops.zoneRead).toBeDefined();
     expect(OWNER_BOARD_PORT).toBe('owner-read-platform');
     expect(OWNER_BOARD_OP).toBe('opsQueueBoard');
     expect([...OWNER_BOARD_QUEUE_IDS].sort()).toEqual([...QUEUE_IDS].sort());
+    expect(OWNER_BOARD_ROUTES).toEqual(Object.fromEntries(QUEUE_DEFS.map((q) => [q.id, q.to])));
     expect([...OWNER_BOARD_BASE_ROLES].sort()).toEqual(['finance', 'ops_admin', 'support']);
+  });
+
+  it('OpsModule declares the ops-side wiring provider and the client factory with the optional OwnerPortRemote token', async () => {
+    const { OpsModule } = await import('../ops/ops.module');
+    const meta = Reflect.getMetadata('providers', OpsModule) as Array<unknown>;
+    expect(meta).toContain(OpsQueueBoardPortWiring);
+    const def = meta.find((p) => typeof p === 'object' && p !== null && (p as { provide?: unknown }).provide === OwnerQueueBoardReads) as { inject?: unknown } | undefined;
+    expect(def).toBeDefined();
+    expect(def?.inject).toEqual([OpsQueueBoardService, { token: OwnerPortRemote, optional: true }]);
   });
 
   it('accepts a closed valid input with RoleAssignment-shaped assignments (Dates normalized to ISO) and copies arrays', () => {
@@ -128,7 +150,7 @@ describe('Q-139 group 9: declaration and closed input contract', () => {
     }
   });
 
-  it('strictly projects a valid board answer and refuses anything beyond numbers/timestamps/queue ids/enums/route path (503)', () => {
+  it('strictly projects a valid board answer: closed objects, known ids, the queue\'s own route, enums and counts only (503 otherwise)', () => {
     const ok = assertOwnerBoardResult(boardSample);
     expect(ok).toEqual(boardSample);
     expect(ok.items[1].count).toBeNull();
@@ -139,8 +161,11 @@ describe('Q-139 group 9: declaration and closed input contract', () => {
       { ...boardSample, filters: { extra: 'x' } }, { ...boardSample, totals: { ...boardSample.totals, open: -1 } },
       { ...boardSample, totals: { ...boardSample.totals, extra: 1 } }, { ...boardSample, items: [{ ...supportItem, extra: 1 }] },
       { ...boardSample, items: [{ ...supportItem, id: 'unknownQueue' }] }, { ...boardSample, items: [{ ...supportItem, to: '/x free text' }] },
+      { ...boardSample, items: [{ ...supportItem, to: '/flags' }] }, // Q-1139 N7: route-shaped but not the queue's own route
       { ...boardSample, items: [{ ...supportItem, state: 'weird' }] }, { ...boardSample, items: [{ ...supportItem, count: 1.5 }] },
       { ...boardSample, items: [{ ...supportItem, oldestAt: 'soon' }] }, { ...boardSample, items: [{ ...supportItem, owner: { mine: 1 } }] },
+      { ...boardSample, items: [{ ...supportItem, owner: { mine: 1, unassigned: 1, extra: 1 } }] },
+      { ...boardSample, items: [{ ...supportItem, sla: { state: 'ON_TRACK', breached: 0, atRisk: 0, nextDueAt: null, extra: 1 } }] },
       { ...boardSample, items: [{ ...supportItem, sla: { state: 'OK', breached: 0, atRisk: 0, nextDueAt: null } }] },
       { ...boardSample, items: [{ ...supportItem, marketFilter: 'free text' }] }, { ...boardSample, items: [supportItem, supportItem] },
     ];
@@ -153,7 +178,7 @@ describe('Q-139 group 9: declaration and closed input contract', () => {
   });
 });
 
-describe('Q-139 group 9: owner handler (role re-check, owner parseFilters/clock, single audit row, strict answer)', () => {
+describe('Q-139 group 9: owner handler (role re-check, owner parseFilters/clock, seat scope, single audit row, strict answer)', () => {
   it('registers nothing while the platform serve flag is OFF (default)', () => {
     const { registry } = harness({ board: async () => boardSample }, null);
     expect(() => registry.get('owner-read-platform' as never, 'opsQueueBoard' as never)).toThrow();
@@ -164,6 +189,14 @@ describe('Q-139 group 9: owner handler (role re-check, owner parseFilters/clock,
     const noRegistry = { get: () => { throw new Error('no port registry'); } };
     expect(() => new OpsQueueBoardPortWiring(noRegistry as never, undefined).onModuleInit()).not.toThrow();
     if (prev === undefined) delete process.env[SERVE]; else process.env[SERVE] = prev;
+  });
+
+  it('re-checks the serve flag on every call: SERVE off after registration answers 404 PORT_NOT_SERVED', async () => {
+    const board = { board: jest.fn(async () => boardSample) };
+    const { call } = harness(board);
+    delete process.env[SERVE];
+    try { await expect(call({ caller: { sub: 'u_1', roles: ['support'] }, filters: {} })).rejects.toMatchObject({ status: 404, code: 'PORT_NOT_SERVED' }); } finally { process.env[SERVE] = 'true'; }
+    expect(board.board).not.toHaveBeenCalled();
   });
 
   it('refuses a caller with none of the controller roles (403 OWNER_BOARD_FORBIDDEN_ROLE), before parsing or reading', async () => {
@@ -187,6 +220,21 @@ describe('Q-139 group 9: owner handler (role re-check, owner parseFilters/clock,
       expect(now).toBeInstanceOf(Date);
       expect((now as Date).getTime()).toBe(NOW.getTime());
     }
+  });
+
+  it('Q-1139 R3: the caller seat reaches owner parseFilters and the board user — a seat limited to EG asking AE is 403 FORBIDDEN_COUNTRY, asking EG passes the seat to board()', async () => {
+    await withMarkets('EG,AE', async () => {
+      const board = { board: jest.fn(async () => boardSample) };
+      const { call } = harness(board);
+      const caller = { sub: 'u_1', roles: ['super_admin'], assignments: [SEAT_EG] };
+      await expect(call({ caller, filters: { market: 'AE' } })).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN_COUNTRY' });
+      expect(board.board).not.toHaveBeenCalled();
+      await call({ caller, filters: { market: 'EG' } });
+      expect(board.board).toHaveBeenCalledTimes(1);
+      const [u, f] = board.board.mock.calls[0] as any[];
+      expect(f).toEqual({ market: 'EG' });
+      expect(u.assignments).toEqual([SEAT_EG]);
+    });
   });
 
   it('owner parseFilters refuses an unknown filter value (400 FILTER_INVALID) and a market outside the principal allow-list (403 FORBIDDEN_COUNTRY)', async () => {
@@ -217,6 +265,8 @@ describe('Q-139 group 9: owner handler (role re-check, owner parseFilters/clock,
   it('fails closed 503 on a malformed owner answer, a throwing board, or a missing board binding', async () => {
     const malformed = harness({ board: async () => ({ ...boardSample, extra: 1 }) });
     await expect(malformed.call({ caller: { sub: 'u_1', roles: ['support'] }, filters: {} })).rejects.toMatchObject({ status: 503, code: 'OWNER_BOARD_UNAVAILABLE' });
+    const wrongRoute = harness({ board: async () => ({ ...boardSample, items: [{ ...supportItem, to: '/flags' }] }) });
+    await expect(wrongRoute.call({ caller: { sub: 'u_1', roles: ['support'] }, filters: {} })).rejects.toMatchObject({ status: 503, code: 'OWNER_BOARD_UNAVAILABLE' });
     const boom = harness({ board: async () => { throw new Error('audit down'); } });
     await expect(boom.call({ caller: { sub: 'u_1', roles: ['support'] }, filters: {} })).rejects.toMatchObject({ status: 503, code: 'OWNER_BOARD_UNAVAILABLE' });
     const missing = harness(undefined);
@@ -232,13 +282,21 @@ describe('Q-139 group 9: owner handler (role re-check, owner parseFilters/clock,
   });
 });
 
-describe('Q-139 group 9: signed service-to-service HTTP round-trip (existing owner-port authentication, no invented header)', () => {
+describe('Q-139 group 9: signed service-to-service HTTP round-trip (existing owner-port authentication, no invented header) + retries: 0', () => {
   const SECRET = randomBytes(24).toString('hex');
   const path = `${PORT_PATH_PREFIX}/owner-read-platform/opsQueueBoard`;
-  const KEYS = ['SEPARATION_PORT_SECRET', 'SEPARATION_PORT_ALLOWED_CALLERS', SERVE, REMOTE];
+  const KEYS = ['SEPARATION_PORT_SECRET', 'SEPARATION_PORT_ALLOWED_CALLERS', 'SEPARATION_PEER_SHARED_URL', 'SEPARATION_PORT_CALLER', 'KIORLY_PORT_TRANSPORT', MARKETS, SERVE, REMOTE];
   const saved: Record<string, string | undefined> = {};
-  beforeAll(() => { for (const k of KEYS) saved[k] = process.env[k]; process.env.SEPARATION_PORT_SECRET = SECRET; process.env.SEPARATION_PORT_ALLOWED_CALLERS = 'marketplace'; });
+  beforeAll(() => {
+    for (const k of KEYS) saved[k] = process.env[k];
+    process.env.SEPARATION_PORT_SECRET = SECRET;
+    process.env.SEPARATION_PORT_ALLOWED_CALLERS = 'marketplace';
+    process.env.SEPARATION_PEER_SHARED_URL = 'http://owner.synthetic.test';
+    process.env.SEPARATION_PORT_CALLER = 'marketplace';
+    delete process.env.KIORLY_PORT_TRANSPORT;
+  });
   afterAll(() => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
+
   const post = async (ctl: PortServerController, body: Record<string, unknown>, caller = 'marketplace', secret = SECRET) => {
     const raw = JSON.stringify(body);
     const s = signPortRequest({ caller, secret, method: 'POST', path, body: raw });
@@ -248,7 +306,27 @@ describe('Q-139 group 9: signed service-to-service HTTP round-trip (existing own
     return { status, out };
   };
 
-  it('a valid signed call from an allow-listed caller answers 200 with the projected board and ONE owner audit row; a bad signature is 401 and a caller outside the allow-list is 403 (no header invented)', async () => {
+  /** HttpPortTransport over the real controller; transport default retries is 2 on purpose (the op pins 0). */
+  const transportRig = (ctl: PortServerController, afterHandle?: () => void) => {
+    let fetches = 0;
+    const fetchImpl = (async (url: string, init: any) => {
+      fetches += 1;
+      const parts = new URL(String(url)).pathname.split('/');
+      const [, port, op] = parts.slice(4);
+      const raw = String(init.body ?? '');
+      let status = 0; let out: unknown; const resHeaders: Record<string, string> = {};
+      const res: any = { status(n: number) { status = n; return res; }, json(b: unknown) { out = b; return res; }, setHeader(k: string, v: string) { resHeaders[k.toLowerCase()] = v; } };
+      const headers = Object.fromEntries(Object.entries(init.headers as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v]));
+      await ctl.handle(port, op, { rawBody: Buffer.from(raw), headers, body: JSON.parse(raw || '{}') }, res);
+      if (afterHandle) afterHandle();
+      return { status, text: async () => JSON.stringify(out ?? null), headers: { get: (k: string) => resHeaders[k.toLowerCase()] ?? null } };
+    }) as unknown as typeof fetch;
+    const env = { ...process.env };
+    const transport = new HttpPortTransport({ env, fetchImpl, retries: 2, retryBudget: false, sleep: async () => {} });
+    return { transport, fetches: () => fetches, env };
+  };
+
+  it('a valid signed call from an allow-listed caller answers 200 with the projected board and ONE owner audit row; a bad signature is 401 and a caller outside the allow-list is 403', async () => {
     const p = fakePrisma();
     const real = new OpsQueueBoardService(p.prisma as never, flagsOn as never, zoneReadsOver(p.prisma));
     const { registry } = harness(real);
@@ -281,60 +359,140 @@ describe('Q-139 group 9: signed service-to-service HTTP round-trip (existing own
     expect(forbidden.out.code).toBe('OWNER_BOARD_FORBIDDEN_ROLE');
     expect(board.board).not.toHaveBeenCalled();
   });
+
+  it('Q-1139 R3 over signed HTTP: a seat limited to EG asking AE is 403 FORBIDDEN_COUNTRY at the owner; asking EG is 200 with the seat passed to board(); the client remote path maps any owner refusal to a fail-closed 503 ApiError and never runs locally', async () => {
+    await withMarkets('EG,AE', async () => {
+      const board = { board: jest.fn(async () => boardSample) };
+      const { registry } = harness(board);
+      const ctl = new PortServerController(registry, new MemoryPortStateStore());
+      const ask = (market: string) => ({ caller: { sub: 'u_1', roles: ['super_admin'], assignments: [SEAT_EG] }, filters: { market } });
+      const denied = await post(ctl, ask('AE'));
+      expect(denied.status).toBe(403);
+      expect(denied.out.code).toBe('FORBIDDEN_COUNTRY');
+      expect(board.board).not.toHaveBeenCalled();
+      const ok = await post(ctl, ask('EG'));
+      expect(ok.status).toBe(200);
+      expect(board.board).toHaveBeenCalledTimes(1);
+      expect((board.board.mock.calls[0] as any[])[0].assignments).toEqual([SEAT_EG]);
+
+      const local = { board: jest.fn(async () => boardSample) };
+      const rig = transportRig(ctl);
+      const client = new OwnerQueueBoardReads({ board: local, remote: new OwnerPortRemote(rig.transport), env: { ...process.env, [REMOTE]: 'true' } });
+      const e = await rejection(client.read(user(['super_admin'], 'u_2', [SEAT_EG] as never), { market: 'AE' }));
+      expect(e).toBeInstanceOf(ApiError);
+      expect(e.getStatus()).toBe(503);
+      expect(e.code).toBe(OWNER_BOARD_ERROR.UNAVAILABLE);
+      expect(local.board).not.toHaveBeenCalled();
+    });
+  });
+
+  it('Q-1139 R1 (lost reply): HttpPortTransport makes ONE attempt and board() runs once even when the reply is lost after the owner completed — retries: 0 pinned on the op overrides the transport default (2)', async () => {
+    const p = fakePrisma();
+    const real = new OpsQueueBoardService(p.prisma as never, flagsOn as never, zoneReadsOver(p.prisma));
+    const { registry } = harness(real);
+    const ctl = new PortServerController(registry, new MemoryPortStateStore());
+    const rig = transportRig(ctl, () => { throw new Error('reply lost after the owner completed'); });
+    let err: any;
+    try { await rig.transport.call(PORT_DEFS['owner-read-platform'] as never, 'opsQueueBoard', { caller: { sub: 'u_1', roles: ['support'] }, filters: {} }); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(Error);
+    expect(err.code).toBe('PORT_NETWORK');
+    expect(rig.fetches()).toBe(1);
+    expect(p.audits).toHaveLength(1);
+  });
+
+  it('Q-1139 R1 (owner 503 after the board ran): ONE invocation and one attempt even though the owner answer failed after the audit row was written', async () => {
+    const board = { board: jest.fn(async () => ({ ...boardSample, extra: 1 })) };
+    const { registry } = harness(board);
+    const ctl = new PortServerController(registry, new MemoryPortStateStore());
+    const rig = transportRig(ctl);
+    let err: any;
+    try { await rig.transport.call(PORT_DEFS['owner-read-platform'] as never, 'opsQueueBoard', { caller: { sub: 'u_1', roles: ['support'] }, filters: {} }); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(Error);
+    expect(err.code).toBe('PORT_5XX');
+    expect(rig.fetches()).toBe(1);
+    expect(board.board).toHaveBeenCalledTimes(1);
+  });
 });
 
-describe('Q-139 group 9: client default OFF local, remote fail-closed 503 with no local fallback', () => {
-  it('OFF (default) runs the existing local board exactly (parseFilters then board with an injectable clock), remote never called', async () => {
-    const local = { board: jest.fn(async () => boardSample) };
+describe('Q-139 group 9: client default OFF = today\'s controller path, REMOTE fail-closed 503 with no local fallback', () => {
+  it('OFF (default) runs today\'s controller path byte for byte: raw query to parseFilters (unknown key, empty owner and repeated workspace ignored), owner clock, raw answer returned unchanged (no closed-input 400, no projection 503), remote never called', async () => {
+    const rawBoardAnswer = { ...boardSample, items: [{ ...supportItem, extraTodayField: 'kept in OFF mode' }] };
+    const local = { board: jest.fn(async () => rawBoardAnswer) };
     const remote = { call: jest.fn(async () => { throw new Error('must not be called'); }) };
     const c = new OwnerQueueBoardReads({ board: local, remote: remote as never, env: {}, now: () => NOW });
-    const out = await c.read(user(['support'], 'u_7'), { workspace: 'global', owner: 'mine' });
-    expect(out).toEqual(boardSample);
+    const out = await c.read(user(['support'], 'u_7'), { unknown: 'x', owner: '', workspace: ['global', 'business'], sla: 'breached' });
+    expect(out).toBe(rawBoardAnswer);
     expect(local.board).toHaveBeenCalledTimes(1);
     const [u, f, now] = local.board.mock.calls[0] as any[];
     expect(u).toEqual({ sub: 'u_7', roles: ['support'] });
-    expect(f).toEqual({ workspace: 'global', owner: 'mine' });
+    expect(f).toEqual({ sla: 'breached' });
     expect((now as Date).getTime()).toBe(NOW.getTime());
     expect(remote.call).not.toHaveBeenCalled();
     expect(ownerBoardRemoteMode({})).toBe(false);
     expect(ownerBoardRemoteMode({ [REMOTE]: 'false' })).toBe(false);
   });
 
-  it('REMOTE ON calls owner-read-platform.opsQueueBoard with the closed input and returns the projected answer; local is never called', async () => {
+  it('Q-1139 R3 (OFF): the seat reaches parseFilters through the client — a seat limited to EG asking AE is 403 FORBIDDEN_COUNTRY; asking EG reaches board() with the seat', async () => {
+    const local = { board: jest.fn(async () => boardSample) };
+    const c = new OwnerQueueBoardReads({ board: local, env: { [MARKETS]: 'EG,AE' }, now: () => NOW });
+    const u = user(['super_admin'], 'u_9', [SEAT_EG] as never);
+    const denied = await rejection(c.read(u, { market: 'AE' }));
+    expect(denied).toBeInstanceOf(ApiError);
+    expect(denied.getStatus()).toBe(403);
+    expect(denied.code).toBe('FORBIDDEN_COUNTRY');
+    expect(local.board).not.toHaveBeenCalled();
+    await c.read(u, { market: 'EG' });
+    expect(local.board).toHaveBeenCalledTimes(1);
+    const [sentUser, sentFilters] = local.board.mock.calls[0] as any[];
+    expect(sentFilters).toEqual({ market: 'EG' });
+    expect(sentUser.assignments).toEqual([SEAT_EG]);
+  });
+
+  it('REMOTE ON sends the closed input (including seat assignments) to owner-read-platform.opsQueueBoard, returns the projected answer and never calls the local board', async () => {
     const local = { board: jest.fn(async () => boardSample) };
     const remote = { call: jest.fn(async () => boardSample) };
     const c = new OwnerQueueBoardReads({ board: local, remote: remote as never, env: { [REMOTE]: 'true' }, now: () => NOW });
-    const out = await c.read(user(['ops_admin'], 'u_2'), { workspace: 'marketplace', sla: 'breached' });
+    const seat = [SEAT_EG];
+    const out = await c.read(user(['super_admin'], 'u_2', seat as never), { workspace: 'marketplace', sla: 'breached' });
     expect(out).toEqual(boardSample);
     expect(remote.call).toHaveBeenCalledTimes(1);
     const [port, op, input] = remote.call.mock.calls[0] as any[];
     expect(port).toBe('owner-read-platform');
     expect(op).toBe('opsQueueBoard');
-    expect(input).toEqual({ caller: { sub: 'u_2', roles: ['ops_admin'] }, filters: { workspace: 'marketplace', sla: 'breached' } });
+    expect(input).toEqual({ caller: { sub: 'u_2', roles: ['super_admin'], assignments: seat }, filters: { workspace: 'marketplace', sla: 'breached' } });
     expect(local.board).not.toHaveBeenCalled();
   });
 
-  it('REMOTE ON: any port error, malformed answer or missing remote fails closed 503 with NO local fallback', async () => {
+  it('REMOTE ON: any port error, malformed answer or missing remote fails closed with a 503 ApiError and NO local fallback', async () => {
     const local = { board: jest.fn(async () => boardSample) };
     for (const remote of [
       { call: jest.fn(async () => { throw new Error('port down'); }) },
       { call: jest.fn(async () => ({ ...boardSample, extra: 'free text' })) },
+      { call: jest.fn(async () => ({ ...boardSample, items: [{ ...supportItem, to: '/flags' }] })) },
       undefined,
     ]) {
       const c = new OwnerQueueBoardReads({ board: local, remote: remote as never, env: { [REMOTE]: 'true' }, now: () => NOW });
-      await expect(c.read(user(['support']), {})).rejects.toBeInstanceOf(OwnerBoardUnavailableError);
-      await expect(c.read(user(['support']), {})).rejects.toMatchObject({ status: 503 });
+      const e = await rejection(c.read(user(['support']), {}));
+      expect(e).toBeInstanceOf(ApiError);
+      expect(e.getStatus()).toBe(503);
+      expect(e.code).toBe(OWNER_BOARD_ERROR.UNAVAILABLE);
     }
     expect(local.board).not.toHaveBeenCalled();
   });
 
-  it('invalid remote flag value fails closed 503 before any call; invalid input is 400 before any call', async () => {
+  it('invalid remote flag fails closed 503 ApiError before any call; malformed closed input is 400 ApiError before any call', async () => {
     const local = { board: jest.fn(async () => boardSample) };
     const remote = { call: jest.fn(async () => boardSample) };
     const badFlag = new OwnerQueueBoardReads({ board: local, remote: remote as never, env: { [REMOTE]: 'maybe' } });
-    await expect(badFlag.read(user(['support']), {})).rejects.toBeInstanceOf(OwnerBoardUnavailableError);
+    const e1 = await rejection(badFlag.read(user(['support']), {}));
+    expect(e1).toBeInstanceOf(ApiError);
+    expect(e1.getStatus()).toBe(503);
+    expect(e1.code).toBe(OWNER_BOARD_ERROR.UNAVAILABLE);
     const badInput = new OwnerQueueBoardReads({ board: local, remote: remote as never, env: { [REMOTE]: 'true' } });
-    await expect(badInput.read(user(['support']), { extra: 'x' })).rejects.toBeInstanceOf(OwnerBoardInputError);
+    const e2 = await rejection(badInput.read(user(['support']), { extra: 'x' }));
+    expect(e2).toBeInstanceOf(ApiError);
+    expect(e2.getStatus()).toBe(400);
+    expect(e2.code).toBe(OWNER_BOARD_ERROR.BAD_INPUT);
     expect(local.board).not.toHaveBeenCalled();
     expect(remote.call).not.toHaveBeenCalled();
   });

@@ -25,33 +25,39 @@ export function ownerQueueBoardApiError(e: unknown): unknown {
 }
 
 /**
- * Q-139 group 9 client for the dedicated `owner-read-platform.opsQueueBoard` owner op (ruling `20260101T0926Z`).
- * - DEFAULT OFF: `ownerBoardRemoteMode` false -> LOCAL: the existing `OpsQueueBoardService.board()` runs in process, exactly today's behaviour
- *   (owner clock `new Date()`, `parseFilters` first, same audit write), and the answer is checked by the same strict projection.
- * - REMOTE ON: calls the owner op over the existing service-to-service port and returns the strictly projected answer. ANY port error or
- *   malformed answer is `OwnerBoardUnavailableError` (503); there is NO local fallback. An invalid remote flag value fails closed before
- *   any call. Input shape is validated (closed schema, 400) before either mode.
+ * Q-139 group 9 client for the dedicated `owner-read-platform.opsQueueBoard` owner op (ruling `20260101T0926Z`; Q-1139 R2/R3/N6).
+ * - DEFAULT OFF: `ownerBoardRemoteMode` false -> LOCAL, **exactly today's controller path byte for byte**: the raw query object goes straight to
+ *   `parseFilters` (so unknown keys, empty values and repeated params are ignored the same way as today), `board()` runs with the owner clock and
+ *   its raw answer is returned unchanged (no closed-input rejection and no strict projection are added on the local path), and today's errors
+ *   propagate unchanged. The controller stays the caller of that path until a consumer adopts this wrapper.
+ * - REMOTE ON: calls the owner op over the existing signed service-to-service port with the closed input (caller sub/roles/assignments + the four
+ *   filters). The answer is checked by the strict projection. ANY port error (4xx, 5xx, timeout, malformed answer) or a missing remote client fails
+ *   closed 503 `OWNER_BOARD_UNAVAILABLE`; there is NO local fallback. Malformed input is 400 `OWNER_BOARD_BAD_INPUT` before any call. An invalid
+ *   remote flag value fails closed 503 before any call.
+ * - Errors leaving `read` are ApiError instances for the contract's own refusals (400/503) so a consumer cannot forget to map them (Q-1139 N6);
+ *   local-path errors keep today's types (e.g. `parseFilters`/board ApiErrors).
  */
 export class OwnerQueueBoardReads {
   constructor(private readonly deps: OwnerQueueBoardReadsDeps) {}
 
   async read(user: AuthUser, rawFilters: Record<string, unknown> = {}, env: Record<string, string | undefined> = this.deps.env ?? process.env): Promise<OwnerBoardAnswer> {
-    const input = assertOwnerBoardInput({
-      caller: { sub: user.sub, roles: user.roles, ...(user.assignments !== undefined ? { assignments: user.assignments } : {}) },
-      filters: rawFilters ?? {},
-    });
-    const remoteMode = ownerBoardRemoteMode(env); // invalid flag string -> OwnerBoardUnavailableError (503) before any call
+    let remoteMode: boolean;
+    try { remoteMode = ownerBoardRemoteMode(env); } catch (e) { throw ownerQueueBoardApiError(e); } // invalid flag -> ApiError 503 before any call
     if (!remoteMode) {
-      const filters = parseFilters(input.filters as Record<string, unknown>, input.caller.roles, env, input.caller.assignments as never);
-      return assertOwnerBoardResult(await this.deps.board.board(user, filters, this.deps.now ? this.deps.now() : new Date()));
+      const filters = parseFilters(rawFilters ?? {}, user.roles, env, user.assignments);
+      return (await this.deps.board.board(user, filters, this.deps.now ? this.deps.now() : new Date())) as OwnerBoardAnswer;
     }
-    if (!this.deps.remote) throw new OwnerBoardUnavailableError();
     try {
+      const input = assertOwnerBoardInput({
+        caller: { sub: user.sub, roles: user.roles, ...(user.assignments !== undefined ? { assignments: user.assignments } : {}) },
+        filters: rawFilters ?? {},
+      });
+      if (!this.deps.remote) throw new OwnerBoardUnavailableError();
       const answer = await this.deps.remote.call(OWNER_BOARD_PORT, OWNER_BOARD_OP, encodeWire(input));
       return assertOwnerBoardResult(answer);
     } catch (e) {
-      if (e instanceof OwnerBoardInputError) throw e;
-      throw new OwnerBoardUnavailableError();
+      if (e instanceof OwnerBoardInputError || e instanceof OwnerBoardUnavailableError) throw ownerQueueBoardApiError(e);
+      throw ownerQueueBoardApiError(new OwnerBoardUnavailableError()); // any port error / malformed answer -> 503 ApiError, no local fallback
     }
   }
 }
