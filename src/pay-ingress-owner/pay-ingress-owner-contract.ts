@@ -47,12 +47,18 @@ const DROPPED = new Set<string>(PAY_INGRESS_DROPPED_HEADERS);
  * (Fake/fake-checkout `x-psp-signature`, Stripe `stripe-signature`, neutral `x-webhook-signature` + `x-webhook-timestamp`, synthetic/kashier); they are
  * kept first when the bounded copy reaches PAY_INGRESS_MAX_HEADERS, so a flood of junk headers can never push the signature header out. A delivery whose
  * signature header is still missing or wrong after dropping fails signature verification with the same 400 as before.
+ *
+ * L7 (q770h): an adapter-configured signature header whose name is NOT in the fixed list is still treated as signature-relevant when it looks like one
+ * (name contains `signature` or `hmac`, or a `-sig`/`sig-` segment), so a custom adapter header is kept first too. A name outside the representable
+ * `[a-z0-9-]` form (e.g. an underscore) is still dropped on the owner path only, so activate an adapter only with a representable signature header name.
  */
 export const PAY_INGRESS_SIGNATURE_HEADERS = [
   'x-psp-signature', 'stripe-signature', 'x-webhook-signature', 'x-webhook-timestamp',
   'x-synthetic-signature', 'x-kashier-signature', 'x-signature', 'x-hub-signature', 'x-hub-signature-256',
 ] as const;
 const PRIORITY_HEADER = new Set<string>(PAY_INGRESS_SIGNATURE_HEADERS);
+const SIGNATURE_LIKE_HEADER_RE = /(?:signature|hmac|(?:^|-)sig(?:$|-))/;
+const isSignatureRelevant = (name: string): boolean => PRIORITY_HEADER.has(name) || SIGNATURE_LIKE_HEADER_RE.test(name);
 
 type Env = Record<string, string | undefined>;
 
@@ -114,8 +120,8 @@ function normalizeHeaders(raw: unknown): Record<string, string> {
   // Bounded copy (never a refusal): signature-relevant headers first so a flood of junk cannot push them out; remaining headers in wire order.
   const out: Record<string, string> = {};
   const add = (entry: [string, string]) => { if (Object.keys(out).length < PAY_INGRESS_MAX_HEADERS) out[entry[0]] = entry[1]; };
-  for (const entry of kept) if (PRIORITY_HEADER.has(entry[0])) add(entry);
-  for (const entry of kept) if (!PRIORITY_HEADER.has(entry[0])) add(entry);
+  for (const entry of kept) if (isSignatureRelevant(entry[0])) add(entry);
+  for (const entry of kept) if (!isSignatureRelevant(entry[0])) add(entry);
   return out;
 }
 

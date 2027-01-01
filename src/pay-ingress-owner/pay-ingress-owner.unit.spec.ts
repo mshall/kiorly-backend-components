@@ -45,6 +45,8 @@ const PAIR_SECRET = 'pay-ingress-owner-loopback-pair-secret-0123456789';
 const EVT = (eventId: string, extra: Q = {}): string => JSON.stringify({ eventId, type: 'payment.captured', pspRef: 'ref_1', paymentId: 'pay_1', amountMinor: 15000, occurredAt: '2026-12-31T00:00:00.000Z', ...extra });
 const sign = (raw: string, secret = FAKE_SECRET): string => createHmac('sha256', secret).update(raw).digest('hex');
 const signedInput = (raw: string, extra: Q = {}) => ({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: {}, ...extra });
+// Q-770 hardening M3/L5: the IGNORED row key is the hash of the verified signature material (not the whole raw body).
+const ignoredKey = (entries: string[]): string => 'ignored:' + createHash('sha256').update('sig:' + entries.join('\n'), 'utf8').digest('hex');
 
 const ENV_KEYS = [
   'KX_PAY_WEBHOOK_INBOX', 'PAYMENT_MODE', 'PSP_MODE', 'PAYMENT_PROVIDER', 'PSP_FAKE_WEBHOOK_SECRET', 'JOBS_ENABLED',
@@ -199,17 +201,22 @@ describe('Q-770 pay-ingress-owner contract, port definition and validators', () 
     }
   });
 
-  it('M1: unrepresentable headers are dropped, never refusing the delivery; signature-relevant headers survive a flood and duplicates keep the first value', () => {
-    const headers: Record<string, unknown> = {
-      x_psp_signature_underscore: 'junk', 'x-psp-signature': 'sig', 'x-too-long': 'v'.repeat(PAY_INGRESS_MAX_HEADER_VALUE + 1), 'x-num': 7, 'bad header': 'v',
-      'stripe-signature': 'sig2', 'x-webhook-timestamp': '123', 'x-webhook-signature': 'sig3', 'x-kashier-signature': 'sig4', 'x-synthetic-signature': 'sig5',
-    };
+  it('M1/L6/L7: unrepresentable headers are dropped, never refusing the delivery; signature-relevant headers (fixed and adapter-named) survive a junk-first flood and duplicates keep the first value', () => {
+    // L6: junk headers are inserted FIRST, so a wire-order copy would fill the 64-header bound before the signature headers; priority must decide.
+    const headers: Record<string, unknown> = {};
     for (let i = 0; i < PAY_INGRESS_MAX_HEADERS + 10; i++) headers[`x-junk-${i}`] = 'j';
+    headers.x_psp_signature_underscore = 'junk'; headers['x-too-long'] = 'v'.repeat(PAY_INGRESS_MAX_HEADER_VALUE + 1); headers['x-num'] = 7; headers['bad header'] = 'v';
+    // L7: an adapter-configured signature header name (not in the fixed list) is signature-relevant too and survives a flood.
+    headers['x-acme-signature'] = 'acme-sig'; headers['x-acme-hmac'] = 'acme-hmac';
+    headers['x-psp-signature'] = 'sig'; headers['stripe-signature'] = 'sig2'; headers['x-webhook-timestamp'] = '123'; headers['x-webhook-signature'] = 'sig3';
+    headers['x-kashier-signature'] = 'sig4'; headers['x-synthetic-signature'] = 'sig5';
     const v = assertPayIngressWebhookInput({ psp: 'paymob', rawBody: 'x', headers });
-    for (const keep of ['x-psp-signature', 'stripe-signature', 'x-webhook-timestamp', 'x-webhook-signature', 'x-kashier-signature', 'x-synthetic-signature']) expect(v.headers[keep]).toBeDefined();
+    for (const keep of ['x-psp-signature', 'stripe-signature', 'x-webhook-timestamp', 'x-webhook-signature', 'x-kashier-signature', 'x-synthetic-signature', 'x-acme-signature', 'x-acme-hmac']) expect(v.headers[keep]).toBeDefined();
     expect(v.headers['x-psp-signature']).toBe('sig');
     for (const drop of ['x_psp_signature_underscore', 'x-too-long', 'x-num', 'bad header']) expect(v.headers).not.toHaveProperty(drop);
     expect(Object.keys(v.headers).length).toBeLessThanOrEqual(PAY_INGRESS_MAX_HEADERS);
+    // L7 activation note: a signature header name outside the representable form is still dropped on the owner path only (configure an [a-z0-9-] name).
+    expect(assertPayIngressWebhookInput({ psp: 'paymob', rawBody: 'x', headers: { x_custom_signature: 'v' } }).headers).toEqual({});
     // two spellings of one header: the first representable value wins, the later duplicate is dropped (never a refusal)
     expect(assertPayIngressWebhookInput({ psp: 'paymob', rawBody: 'x', headers: { 'X-PSP-Signature': 'first', 'x-psp-signature': 'second' } }).headers).toEqual({ 'x-psp-signature': 'first' });
     // dropped headers never make the rest fail: a delivery with only unrepresentable headers normalizes to {}
@@ -398,14 +405,14 @@ describe('Q-770 owner ingress with the real signature path and real durable inbo
     expect(harness.applications.count).toBe(1);
   });
 
-  it('M2: a verified-but-ignored signed event gets a durable IGNORED row and a durable ack instead of a 503; replay dedupes; forged still 400', async () => {
+  it('M2/M3/L5: a verified-but-ignored signed event gets a durable IGNORED row keyed on the verified signature material (not the raw body), paymentRef null, durable ack; replay dedupes; forged still 400', async () => {
     harness = makeOwnerHarness();
     installVerifiedButIgnoredAdapter();
     const raw = JSON.stringify({ id: 'evt_ignored_1', type: 'customer.created', data: { object: { id: 'cus_1' } } });
     const ack = await harness.handler(signedInput(raw), { idempotencyKey: 'pay-ingress:m2-1' });
     expect(ack).toEqual({ status: 'IGNORED', durable: true });
     expect(harness.db.rows).toHaveLength(1);
-    expect(harness.db.rows[0]).toMatchObject({ psp: 'paymob', eventId: `ignored:${createHash('sha256').update(raw, 'utf8').digest('hex')}`, eventType: 'provider.ignored', state: 'IGNORED', result: 'UNKNOWN_EVENT_TYPE' });
+    expect(harness.db.rows[0]).toMatchObject({ psp: 'paymob', eventId: ignoredKey([`x-psp-signature=${sign(raw)}`]), eventType: 'provider.ignored', state: 'IGNORED', result: 'UNKNOWN_EVENT_TYPE', paymentRef: null });
     expect(harness.applications.count).toBe(0);
     // byte-identical replay: DUPLICATE durable, still one row
     expect(await harness.handler(signedInput(raw), { idempotencyKey: 'pay-ingress:m2-2' })).toEqual({ status: 'DUPLICATE', durable: true });
@@ -417,6 +424,35 @@ describe('Q-770 owner ingress with the real signature path and real durable inbo
     // forged unparsed delivery: still refused 400, nothing stored
     const forged = await rejectionOf(harness.handler({ psp: 'paymob', rawBody: JSON.stringify({ id: 'evt_ignored_forged', type: 'customer.created' }), headers: { 'x-psp-signature': 'bad' }, query: {} }, { idempotencyKey: 'pay-ingress:m2-4' }));
     expectOwnerError(forged, 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(harness.db.rows).toHaveLength(2);
+    expect(harness.applications.count).toBe(0);
+  });
+
+  it('M3: an IGNORED row is keyed on the verified signature material, not the whole raw body (one signed delivery cannot create many rows by changing unsigned bytes)', async () => {
+    harness = makeOwnerHarness();
+    const trusted = new Set(['trusted-sig-1', 'trusted-sig-2']);
+    __setPspAdapterOverride(() => ({
+      name: 'paymob',
+      verifyWebhook: () => null,
+      verifiedButIgnored: (raw: string, headers: Record<string, unknown>) => {
+        try { return JSON.parse(raw)?.signedCore === 'v1' && trusted.has(String(headers['x-psp-signature'] ?? '')); } catch { return false; }
+      },
+      createCheckout: async () => { throw new Error('not used'); },
+      refund: async () => { throw new Error('not used'); },
+    }) as never);
+    const post = (raw: string, sig: string, key: string) => harness!.handler({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sig }, query: {} }, { idempotencyKey: `pay-ingress:${key}` });
+    // adapter whose signature covers only signedCore: the first verified delivery is stored once
+    expect(await post(JSON.stringify({ signedCore: 'v1', unsigned: 'a' }), 'trusted-sig-1', 'm3-1')).toEqual({ status: 'IGNORED', durable: true });
+    expect(harness.db.rows).toHaveLength(1);
+    expect(harness.db.rows[0]).toMatchObject({ eventId: ignoredKey(['x-psp-signature=trusted-sig-1']), paymentRef: null, state: 'IGNORED' });
+    // the same signature material with different UNSIGNED bytes is the same verified delivery: DUPLICATE, never a second row
+    expect(await post(JSON.stringify({ signedCore: 'v1', unsigned: 'b' }), 'trusted-sig-1', 'm3-2')).toEqual({ status: 'DUPLICATE', durable: true });
+    expect(harness.db.rows).toHaveLength(1);
+    // a different verified signature is a different signed delivery and gets its own row
+    expect(await post(JSON.stringify({ signedCore: 'v1', unsigned: 'c' }), 'trusted-sig-2', 'm3-3')).toEqual({ status: 'IGNORED', durable: true });
+    expect(harness.db.rows).toHaveLength(2);
+    // an unsigned change with no valid signature is still refused 400 and stores nothing
+    expectOwnerError(await rejectionOf(post(JSON.stringify({ signedCore: 'v1', unsigned: 'd' }), 'not-trusted', 'm3-4')), 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
     expect(harness.db.rows).toHaveLength(2);
     expect(harness.applications.count).toBe(0);
   });
@@ -446,6 +482,15 @@ describe('Q-770 owner ingress with the real signature path and real durable inbo
     const local = buildPayIngressLocalHandlers({ pay: { handlePspWebhook: async () => { payCalls++; return { status: 'CAPTURED', inboxId: 'pwi_x' }; } } as never });
     expectOwnerError(await rejectionOf(createPayIngressOwnerPortHandler(local, {})(signedInput(EVT('evt_no_inbox_service')), { idempotencyKey: 'pay-ingress:noinbox-2' })), 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
     expect(payCalls).toBe(0);
+  });
+
+  it('L6: an IGNORED accept that reports no durable row (no inboxId) is a 503, never a durable ack; DUPLICATE without inboxId is the existing row', async () => {
+    const handlerWith = (accept: () => Promise<unknown>) => createPayIngressOwnerPortHandler(buildPayIngressLocalHandlers({ pay: { webhookInbox: { enabled: () => true, accept }, handlePspWebhook: async () => ({ status: 'IGNORED' }) } as never }), {});
+    for (const result of [{ status: 'IGNORED' }, {}, undefined, { status: 'ACCEPTED' }, { status: 'IGNORED', inboxId: '' }]) {
+      expectOwnerError(await rejectionOf(handlerWith(async () => result)(signedInput(EVT('evt_l6')), { idempotencyKey: 'pay-ingress:l6-1' })), 503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE);
+    }
+    expect(await handlerWith(async () => ({ status: 'DUPLICATE' }))(signedInput(EVT('evt_l6')), { idempotencyKey: 'pay-ingress:l6-2' })).toEqual({ status: 'DUPLICATE', durable: true });
+    expect(await handlerWith(async () => ({ status: 'IGNORED', inboxId: 'pwi_x' }))(signedInput(EVT('evt_l6')), { idempotencyKey: 'pay-ingress:l6-3' })).toEqual({ status: 'IGNORED', durable: true });
   });
 
   it('query values, headers and body never reach owner logs or error answers (valid, forged and invalid deliveries)', async () => {

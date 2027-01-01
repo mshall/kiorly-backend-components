@@ -8,6 +8,6 @@ export {
 } from './pay-ingress-owner-contract';
 export { PayIngressOwnerClient, type PayIngressOwnerClientDeps, type PayIngressOwnerRemoteTransport } from './pay-ingress-owner-client';
 export { PayIngressOwnerClientModule, assertPayIngressOwnerClientConfig, buildPayIngressOwnerClientFromEnv } from './pay-ingress-owner-client.module';
-export { PAY_INGRESS_OWNER_LOCAL_HANDLERS, buildPayIngressLocalHandlers, ignoredInboxEvent, type PayIngressInboxEvent, type PayIngressPayLike } from './pay-ingress-owner-local-handlers';
+export { PAY_INGRESS_OWNER_LOCAL_HANDLERS, buildPayIngressLocalHandlers, ignoredEventId, ignoredInboxEvent, type PayIngressInboxEvent, type PayIngressPayLike } from './pay-ingress-owner-local-handlers';
 export { PayIngressOwnerPortHandlers, toBoundaryPortError } from './pay-ingress-owner-port-handlers';
 export { PayIngressOwnerPortModule } from './pay-ingress-owner-port.module';
