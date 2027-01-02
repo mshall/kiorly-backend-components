@@ -86,7 +86,8 @@ export class KashierPspAdapter implements PspAdapter {
     return { eventId: `kashier:${data.transactionId ?? ''}:${ev}:${status}`, type, pspRef: String(data.merchantOrderId), paymentId: String(data.merchantOrderId), orderRef: signed.has('kashierOrderId') ? String(data.kashierOrderId ?? '') : undefined, amountMinor: toMinor(data.amount, currency, this.e.webhookAmountUnit ?? 'major'), currency, occurredAt: String(data.creationDate ?? new Date().toISOString()), ...(type.startsWith('refund') ? { refundRef: String(data.transactionId ?? '') } : {}) };
   }
   verifiedButIgnored(raw: string, headers: Record<string, unknown>): boolean {
-    try { const b = JSON.parse(raw); return !!b?.data?.signatureKeys && safeEqual(String(headers['x-kashier-signature'] ?? ''), kashierWebhookSignature(b.data, this.e.paymentApiKey)); } catch { return false; }
+    // q770g E3: require an array `signatureKeys` exactly like `verifiedIgnoredContent`, so a malformed non-array value is never treated as verified-but-ignored.
+    try { const b = JSON.parse(raw); return Array.isArray(b?.data?.signatureKeys) && safeEqual(String(headers['x-kashier-signature'] ?? ''), kashierWebhookSignature(b.data, this.e.paymentApiKey)); } catch { return false; }
   }
   /** Q-770 M3: Kashier's signature covers only `data.signatureKeys` fields; the verified content is the canonical signed string (`kashierWebhookString`), never the raw body
    * (unsigned bytes in the body do not change the key, so one verified delivery cannot mint rows; two different ignored events that share the SAME signed values collapse to one

@@ -857,5 +857,47 @@ describe('Q-770 M3 (q770f): real adapters report the content they actually verif
     const data2 = { ...data, amount: '99.00' };
     expect(a.verifiedIgnoredContent?.(JSON.stringify({ event: 'pay', data: data2 }), { 'x-kashier-signature': kashierWebhookSignature(data2, '11111') })).not.toBe(c1);
     expect(a.verifiedIgnoredContent?.(raw1, { 'x-kashier-signature': 'bad' })).toBeNull();
+    // q770g E3: a non-array signatureKeys value is not treated as verified-but-ignored (matches verifiedIgnoredContent's array requirement)
+    const weird = { signatureKeys: 'a', a: 'x' };
+    const weirdRaw = JSON.stringify({ event: 'pay', data: weird });
+    const weirdSig = kashierWebhookSignature(weird, '11111');
+    expect(a.verifiedButIgnored(weirdRaw, { 'x-kashier-signature': weirdSig })).toBe(false);
+    expect(a.verifiedIgnoredContent?.(weirdRaw, { 'x-kashier-signature': weirdSig })).toBeNull();
+  });
+});
+
+describe('Q-770 E1 (q770g): the public webhook answer for a verified-but-ignored delivery is exactly { status }', () => {
+  afterEach(() => { __setPspAdapterOverride(null); restoreEnv(); });
+  beforeEach(() => { __setPspAdapterOverride(null); resetEnv(); });
+
+  it('real Stripe adapter through the real PayService and PayController: answer is exactly { status: "IGNORED" } with no payload; the in-process callback still hands the verified content to the owner path', async () => {
+    const { StripePspAdapter } = await import('../pay/psp.vendors');
+    const { stripeSignatureHeader } = await import('@kiorly/pay-contract/psp-vendors');
+    const { PayController } = await import('../pay/pay.controller');
+    const secret = 'whsec_q770g_synthetic';
+    const adapter = new StripePspAdapter({ STRIPE_SECRET_KEY: '', STRIPE_WEBHOOK_SECRET: secret } as never);
+    __setPspAdapterOverride(() => adapter as never);
+    const db = makeInboxDb();
+    const pay = new PayService(db.prisma as never, {} as never, { register: jest.fn() } as never, {} as never, {} as never);
+    const inbox = new PayWebhookInboxService(db.prisma as never, pay as never);
+    inbox.onModuleInit();
+    const raw = JSON.stringify({ id: 'evt_q770g_stripe', type: 'customer.created', data: { object: { id: 'cus_synthetic', email: 'synthetic@example.test' } } });
+    const header = stripeSignatureHeader(secret, raw);
+    // Public controller answer: exactly { status }, never the raw/canonical signed content (MEASURED through the real controller + real Stripe adapter).
+    const out = await new PayController(pay).webhook('stripe', { rawBody: Buffer.from(raw), headers: { 'stripe-signature': header }, query: {} });
+    expect(out).toEqual({ status: 'IGNORED' });
+    expect(Object.keys(out)).toEqual(['status']);
+    expect(JSON.stringify(out)).not.toContain('synthetic@example.test');
+    // The service return is the same public shape; the verified content travels only to the optional in-process callback.
+    const seen: Array<string | null> = [];
+    const res = await pay.handlePspWebhook('stripe', raw, { 'stripe-signature': header }, {}, (content) => { seen.push(content); });
+    expect(res).toEqual({ status: 'IGNORED' });
+    expect(seen).toEqual([raw]);
+    // The owner ingress on the real service still keys its durable IGNORED row on the adapter-verified content (raw body for Stripe).
+    const local = buildPayIngressLocalHandlers({ pay });
+    expect(await createPayIngressOwnerPortHandler(local, process.env)({ psp: 'stripe', rawBody: raw, headers: { 'stripe-signature': header }, query: {} }, { idempotencyKey: 'pay-ingress:e1-stripe-1' })).toEqual({ status: 'IGNORED', durable: true });
+    expect(db.rows).toHaveLength(1);
+    expect(db.rows[0]).toMatchObject({ psp: 'stripe', eventId: ignoredKey(raw), eventType: 'provider.ignored', state: 'IGNORED', paymentRef: null });
+    await inbox.onModuleDestroy();
   });
 });

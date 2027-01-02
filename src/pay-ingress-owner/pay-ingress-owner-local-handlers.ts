@@ -21,9 +21,12 @@ export interface PayIngressInboxEvent {
   occurredAt: string;
 }
 
-/** Only what the owner ingress path needs from the platform PayService: the real `handlePspWebhook` (verification + inbox accept) and the inbox hook (enabled + the real `accept`). */
+/** Only what the owner ingress path needs from the platform PayService: the real `handlePspWebhook` (verification + inbox accept; its optional in-process `onVerifiedIgnored` callback carries the adapter-verified content, never the public result) and the inbox hook (enabled + the real `accept`). */
 export type PayIngressPayLike = {
-  handlePspWebhook: (psp: string, rawBody: string, headers: Record<string, unknown>, query?: Record<string, unknown>) => Promise<unknown>;
+  handlePspWebhook: (
+    psp: string, rawBody: string, headers: Record<string, unknown>, query?: Record<string, unknown>,
+    onVerifiedIgnored?: (verifiedContent: string | null) => void,
+  ) => Promise<unknown>;
   webhookInbox?: {
     enabled(): boolean;
     accept?: (psp: string, ev: PayIngressInboxEvent, rawBody: string) => Promise<{ status: string; inboxId?: string }>;
@@ -45,9 +48,10 @@ export function ignoredEventId(verifiedContent: string | null | undefined, rawBo
 
 /**
  * Deterministic synthetic event for a VERIFIED-but-ignored delivery (M2, q770r; key M3/L5, q770h/q770f): a real adapter (Stripe, Kashier) verifies the signature and then
- * reports the event as unparsed (`verifiedButIgnored`), so the platform path returns IGNORED BEFORE the inbox and stores no row. The owner stores it in the existing
- * `PayWebhookInbox` through the real `accept` with an event id derived from the VERIFIED SIGNATURE CONTENT returned by the adapter (`ignoredContent`; raw body for
- * whole-body signatures, canonical signed string for partial coverage), no pspRef (paymentRef null), and an unknown type, so the row is durably written in state IGNORED
+ * reports the event as unparsed (`verifiedButIgnored`), so the platform path returns `{ status: 'IGNORED' }` BEFORE the inbox and stores no row. The owner stores it in the existing
+ * `PayWebhookInbox` through the real `accept` with an event id derived from the VERIFIED SIGNATURE CONTENT the adapter reports (`PspAdapter.verifiedIgnoredContent`), handed to
+ * this handler in-process through `handlePspWebhook`'s optional `onVerifiedIgnored` callback — never in the public `{ status }` result (raw body for whole-body signatures,
+ * canonical signed string for partial coverage) —, no pspRef (paymentRef null), and an unknown type, so the row is durably written in state IGNORED
  * (never processed, never applied, encrypted at rest by accept) and a redelivery of the same signed content dedupes on the same row. The runtime type `provider.ignored`
  * is outside PSP_EVENT_TYPES on purpose: `accept` keeps unknown types as IGNORED. Retention decision (M3): IGNORED rows stay durable for audit; the per-signed-content key
  * bounds a verified delivery to one row. No purge or cap is added in this owner-side slice; a platform-level cap/retention for IGNORED rows is a follow-up decision before real PSP use.
@@ -71,17 +75,20 @@ export function buildPayIngressLocalHandlers(deps: { pay: PayIngressPayLike }): 
     acceptPspWebhook: async (input: PayIngressWebhookInput) => {
       const inbox = deps.pay.webhookInbox;
       if (!inbox || inbox.enabled() !== true) throw new PayIngressOwnerError(503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE, 'the durable PSP inbox is off on this owner');
-      const res = (await deps.pay.handlePspWebhook(input.psp, input.rawBody, input.headers, input.query)) as { status?: unknown; inboxId?: unknown } | undefined;
+      let ignoredContent: string | null = null;
+      const res = (await deps.pay.handlePspWebhook(input.psp, input.rawBody, input.headers, input.query, (verifiedContent) => {
+        ignoredContent = typeof verifiedContent === 'string' ? verifiedContent : null;
+      })) as { status?: unknown; inboxId?: unknown } | undefined;
       if (res && typeof res === 'object' && typeof res.inboxId === 'string' && res.inboxId.length > 0) return { status: res.status, durable: true };
       if (res && typeof res === 'object' && res.status === 'DUPLICATE') return { status: 'DUPLICATE', durable: true }; // the first delivery's unique row exists
       if (res && typeof res === 'object' && res.status === 'IGNORED') {
-        // M2 (q770r) + M3 (q770f): verified-but-ignored signed events return IGNORED before the inbox and store no row. Give the owner a durable IGNORED row through
-        // the real inbox accept, keyed on the content the adapter verified (`ignoredContent`), and ack durable: a 503 would be retried by the PSP and count
-        // against the caller's per-port circuit breaker. A forged unparsed delivery never reaches here (signature refused with 400 above).
+        // M2 (q770r) + M3/L5 (q770f) + E1 (q770g): verified-but-ignored signed events return `{ status: 'IGNORED' }` before the inbox and store no row. The adapter-verified
+        // content arrives ONLY through the in-process `onVerifiedIgnored` callback above (never in the public result) and gives the owner a durable IGNORED row through
+        // the real inbox accept, keyed on that content. Ack durable: a 503 would be retried by the PSP and count against the caller's per-port circuit breaker. A forged
+        // unparsed delivery never reaches here (signature refused with 400 above).
         const accept = inbox.accept;
         if (typeof accept !== 'function') throw new PayIngressOwnerError(503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE, 'the durable PSP inbox cannot store an ignored delivery');
-        const verifiedContent = (res as { ignoredContent?: unknown }).ignoredContent;
-        const stored = (await accept.call(inbox, input.psp, ignoredInboxEvent(input.rawBody, typeof verifiedContent === 'string' ? verifiedContent : null), input.rawBody)) as { status?: unknown; inboxId?: unknown } | undefined;
+        const stored = (await accept.call(inbox, input.psp, ignoredInboxEvent(input.rawBody, ignoredContent), input.rawBody)) as { status?: unknown; inboxId?: unknown } | undefined;
         if (stored && typeof stored === 'object' && typeof stored.inboxId === 'string' && stored.inboxId.length > 0) return { status: 'IGNORED', durable: true };
         if (stored && typeof stored === 'object' && stored.status === 'DUPLICATE') return { status: 'DUPLICATE', durable: true };
         throw new PayIngressOwnerError(503, PAY_INGRESS_OWNER_ERROR.UNAVAILABLE, 'the ignored PSP delivery was not durably stored by the owner inbox');
