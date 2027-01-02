@@ -44,6 +44,8 @@ import { OpsQueueBoardService } from './ops-queue-board.service';
 import { ExecutiveDashboardController } from './executive-dashboard.controller';
 import { ExecutiveDashboardService } from './executive-dashboard.service';
 import { OwnerDashboardReads } from './owner-dashboard-reads';
+import { OwnerQueueBoardReads } from './owner-queue-board-reads';
+import { OpsQueueBoardPortWiring } from './ops-queue-board-port-wiring';
 import { BillingReadController } from './billing-read.controller';
 import { BillingReadService } from './billing-read.service';
 import { ProductPartnerReadClient } from './product-billing-projection.client';
@@ -96,6 +98,12 @@ import { ControlCenterRevenueFeedService } from './control-center-revenue-feed.s
       useFactory: (prisma: PrismaService, remote?: OwnerPortRemote) => new OwnerDashboardReads({ prisma, remote }),
       inject: [PrismaService, { token: OwnerPortRemote, optional: true }],
     },
+    {
+      // Q-139 group 9: consumer wrapper for the dedicated owner-read-platform.opsQueueBoard op (default OFF -> local board; REMOTE -> fail-closed 503).
+      provide: OwnerQueueBoardReads,
+      useFactory: (board: OpsQueueBoardService, remote?: OwnerPortRemote) => new OwnerQueueBoardReads({ board, remote }),
+      inject: [OpsQueueBoardService, { token: OwnerPortRemote, optional: true }],
+    },
     InternalDashboardsService,
     ControlCenterCustomerSuccessService,
     ControlCenterProvider360Service,
@@ -127,6 +135,7 @@ import { ControlCenterRevenueFeedService } from './control-center-revenue-feed.s
     PassportMaprHttpReader,
     { provide: PASSPORT_MAPR_READER, useExisting: PassportMaprHttpReader },
     OpsQueueBoardService,
+    OpsQueueBoardPortWiring,
     ControlCenterExceptionFeedService,
     ControlCenterExceptionLifecycleService,
     ControlCenterCostLinesService,

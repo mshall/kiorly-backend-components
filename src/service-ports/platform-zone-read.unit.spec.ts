@@ -57,13 +57,14 @@ describe('PLATFORM owner zone: catalogue', () => {
 });
 
 describe('PLATFORM owner zone: port', () => {
-  it('there is exactly one platform port, read only, callee SHARED, with the zoneRead and dashboardRead read ops and nothing else', () => {
+  it('there is exactly one platform port, read only, callee SHARED, with the zoneRead, dashboardRead and Q-139 opsQueueBoard read ops and nothing else', () => {
     const names = Object.keys(PORT_DEFS).filter((n) => n.endsWith('-platform'));
     expect(names).toEqual(['owner-read-platform']);
     const def = PORT_DEFS['owner-read-platform' as PortName];
     expect(def.callee).toBe('SHARED');
-    expect(Object.keys(def.ops)).toEqual(['zoneRead', 'dashboardRead']);
+    expect(Object.keys(def.ops)).toEqual(['zoneRead', 'dashboardRead', 'opsQueueBoard']);
     expect(def.ops.zoneRead.mutating).toBe(false);
+    expect(def.ops.opsQueueBoard.mutating).toBe(false);
   });
   it('is OFF by default in both directions', () => {
     expect(isPortRemote('owner-read-platform' as PortName, {})).toBe(false);
