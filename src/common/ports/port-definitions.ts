@@ -67,6 +67,13 @@ ops: { resolveSubject: { mutating: false, timeoutMs: 3000 }, resolveSubjects: { 
       marketplaceCommissionRules: { mutating: false, timeoutMs: 4000 },
     },
   },
+  // Q-770 (owner-side PSP ingress; Q-338 D-3 slice 1(d)): the PLATFORM owner's verified PSP webhook ingress. ONE mutating, non-durable op: the owner verifies the signature against its own PspSetting (PayService.handlePspWebhook), dedupes on (psp, provider event id) through the existing PayWebhookInbox unique row and acks { status, durable: true } only after a durable row. Callee SHARED; SERVE flag SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE default OFF, caller routing reuses the pay-admin-owner caller mode (no new caller flag); MOCK PSP only; query values never logged. Literal ops keep pay-ingress-owner-contract -> port-config -> port-definitions acyclic.
+  'pay-ingress-owner': {
+    name: 'pay-ingress-owner', callee: 'SHARED', description: 'PayIngressOwnerPort: owner-side verified PSP webhook ingress (signature against the owner PspSetting, durable inbox dedupe on (psp, provider event id), fail closed, no query/header logging)',
+    ops: {
+      acceptPspWebhook: { mutating: true, timeoutMs: 15000 },
+    },
+  },
   // AH-C2 Phase B W1 G2 (W771, CommsOwnerPort): a service whose database does not hold Message and NotificationPreference reads the inbox, switches, counts and delivery status, and changes a switch, through the comms owner. Callee SHARED. Reads fail closed (typed 503, never a default); commands need one key per logical call.
   'comms-owner': {
     name: 'comms-owner', callee: 'SHARED', description: 'CommsOwnerPort: inbox, channel switches, frequency counts, delivery status, switch changes and the push-device registry of the comms owner; subject scoped, fail closed, one-way consent ratchet, never an address or a message body (push tokens cross only the sender reads activeDevices/devicesByIds, never logged)',

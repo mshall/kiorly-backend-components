@@ -307,14 +307,24 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
    * The receipt is the idempotency record: it is claimed FIRST (a unique-violation means another delivery of the same event owns it, so a concurrent
    * duplicate answers DUPLICATE instead of a 500) and it is RELEASED when processing fails, so the PSP's retry of that event is processed instead of
    * being dropped as a duplicate (a capture that failed once, e.g. unknown payment or a transient error, must never be lost).
+   * Public result shape: ALWAYS `{ status }` only. A verified-but-ignored delivery (e.g. Stripe `customer.created`) answers `{ status: 'IGNORED' }`; the
+   * adapter-verified content that keys the owner's IGNORED audit row is handed ONLY to an in-process caller through the optional `onVerifiedIgnored` callback
+   * (q770g E1) and is never part of the returned object, so the public webhook answer (PayController.webhook) cannot carry PSP payload data.
    */
-  async handlePspWebhook(psp: string, rawBody: string, headers: Record<string, unknown>, query: Record<string, unknown> = {}): Promise<{ status: string }> {
+  async handlePspWebhook(psp: string, rawBody: string, headers: Record<string, unknown>, query: Record<string, unknown> = {}, onVerifiedIgnored?: (verifiedContent: string | null) => void): Promise<{ status: string }> {
     const settings = await this.settingsOf(psp);
     let ev: PspWebhookEvent | null;
     const verifier = (!PSP_NAMES.includes(psp as never) && this.accountAdapters ? await this.accountAdapters.forWebhook(psp) : null) ?? pspAdapter(psp, settings); // a control-plane-only provider verifies with its own adapter
     try { ev = verifier.verifyWebhook(rawBody, headers, query); } catch { throw badRequest('INVALID_PSP_PAYLOAD', 'PSP payload could not be parsed'); }
     if (!ev && hasPreviousWebhookSecrets() && PSP_NAMES.includes(psp as never)) { try { ev = pspAdapter(psp, settings, paySecretEnv({ previousVersion: true })).verifyWebhook(rawBody, headers, query); } catch { ev = null; } } // rotation window: a signature made with the previous secret version is still accepted
-    if (!ev) { if (verifier.verifiedButIgnored?.(rawBody, headers, query)) return { status: 'IGNORED' }; this.webhookInbox?.rejected(psp); throw badRequest('INVALID_PSP_SIGNATURE', 'PSP signature rejected'); }
+    if (!ev) {
+      if (verifier.verifiedButIgnored?.(rawBody, headers, query)) {
+        onVerifiedIgnored?.(verifier.verifiedIgnoredContent?.(rawBody, headers, query) ?? null);
+        return { status: 'IGNORED' };
+      }
+      this.webhookInbox?.rejected(psp);
+      throw badRequest('INVALID_PSP_SIGNATURE', 'PSP signature rejected');
+    }
     const shapeOk = !!ev && typeof ev === 'object' && typeof ev.eventId === 'string' && !!ev.eventId && Number.isSafeInteger(ev.amountMinor) && ev.amountMinor >= 0;
     // WS2 durable inbox (KX_PAY_WEBHOOK_INBOX): the verified event is stored before the PSP gets its answer; an unknown event type is kept as IGNORED instead of being refused
     if (shapeOk && this.webhookInbox?.enabled()) return this.webhookInbox.accept(psp, ev, rawBody);

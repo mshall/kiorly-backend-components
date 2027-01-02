@@ -75,6 +75,10 @@
       "types": "./dist/entry/pay-admin-owner-port.d.ts",
       "default": "./dist/entry/pay-admin-owner-port.js"
     },
+    "./pay-ingress-owner": {
+      "types": "./dist/entry/pay-ingress-owner.d.ts",
+      "default": "./dist/entry/pay-ingress-owner.js"
+    },
     "./wallet-issuance": {
       "types": "./dist/entry/wallet-issuance.d.ts",
       "default": "./dist/entry/wallet-issuance.js"
