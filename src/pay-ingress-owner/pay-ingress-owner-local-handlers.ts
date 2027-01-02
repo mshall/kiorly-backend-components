@@ -40,6 +40,8 @@ export type PayIngressPayLike = {
  * adapters whose signature covers the whole body — a partial-coverage adapter MUST implement `verifiedIgnoredContent` on its PspAdapter (recorded here and in psp-types.ts).
  * Decision on N1 (recorded): for a partial-coverage adapter, two different ignored events that share the same SIGNED values collapse to one audit row (the second is DUPLICATE);
  * the unsigned difference is not trusted and is deliberately not kept as its own row.
+ * L1 (q285): the `psp` component of the row key is a validated provider name — `PayService.handlePspWebhook` refuses a `psp` that is neither a platform PSP name nor a
+ * control-plane provider with a webhook adapter — so the key is one verified delivery against a trusted provider, not an arbitrary sender-chosen name.
  */
 export function ignoredEventId(verifiedContent: string | null | undefined, rawBody: string): string {
   const input = typeof verifiedContent === 'string' && verifiedContent.length > 0 ? verifiedContent : rawBody;

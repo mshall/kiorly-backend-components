@@ -26,7 +26,7 @@ import { PayService } from '../pay/pay-public';
 import { PayWebhookInboxService } from '../pay/pay-webhook-inbox.service';
 import { FakePspAdapter, __setPspAdapterOverride } from '../pay/psp';
 import {
-  PAY_INGRESS_MAX_BODY_BYTES, PAY_INGRESS_MAX_HEADERS, PAY_INGRESS_MAX_HEADER_VALUE, PAY_INGRESS_OWNER_CLIENT, PAY_INGRESS_OWNER_DOWN_REASON,
+  PAY_INGRESS_MAX_BODY_BYTES, PAY_INGRESS_MAX_HEADERS, PAY_INGRESS_MAX_HEADER_VALUE, PAY_INGRESS_OWNER_CLIENT, PAY_INGRESS_OWNER_DOWN_REASON, PAY_INGRESS_OWNER_HTTP_BODY_LIMIT_BYTES,
   PAY_INGRESS_OWNER_ENV, PAY_INGRESS_OWNER_ERROR, PAY_INGRESS_OWNER_OPS, PAY_INGRESS_OWNER_PORT_NAME, PayIngressOwnerError, assertPayIngressAck,
   assertPayIngressKey, assertPayIngressOwnerBootEnv, assertPayIngressWebhookInput, createPayIngressOwnerPortHandler, mapPayIngressLocalError,
   mapPayIngressRemoteError, newPayIngressKey,
@@ -35,7 +35,7 @@ import { PayIngressOwnerClient, type PayIngressOwnerRemoteTransport } from './pa
 import { PayIngressOwnerClientModule, assertPayIngressOwnerClientConfig, buildPayIngressOwnerClientFromEnv } from './pay-ingress-owner-client.module';
 import { buildPayIngressLocalHandlers, PAY_INGRESS_OWNER_LOCAL_HANDLERS, type PayIngressLocalHandlers } from './pay-ingress-owner-local-handlers';
 import { PayIngressOwnerPortHandlers, toBoundaryPortError } from './pay-ingress-owner-port-handlers';
-import { PayIngressOwnerPortModule } from './pay-ingress-owner-port.module';
+import { PayIngressOwnerPortModule, configurePayIngressOwnerBodyLimit } from './pay-ingress-owner-port.module';
 
 type Q = Record<string, unknown>;
 type Env = Record<string, string | undefined>;
@@ -347,6 +347,41 @@ describe('Q-770 owner ingress with the real signature path and real durable inbo
     expect(harness.db.rows).toHaveLength(0);
     expect(harness.applications.count).toBe(0);
     expect(harness.db.prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('L1 (q285): an unknown PSP name is refused 400 BAD_INPUT before any verification; it never falls back to the paymob adapter or stores a row', async () => {
+    harness = makeOwnerHarness();
+    const raw = EVT('evt_unknown_psp_1');
+    const refused = await rejectionOf(harness.handler({ psp: 'evil_psp', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: {} }, { idempotencyKey: 'pay-ingress:l1-unknown-1' }));
+    expectOwnerError(refused, 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(String((refused as Error).message)).not.toContain('evil_psp');
+    expect(harness.db.rows).toHaveLength(0);
+    expect(harness.applications.count).toBe(0);
+    // a platform PSP name still works (control), and a differently named unknown name is refused the same way (the name is never a dedupe namespace)
+    expect(await harness.handler(signedInput(EVT('evt_known_psp_1')), { idempotencyKey: 'pay-ingress:l1-known-1' })).toEqual({ status: 'CAPTURED', durable: true });
+    const raw2 = EVT('evt_known_psp_1');
+    expectOwnerError(await rejectionOf(harness.handler({ psp: 'other_unknown', rawBody: raw2, headers: { 'x-psp-signature': sign(raw2) }, query: {} }, { idempotencyKey: 'pay-ingress:l1-unknown-2' })), 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(harness.db.rows).toHaveLength(1);
+    expect(harness.db.rows[0]).toMatchObject({ psp: 'paymob' });
+  });
+
+  it('L1 (q285): a control-plane provider that has a webhook adapter is accepted through accountAdapters.forWebhook (the other branch of the allow-list)', async () => {
+    harness = makeOwnerHarness();
+    const cpEvent = { eventId: 'evt_cp_1', type: 'payment.captured', pspRef: 'ref_cp', paymentId: 'pay_cp', amountMinor: 15000, occurredAt: '2026-12-31T00:00:00.000Z' };
+    const cpAdapter = { name: 'cp_provider', verifyWebhook: () => cpEvent, createCheckout: async () => { throw new Error('not used'); }, refund: async () => { throw new Error('not used'); } };
+    const forWebhook = jest.fn(async (psp: string) => (psp === 'cp_provider' ? cpAdapter : null));
+    (harness.pay as unknown as { accountAdapters?: unknown }).accountAdapters = { forWebhook, forPayment: async () => null };
+    const raw = JSON.stringify(cpEvent);
+    const ack = await harness.handler({ psp: 'cp_provider', rawBody: raw, headers: { 'x-psp-signature': 'cp-sig' }, query: {} }, { idempotencyKey: 'pay-ingress:l1-cp-1' });
+    expect(ack).toEqual({ status: 'CAPTURED', durable: true });
+    expect(forWebhook).toHaveBeenCalledWith('cp_provider');
+    expect(harness.db.rows).toHaveLength(1);
+    expect(harness.db.rows[0]).toMatchObject({ psp: 'cp_provider', eventId: 'evt_cp_1', paymentRef: 'pay_cp', state: 'PROCESSED' });
+    expect(harness.applications.count).toBe(1);
+    // a name without a control-plane webhook adapter stays refused even when accountAdapters exists
+    const rawUnknown = EVT('evt_cp_unknown_1');
+    expectOwnerError(await rejectionOf(harness.handler({ psp: 'cp_other', rawBody: rawUnknown, headers: { 'x-psp-signature': sign(rawUnknown) }, query: {} }, { idempotencyKey: 'pay-ingress:l1-cp-2' })), 400, PAY_INGRESS_OWNER_ERROR.BAD_INPUT);
+    expect(harness.db.rows).toHaveLength(1);
   });
 
   it('a valid signed delivery is acknowledged durable only after exactly one PayWebhookInbox row exists and is applied once', async () => {
@@ -735,6 +770,41 @@ describe('Q-770 owner boot env, SERVE default OFF and the signed port transport'
       const r2 = await fixedClient.acceptPspWebhook({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: {} });
       expect(r1).toEqual({ status: 'CAPTURED', durable: true });
       expect(r2).toEqual(r1);
+      expect(harness.db.rows).toHaveLength(1);
+      expect(harness.applications.count).toBe(1);
+    } finally { await app.close(); }
+  });
+
+  it('L3 (q285): with the owner body limit configured, a signed port delivery up to the 1 MiB contract bound is accepted; an over-bound body is refused 400 BAD_INPUT (never 413/503)', async () => {
+    harness = makeOwnerHarness();
+    setEnv({ SEPARATION_PORT_PAY_INGRESS_OWNER_SERVE: 'true', SEPARATION_PORT_ALLOWED_CALLERS: 'marketplace', SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace' });
+    const registry = new PortRegistry();
+    const store = new MemoryPortStateStore();
+    new PayIngressOwnerPortHandlers(registry, harness.local, process.env).onModuleInit();
+    const mod = await Test.createTestingModule({ controllers: [PortServerController], providers: [{ provide: PortRegistry, useValue: registry }, { provide: PortStateStore, useValue: store }] }).compile();
+    const app = mod.createNestApplication({ rawBody: true });
+    configurePayIngressOwnerBodyLimit(app); // q285 L3: raises the owner JSON limit to PAY_INGRESS_OWNER_HTTP_BODY_LIMIT_BYTES (8 MiB); the framework default is ~100 kB
+    app.setGlobalPrefix('api/v1');
+    await app.listen(0, '127.0.0.1');
+    const baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}`;
+    const t = new HttpPortTransport({ env: { SEPARATION_PEER_SHARED_URL: baseUrl, SEPARATION_PORT_SECRET: PAIR_SECRET, SEPARATION_PORT_CALLER: 'marketplace', KIORLY_SERVICE_ROLE: 'marketplace' }, retries: 0, sleep: async () => {} });
+    const client = new PayIngressOwnerClient({ remote: { call: (port, op, input, key) => t.call(PORT_DEFS['pay-ingress-owner'], op, input, key) } });
+    try {
+      expect(PAY_INGRESS_OWNER_HTTP_BODY_LIMIT_BYTES).toBeGreaterThanOrEqual(2 * PAY_INGRESS_MAX_BODY_BYTES);
+      // 1) a signed delivery that fills the contract bound (rawBody <= 1 MiB) passes the HTTP parser and reaches the handler intact
+      const base = EVT('evt_l3_big');
+      const pad = PAY_INGRESS_MAX_BODY_BYTES - Buffer.byteLength(base, 'utf8') - 20; // the "padding":"" overhead stays inside the bound
+      const raw = EVT('evt_l3_big', { padding: 'x'.repeat(pad) });
+      expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(PAY_INGRESS_MAX_BODY_BYTES);
+      expect(Buffer.byteLength(raw, 'utf8')).toBeGreaterThan(100 * 1024); // far over the framework default limit
+      const ack = await client.acceptPspWebhook({ psp: 'paymob', rawBody: raw, headers: { 'x-psp-signature': sign(raw) }, query: {} });
+      expect(ack).toEqual({ status: 'CAPTURED', durable: true });
+      expect(harness.db.rows).toHaveLength(1);
+      // 2) over the contract bound (but inside the HTTP limit): the closed input contract refuses 400 BAD_INPUT, never a 413/503
+      const over = EVT('evt_l3_over', { padding: 'x'.repeat(PAY_INGRESS_MAX_BODY_BYTES) });
+      expect(Buffer.byteLength(over, 'utf8')).toBeGreaterThan(PAY_INGRESS_MAX_BODY_BYTES);
+      const err = await rejectionOf(client.acceptPspWebhook({ psp: 'paymob', rawBody: over, headers: { 'x-psp-signature': sign(over) }, query: {} }));
+      expect(err).toMatchObject({ status: 400, code: PAY_INGRESS_OWNER_ERROR.BAD_INPUT });
       expect(harness.db.rows).toHaveLength(1);
       expect(harness.applications.count).toBe(1);
     } finally { await app.close(); }

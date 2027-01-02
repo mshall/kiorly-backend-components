@@ -310,11 +310,19 @@ export class PayService implements OnModuleInit, OnModuleDestroy {
    * Public result shape: ALWAYS `{ status }` only. A verified-but-ignored delivery (e.g. Stripe `customer.created`) answers `{ status: 'IGNORED' }`; the
    * adapter-verified content that keys the owner's IGNORED audit row is handed ONLY to an in-process caller through the optional `onVerifiedIgnored` callback
    * (q770g E1) and is never part of the returned object, so the public webhook answer (PayController.webhook) cannot carry PSP payload data.
+   * L1 (q285): only a platform PSP name (`PSP_NAMES`) or a control-plane provider that has a webhook adapter (`accountAdapters.forWebhook`) is accepted; any
+   * other `psp` is refused 400 `INVALID_PSP_PAYLOAD` before verification (never a silent fallback to the default adapter; the owner maps it to 400
+   * `PAY_ADMIN_OWNER_BAD_INPUT`).
    */
   async handlePspWebhook(psp: string, rawBody: string, headers: Record<string, unknown>, query: Record<string, unknown> = {}, onVerifiedIgnored?: (verifiedContent: string | null) => void): Promise<{ status: string }> {
+    // L1 (q285): the PSP name must be a platform PSP name or a control-plane provider that may receive webhooks. An unrecognised name must not fall back to the
+    // default adapter, which would make the inbox dedupe key depend on a sender-chosen name instead of the verified delivery. Refused before settings/verification.
+    const platformPsp = PSP_NAMES.includes(psp as never);
+    const accountVerifier = !platformPsp && this.accountAdapters ? await this.accountAdapters.forWebhook(psp) : null;
+    if (!platformPsp && !accountVerifier) throw badRequest('INVALID_PSP_PAYLOAD', 'Unknown PSP');
     const settings = await this.settingsOf(psp);
     let ev: PspWebhookEvent | null;
-    const verifier = (!PSP_NAMES.includes(psp as never) && this.accountAdapters ? await this.accountAdapters.forWebhook(psp) : null) ?? pspAdapter(psp, settings); // a control-plane-only provider verifies with its own adapter
+    const verifier = accountVerifier ?? pspAdapter(psp, settings); // a control-plane-only provider verifies with its own adapter
     try { ev = verifier.verifyWebhook(rawBody, headers, query); } catch { throw badRequest('INVALID_PSP_PAYLOAD', 'PSP payload could not be parsed'); }
     if (!ev && hasPreviousWebhookSecrets() && PSP_NAMES.includes(psp as never)) { try { ev = pspAdapter(psp, settings, paySecretEnv({ previousVersion: true })).verifyWebhook(rawBody, headers, query); } catch { ev = null; } } // rotation window: a signature made with the previous secret version is still accepted
     if (!ev) {

@@ -27,8 +27,18 @@ export const PAY_INGRESS_OWNER_DOWN_REASON = 'PAY_INGRESS_OWNER_DOWN';
 export const PAY_INGRESS_OWNER_CLIENT = Symbol('PAY_INGRESS_OWNER_CLIENT');
 export const PAY_INGRESS_OWNER_ENV = Symbol('PAY_INGRESS_OWNER_ENV');
 
-/** Bounds of the closed input contract. Generous for real PSP callbacks, far below the port body limit. Header bound: excess/unrepresentable headers are DROPPED (M1), never a rejection of a valid signed event. */
+/**
+ * Bounds of the closed input contract. Generous for real PSP callbacks. L3 (q285): the signed port carries `rawBody` as a JSON string inside the request envelope, so the
+ * owner composition's JSON body limit must allow at least `PAY_INGRESS_OWNER_HTTP_BODY_LIMIT_BYTES` (8 MiB) — the service apps' `setupApp` sets an 8 MB global JSON
+ * limit, which satisfies it, while a framework default (~100 kB) would answer 413 before the handler for a delivery this contract accepts. Header bound:
+ * excess/unrepresentable headers are DROPPED (M1), never a rejection of a valid signed event.
+ */
 export const PAY_INGRESS_MAX_BODY_BYTES = 1_048_576;
+/**
+ * L3 (q285): the minimum HTTP JSON body limit the owner composition must configure for the signed port route. The 1 MiB `rawBody` travels as a JSON string inside the
+ * request envelope (quotes/backslashes/newlines are escaped again), so 8 MiB is the safe ceiling; `configurePayIngressOwnerBodyLimit(app)` applies it.
+ */
+export const PAY_INGRESS_OWNER_HTTP_BODY_LIMIT_BYTES = 8 * 1024 * 1024;
 export const PAY_INGRESS_MAX_HEADERS = 64;
 export const PAY_INGRESS_MAX_HEADER_VALUE = 8_192;
 export const PAY_INGRESS_MAX_QUERY = 64;
