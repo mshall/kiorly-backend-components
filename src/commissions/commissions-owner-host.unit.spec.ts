@@ -407,4 +407,34 @@ describe('D-4 CommissionsOwnerHostModule: named owner host module next to Commis
       } finally { restore(); }
     }
   });
+
+  it('N1 (q240f): subclasses of the commission entry modules are refused too (prototype-chain match, not class identity)', async () => {
+    const baseCommissions: any = pub.CommissionsModule;
+    class SubCommissionsModule extends baseCommissions {}
+    const basePolicy: any = pub.CommissionPolicyGovernanceModule;
+    class SubPolicyGovernanceModule extends basePolicy {}
+    const baseRuntime: any = RUNTIME();
+    class SubOwnerRuntimeModule extends baseRuntime {}
+    const bads: Array<{ name: string; module: any; message: RegExp }> = [
+      { name: 'CommissionsModule subclass', module: SubCommissionsModule, message: /SubCommissionsModule \(subclass of CommissionsModule\)/ },
+      { name: 'CommissionPolicyGovernanceModule subclass', module: SubPolicyGovernanceModule, message: /SubPolicyGovernanceModule \(subclass of CommissionPolicyGovernanceModule\)/ },
+      { name: 'CommissionsOwnerRuntimeModule subclass', module: SubOwnerRuntimeModule, message: /SubOwnerRuntimeModule \(subclass of CommissionsOwnerRuntimeModule\)/ },
+    ];
+    for (const bad of bads) {
+      const { testing, restore } = buildOwnerTesting({
+        imports: [HOST().forRoot({ env: { COUNSEL_RECORD_SOURCE_REPLICA: 'true' } }), bad.module, PayModule],
+        entryModules: [PayModule, RUNTIME(), bad.module],
+        real: true,
+        replica: { findUnique: jest.fn(async () => null) },
+      });
+      try {
+        const mod = await testing.compile();
+        const err = await mod.init().then(() => null, (e: unknown) => e);
+        expect(err).toBeInstanceOf(Error);
+        expect((err as Error).message).toMatch(/second commission entry module/i);
+        expect((err as Error).message).toMatch(bad.message);
+        await mod.close();
+      } finally { restore(); }
+    }
+  });
 });

@@ -97,16 +97,24 @@ export class CommissionsOwnerCounselSourceModule {
 
 export interface CommissionsOwnerHostOptions extends CommissionsOwnerCounselSourceOptions {}
 
+/** True when `meta` is `entry` or a subclass of it (N1, q240f): a subclass of an entry module inherits the same module metadata and must be refused like the entry itself. */
+const isEntryModule = (meta: unknown, entry: new (...args: any[]) => unknown): boolean =>
+  typeof meta === 'function' && (meta === entry || entry.prototype.isPrototypeOf((meta as { prototype?: unknown }).prototype ?? null));
+
+/** Refusal label: the exact entry name, or `Name (subclass of Entry)` for a subclass (N1, q240f). */
+const entryLabel = (meta: unknown, entry: unknown): string => {
+  const name = (meta as { name?: string } | null)?.name ?? 'unknown';
+  const entryName = (entry as { name?: string } | null)?.name ?? 'unknown';
+  return meta === entry ? entryName : `${name} (subclass of ${entryName})`;
+};
+
 /**
- * The D-4 owner host module. The owner app root imports `CommissionsOwnerHostModule.forRoot()` explicitly:
- * `@Module({ imports: [CommissionsOwnerHostModule.forRoot(), PayModule, ...] }) class OwnerAppRoot {}`.
- * With the binding enabled (flag ON or an explicit REPLICA `source`), the composition binds the REPLICA counsel source, mounts the owner commission runtime and
- * exports the runtime port surface; in REAL mode the Pay engine's boot assertion is clean. With the binding OFF (default), the runtime module's non-optional
- * `COUNSEL_RECORD_SOURCE` fails the composition closed naming the token.
- */
-/**
- * M1 (q240r): refuses a co-mounted second commission entry module at `onModuleInit`. Host's own runtime import is one `CommissionsOwnerRuntimeModule` entry;
- * any `CommissionsModule`, `CommissionPolicyGovernanceModule`, or a second `CommissionsOwnerRuntimeModule` entry fails the boot closed.
+ * M1 (q240r) + N1/N2/N3 (q240f): refuses a co-mounted second commission entry module at `onModuleInit`. Host's own runtime import is one
+ * `CommissionsOwnerRuntimeModule` entry; any `CommissionsModule`, `CommissionPolicyGovernanceModule`, or a second `CommissionsOwnerRuntimeModule` entry — or a
+ * subclass of any of them, matched by prototype chain, not class identity (N1) — fails the boot closed.
+ * Scope (N2/N3, CODE-READ): the guard runs once during `onModuleInit`; a module loaded later through `LazyModuleLoader` is accepted, and that lazy loading does
+ * not rebind already-resolved Pay ports or add HTTP routes (Nest semantics). A second installed copy of this package has different class identities and is not
+ * detected here; the single-copy rule is enforced at activation (N3).
  */
 @Injectable()
 export class CommissionsOwnerHostExclusivityGuard implements OnModuleInit {
@@ -114,19 +122,31 @@ export class CommissionsOwnerHostExclusivityGuard implements OnModuleInit {
 
   onModuleInit(): void {
     let runtimes = 0;
+    const runtimeNames: string[] = [];
     const second: string[] = [];
     for (const mod of this.modules.values()) {
       const meta = (mod as unknown as { metatype?: unknown }).metatype;
-      if (meta === CommissionsModule) second.push('CommissionsModule');
-      else if (meta === CommissionPolicyGovernanceModule) second.push('CommissionPolicyGovernanceModule');
-      else if (meta === CommissionsOwnerRuntimeModule) runtimes += 1;
+      if (isEntryModule(meta, CommissionsModule)) second.push(entryLabel(meta, CommissionsModule));
+      else if (isEntryModule(meta, CommissionPolicyGovernanceModule)) second.push(entryLabel(meta, CommissionPolicyGovernanceModule));
+      else if (isEntryModule(meta, CommissionsOwnerRuntimeModule)) {
+        runtimes += 1;
+        runtimeNames.push(entryLabel(meta, CommissionsOwnerRuntimeModule));
+      }
     }
     if (second.length > 0 || runtimes > 1) {
-      if (runtimes > 1) second.push(`CommissionsOwnerRuntimeModule x${runtimes}`);
+      if (runtimes > 1) second.push(`CommissionsOwnerRuntimeModule x${runtimes} (${runtimeNames.join(', ')})`);
       throw new Error(`${HOST_EXCLUSIVITY_REFUSAL} (${second.join(', ')}); the owner root mounts EITHER CommissionsOwnerHostModule.forRoot() OR one of CommissionsModule / CommissionPolicyGovernanceModule / the runtime module, never two`);
     }
   }
 }
+
+/**
+ * The D-4 owner host module. The owner app root imports `CommissionsOwnerHostModule.forRoot()` explicitly:
+ * `@Module({ imports: [CommissionsOwnerHostModule.forRoot(), PayModule, ...] }) class OwnerAppRoot {}`.
+ * With the binding enabled (flag ON or an explicit REPLICA `source`), the composition binds the REPLICA counsel source, mounts the owner commission runtime and
+ * exports the runtime port surface; in REAL mode the Pay engine's boot assertion is clean. With the binding OFF (default), the runtime module's non-optional
+ * `COUNSEL_RECORD_SOURCE` fails the composition closed naming the token.
+ */
 
 @Module({})
 export class CommissionsOwnerHostModule {
