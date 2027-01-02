@@ -10,6 +10,8 @@
     "commissions/commissions-core.module.ts",
     "commissions/commission-policy-governance.module.ts",
     "commissions/commissions-owner-runtime.module.ts",
+    "commissions/commissions-owner-host.module.ts",
+    "commissions/commissions-owner-host.unit.spec.ts",
     "commissions/commission-split-slice-a.unit.spec.ts",
     "audit-outbox/audit-event.contract.ts",
     "audit-outbox/audit-row.ts",
