@@ -111,10 +111,10 @@ const badCode = (p: Promise<unknown>, code: string) => expect(p).rejects.toMatch
 const ids = (n: number, prefix = 'p') => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
 
 describe('P12-16 PR-2 owner read ops on SVC.payReads (N-1..N-5)', () => {
-  it('exposes exactly nine provider-owned reads (the four existing + N-1..N-5) and still only claimSub as a command', () => {
+  it('exposes exactly ten provider-owned reads (the four existing + N-1..N-5 + N-8 listRewardBearing, Q-239) and still only claimSub as a command', () => {
     const ex = SERVICE_HANDLE_EXPOSURE.payReads;
     expect(ex.zone).toBe('PROVIDER');
-    expect(ex.read).toEqual(['listBySubject', 'getByIds', 'countRefundedByBooking', 'listBySubjectRef', 'getPostedByIds', 'sumDepositOutcomes', 'listByBookingIds', 'getReceiptFacts', 'getPatientPaymentView']);
+    expect(ex.read).toEqual(['listBySubject', 'getByIds', 'countRefundedByBooking', 'listBySubjectRef', 'getPostedByIds', 'sumDepositOutcomes', 'listByBookingIds', 'getReceiptFacts', 'getPatientPaymentView', 'listRewardBearing']);
     expect(ex.command).toEqual(['claimSub']);
     expect(ex.soft).toBeUndefined();
   });

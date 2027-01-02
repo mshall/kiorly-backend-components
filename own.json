@@ -299,6 +299,8 @@
     "empi/empi-conflict-count.ts",
     "empi/empi-conflict-count.unit.spec.ts",
     "pay/pay-reads-owner-ops.unit.spec.ts",
+    "pay/pay-reads-n6-n7.unit.spec.ts",
+    "pay/pay-reads-reward-bearing.unit.spec.ts",
     "audit-outbox/audit-chain/audit-chain-admin.controller.ts",
     "audit-outbox/audit-chain/audit-chain-admin.module.ts",
     "audit-outbox/audit-chain/audit-chain-admin-public.ts",
