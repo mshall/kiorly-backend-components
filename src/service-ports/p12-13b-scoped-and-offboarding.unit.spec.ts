@@ -16,7 +16,7 @@ import { validateOffboardingRevokeInput } from './offboarding-revoke-contract';
 const ROW = {
   id: 'rel1', type: 'OWNS', sourceKind: 'ACCOUNT', sourceId: 'sub-1', targetKind: 'ORGANIZATION', targetId: 'org-1',
   branchId: null, allBranches: false, permissions: [], restrictions: null, status: 'ACTIVE',
-  validFrom: new Date('2026-01-01T00:00:00.000Z'), validTo: new Date('2027-01-01T00:00:00.000Z'), evidenceRef: 'ev-1',
+  validFrom: new Date('2026-01-01T00:00:00.000Z'), validTo: new Date('2099-01-01T00:00:00.000Z'), evidenceRef: 'ev-1',
 };
 
 describe('P12-13b BC companion: scoped IdentityRelationship zoneRead wiring (red first)', () => {
